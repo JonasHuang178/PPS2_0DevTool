@@ -4,11 +4,12 @@
 它不分析 log、不問 AI，只做兩件事：照**頁面階層的路徑**找到起點、把那一支
 底下所有規則頁的表格收成一個大集合，然後寫出 JSON。
 
-    # 路徑寫死在設定區的 PATHS 裡，不帶參數就用它 —— 測試時最省事
+    # 從 ROOT_PAGE 一路往下收完，不挑 —— 不帶參數就是這個
     python tools/confluence_rules_parse_demo.py
-    python tools/confluence_rules_parse_demo.py --demo
+    python tools/confluence_rules_parse_demo.py --all -o rules.json
+    python tools/confluence_rules_parse_demo.py --demo --all
 
-    # 用階層路徑指定起點，收那一支底下全部的規則頁（命令列優先於 PATHS）
+    # 只收某一支：用階層路徑（命令列優先於設定區的 PATHS）
     python tools/confluence_rules_parse_demo.py "v1.0, ssd, feat, p1"
     python tools/confluence_rules_parse_demo.py "v1.0, ssd, feat"      # p1 + p2
     python tools/confluence_rules_parse_demo.py "v1.0"                 # 整個 v1.0
@@ -18,6 +19,9 @@
     python tools/confluence_rules_parse_demo.py --file page.xml  # 單頁，存下來的 storage
     python tools/confluence_rules_parse_demo.py --page 123456    # 單頁，用 id
     python tools/confluence_rules_parse_demo.py "v1.0" -o rules.json
+
+預設是**全收**：從 ROOT_PAGE 本身開始，一路往下走到沒有子頁為止，每一頁都看。
+要只收某一支時才給路徑。
 
 路徑是**頁面標題**，用逗號分隔，一層一個；大小寫不符時會再試一次不分大小寫
 （唯一的例外是 SPACE_KEY 模式的第一層，Confluence 那個端點本來就只做精確
@@ -118,24 +122,32 @@ SPACE_KEY = "ENG"
 # 這樣測試時直接 `python tools/confluence_rules_parse_demo.py` 就好，不必每次
 # 都把路徑打一遍；要臨時換別的就在命令列給，命令列優先。
 #
+#   PATHS = []                                  ROOT_PAGE 底下**全部**收（預設）
 #   PATHS = ["v1.0, ssd, feat, p1"]             只收 p1
 #   PATHS = ["v1.0, ssd, feat"]                 收 p1 與 p2
 #   PATHS = ["v1.0"]                            收整個 v1.0
 #   PATHS = ["v1.0, ssd", "v2.0, sd"]           兩支一起，順序就是優先順序
 #
-# 清成 [] 就回到單頁模式，讀下面的 PAGE。
-PATHS = [
-    "v1.0, ssd, feat, p1",
-]
+# 空的清單就是「不挑，從 ROOT_PAGE 一路往下收完」，等於命令列的 --all。
+PATHS = []
 
-# --page 沒給值、而且 PATHS 是空的時候，要讀的單一頁面。
+# --page 的預設值。要讀單一頁面時用 --page（不給值就用這個）。
 PAGE = "123456"
 
 # 路徑的分隔符號。"v1.0, ssd, feat, p1" 就是靠它切的。
 PATH_SEPARATOR = ","
 
-# 從路徑的終點往下最多走幾層。起點自己不算，所以 1 = 起點 + 它的直接子頁。
-SUBTREE_LEVELS = 8
+# 從起點往下最多走幾層。起點自己不算，所以 1 = 起點 + 它的直接子頁。
+# None = 不限層數（實際上用一個大數字當保險，免得資料有環時無止境地走）。
+SUBTREE_LEVELS = None
+
+# SUBTREE_LEVELS 是 None 時實際用的層數。頁面樹深到這個程度已經不正常了。
+_DEPTH_LIMIT = 50
+
+
+def subtree_levels():
+    """實際要往下走幾層。None 就用 _DEPTH_LIMIT。"""
+    return _DEPTH_LIMIT if SUBTREE_LEVELS is None else SUBTREE_LEVELS
 
 # 一次最多收幾頁，達到就停。一個節點一次請求，這道上限讓你不會等到天亮。
 MAX_PAGES = 300
@@ -673,6 +685,23 @@ class ConfluencePages(object):
             "請給數字 id、帶 pageId 的網址，或 /display/<空間>/<標題> 形式的連結。"
             % (what, target))
 
+    def root(self):
+        """ROOT_PAGE 那一頁本身 —— 全收模式的起點。
+
+        只有 ROOT_PAGE 走得通：SPACE_KEY 是「空間 + 標題」的查法，給不出
+        「整個空間的根」這種東西（空間可以有好幾個頂層頁面）。
+        """
+        if not ROOT_PAGE:
+            raise SystemExit(
+                "全收模式要有一個起點：請把 ROOT_PAGE 填成那些版本頁（v1.0、"
+                "v2.0…）的共同父頁面，數字 id、網址或 display 連結都可以。\n"
+                "只填 SPACE_KEY 的話請改用路徑模式，例如 PATHS = [\"v1.0\"]。")
+
+        root_id = self.resolve_id(ROOT_PAGE, "ROOT_PAGE")
+        print("請求     : %s/rest/api/content/%s?expand=body.storage"
+              % (CONFLUENCE_URL.rstrip("/"), root_id), file=sys.stderr)
+        return self.page(root_id)
+
     def top(self, title):
         """路徑的第一層。ROOT_PAGE 有填就從它的子頁找，否則用空間 + 標題查。"""
         if ROOT_PAGE:
@@ -700,7 +729,7 @@ class ConfluencePages(object):
     def subtree(self, page_id):
         return self._api.get_descendant_pages(
             CONFLUENCE_URL, CONFLUENCE_TOKEN, page_id,
-            max_depth=SUBTREE_LEVELS, expand=self.expand,
+            max_depth=subtree_levels(), expand=self.expand,
             max_items=MAX_PAGES, verify_ssl=VERIFY_SSL)
 
     def page(self, page_id):
@@ -716,8 +745,11 @@ def walk_path(pages, path, problems):
     資訊，沒有它只能去瀏覽器上一層一層對。
     """
     if not path:
-        problems.append("路徑是空的")
-        return None
+        # 空路徑 = 不挑，從 ROOT_PAGE 本身開始收。
+        node = pages.root()
+        if node is None:
+            problems.append("拿不到 ROOT_PAGE 那一頁")
+        return node
 
     node = pages.top(path[0])
     if node is None:
@@ -806,7 +838,7 @@ def collect(pages, paths, problems):
         if node is None:
             continue
 
-        where = " / ".join(path)
+        where = " / ".join(path) or (node.get("title") or "root")
         take(node, where)
 
         # 子樹：get_descendant_pages 是深度優先，parent_id 讓我們接得出路徑。
@@ -920,7 +952,9 @@ _CONTAINER = "<p>這一層只是分類，規則寫在底下的頁面。</p>"
 #   v1.0 / ssd / feat / p1、p2        v1.0 / sd / feat / p3
 #   v2.0 / ssd、sd                    （v2.0 底下還沒寫規則）
 FAKE_TREE = {
-    "100": {"title": "v1.0", "parent": None, "storage": _CONTAINER},
+    # "0" 就是 ROOT_PAGE 那一頁：版本頁的共同父頁面。
+    "0": {"title": "規則根", "parent": None, "storage": _CONTAINER},
+    "100": {"title": "v1.0", "parent": "0", "storage": _CONTAINER},
     "110": {"title": "ssd", "parent": "100", "storage": _CONTAINER},
     "111": {"title": "feat", "parent": "110", "storage": _CONTAINER},
     "112": {"title": "p1", "parent": "111",
@@ -931,10 +965,13 @@ FAKE_TREE = {
     "121": {"title": "feat", "parent": "120", "storage": _CONTAINER},
     "122": {"title": "p3", "parent": "121",
             "storage": _rules_page([_R_VERSION], [_C_TIMEOUT])},
-    "200": {"title": "v2.0", "parent": None, "storage": _CONTAINER},
+    "200": {"title": "v2.0", "parent": "0", "storage": _CONTAINER},
     "210": {"title": "ssd", "parent": "200", "storage": _CONTAINER},
     "220": {"title": "sd", "parent": "200", "storage": _CONTAINER},
 }
+
+
+_FAKE_ROOT = "0"
 
 
 class FakePages(object):
@@ -952,10 +989,11 @@ class FakePages(object):
         return {"id": page_id, "title": row["title"],
                 "body": {"storage": {"value": row["storage"]}}}
 
+    def root(self):
+        return self._page(_FAKE_ROOT)
+
     def top(self, title):
-        return _match_title(
-            [self._page(page_id) for page_id, row in sorted(self._tree.items())
-             if row["parent"] is None], title)
+        return _match_title(self.children(_FAKE_ROOT), title)
 
     def children(self, page_id):
         return [self._page(one) for one, row in sorted(self._tree.items())
@@ -965,7 +1003,7 @@ class FakePages(object):
         out = []
 
         def walk(parent, depth):
-            if depth > SUBTREE_LEVELS:
+            if depth > subtree_levels():
                 return
             for child in self.children(parent):
                 out.append({"depth": depth, "parent_id": parent,
@@ -1035,11 +1073,21 @@ def run_single(args, problems):
 
 
 def run_paths(args, problems):
-    """路徑模式：走階層、收整支。命令列沒給路徑就用設定區的 PATHS。"""
+    """路徑模式：走階層、收整支。
+
+    命令列沒給路徑就用設定區的 PATHS；兩邊都沒有（或下了 --all）就是全收 ——
+    空路徑代表「從 ROOT_PAGE 本身開始」。
+    """
     given = args.paths or PATHS
-    if not args.paths:
-        print("路徑來源 : 設定區的 PATHS（命令列沒給）", file=sys.stderr)
-    paths = [parse_path(one) for one in given]
+    if args.all or not given:
+        paths = [[]]
+        print("範圍     : ROOT_PAGE 底下全部（%s）"
+              % ("--all" if args.all else "設定區的 PATHS 是空的"),
+              file=sys.stderr)
+    else:
+        if not args.paths:
+            print("路徑來源 : 設定區的 PATHS（命令列沒給）", file=sys.stderr)
+        paths = [parse_path(one) for one in given]
 
     if args.demo:
         print("來源     : 內建假樹（沒有連線）", file=sys.stderr)
@@ -1052,9 +1100,12 @@ def run_paths(args, problems):
         pages = ConfluencePages()
 
     for path in paths:
-        print("路徑     : %s" % " / ".join(path), file=sys.stderr)
-    print("往下     : 最多 %d 層、%s 頁"
-          % (SUBTREE_LEVELS, MAX_PAGES if MAX_PAGES is not None else "不限"),
+        if path:
+            print("路徑     : %s" % " / ".join(path), file=sys.stderr)
+    print("往下     : %s、最多 %s 頁"
+          % ("不限層數" if SUBTREE_LEVELS is None
+             else "最多 %d 層" % SUBTREE_LEVELS,
+             MAX_PAGES if MAX_PAGES is not None else "不限"),
           file=sys.stderr)
     print("-" * 60, file=sys.stderr)
 
@@ -1074,6 +1125,8 @@ def main():
         epilog='例：%(prog)s "v1.0, ssd, feat, p1" -o rules.json')
     parser.add_argument("paths", nargs="*", metavar="路徑",
                         help='頁面階層的路徑，逗號分隔，例如 "v1.0, ssd, feat"')
+    parser.add_argument("--all", action="store_true",
+                        help="不挑路徑，從 ROOT_PAGE 一路往下收完")
     parser.add_argument("--demo", action="store_true",
                         help="用內建資料，不連線、不需要 requests")
     parser.add_argument("--file", help="單頁模式：解析存下來的 storage 檔")
@@ -1081,13 +1134,15 @@ def main():
     parser.add_argument("-o", "--out", help="JSON 寫到這個檔，不給就印在 stdout")
     args = parser.parse_args()
 
-    if args.paths and (args.file or args.page):
-        raise SystemExit("路徑模式與單頁模式不能混用：給路徑，或給 --file／--page")
+    if (args.paths or args.all) and (args.file or args.page):
+        raise SystemExit("路徑模式與單頁模式不能混用：給路徑或 --all，"
+                         "或給 --file／--page")
 
-    # 哪個模式？由明確到預設：命令列的路徑 → --file／--page → 設定區的 PATHS
-    # → 設定區的 PAGE。寫死 PATHS 之後不帶參數跑就是路徑模式。
-    use_paths = bool(args.paths) or (not args.file and not args.page
-                                     and bool(PATHS))
+    # 哪個模式？由明確到預設：
+    #   命令列的路徑／--all → --file／--page → 設定區的 PATHS → 全收
+    # 所以不帶任何參數跑就是「從 ROOT_PAGE 全收」。
+    use_paths = (bool(args.paths) or args.all
+                 or (not args.file and not args.page))
 
     problems = []
     try:
