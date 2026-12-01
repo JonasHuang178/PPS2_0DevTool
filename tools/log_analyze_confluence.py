@@ -8,11 +8,28 @@
     log_analyze_confluence.py   讀 tools/confluence_rules_parse_demo.py 產生的
                                 JSON，動態組出 EXTRACTS／CASES   ← 這一支
 
-    # 先從 Confluence 收規則
-    python tools/confluence_rules_parse_demo.py --all -o tools/rules.json
-    # 再分析 log
+    # 讀現成的規則（上一次收下來的那份），分析設定區的 LOG_FILENAME
     python tools/log_analyze_confluence.py
-    python tools/log_analyze_confluence.py other_rules.json
+
+    # 指定 log（相對於你下指令的位置）
+    python tools/log_analyze_confluence.py mylog.log
+    python tools/log_analyze_confluence.py ~/logs/run42.log
+
+    # 先去 Confluence 收規則（覆寫 RULES_JSON），再分析
+    python tools/log_analyze_confluence.py --paths "v1.0, ssd, feat, p1"
+    python tools/log_analyze_confluence.py --paths "v1.0, ssd, feat, p1" mylog.log
+    python tools/log_analyze_confluence.py --paths "v1.0, ssd" --paths "v2.0, sd"
+    python tools/log_analyze_confluence.py --paths "v1.0" --demo mylog.log
+
+    # 臨時讀別的規則檔，不去連線、不動 RULES_JSON
+    python tools/log_analyze_confluence.py --rules other_rules.json mylog.log
+
+--paths 是**轉交**給 confluence_rules_parse_demo.py 的，路徑的寫法、層數檢查
+（PATH_DEPTH）、走不到怎麼辦（STRICT_PATHS）全由那一支決定 —— 這裡只多做一件
+事：它回 2（什麼都沒收到）時就不分析。少收一頁的規則拿去跑分析不會報錯，只會
+得到一個安靜的錯答案。
+
+不給 --paths 就完全不連線，讀 RULES_JSON 那個檔而已。
 
 做法是 **JSON → 規則文字 → 原本那套解析**，不是「JSON 直接變資料結構」。繞這一圈
 是故意的：
@@ -43,8 +60,10 @@ cases 的**順序就是優先順序**（SINGLE_VERDICT 開著時，好幾個案�
 其餘的設計說明見 log_analyze_locked.py 的檔頭，兩支完全相同。
 """
 
+import argparse
 import json
 import os
+import subprocess
 import sys
 
 # ===========================================================================
@@ -57,12 +76,27 @@ AI_VERIFY_SSL = False
 AI_TIMEOUT_SECONDS = 120
 AI_RETRIES = 1
 
+# 沒給 log 路徑時要分析哪一份。相對於這個檔案所在的資料夾（tools/）。
 LOG_FILENAME = "test.log"
 
-# 規則 JSON 的路徑，相對於這個檔案所在的資料夾（tools/）。
-# 產生方式：python tools/confluence_rules_parse_demo.py --all -o tools/rules.json
-# 命令列給第一個參數時以那個為準。
+# 規則 JSON 寫在哪、從哪讀，相對於這個檔案所在的資料夾（tools/）。**寫死**。
+#
+# 預設值和 confluence_rules_parse_demo.py 的 OUTPUT_JSON 是同一個地方，所以
+# 兩支接得上，不用各自改。
+#
+#   不給 --paths  →  直接讀這個檔（規則是上一次收下來的）
+#   給了 --paths  →  先去 Confluence 收，**覆寫**這個檔，再讀它
+#
+# 命令列的 --rules 可以臨時指到別的檔（例如比對兩份規則的差別）。
 RULES_JSON = "rules.json"
+
+# --paths 時要叫哪一支去收。同樣相對於 tools/。
+#
+# 刻意**不**在這裡放一份 PATHS 設定：那支腳本的設定區已經有 PATHS、ROOT_PAGE、
+# SPACE_KEY、PATH_DEPTH、STRICT_PATHS 一整組，在這裡再放一份，兩邊遲早會不一樣，
+# 而「規則少收了一頁」是不會報錯的 —— 分析照跑，只是答案悄悄變了。要寫死路徑就
+# 寫在那一支的 PATHS 裡，這裡不給 --paths 的時候也就不會去連線。
+COLLECTOR = "confluence_rules_parse_demo.py"
 
 # 讀不到 JSON（不存在、壞掉、空的、沒有任何規則）時怎麼辦。
 #   "fallback"  退回這個檔裡的 FALLBACK_EXTRACTS／FALLBACK_CASES，並大聲標明
@@ -748,7 +782,42 @@ def load_rules(path):
     use_fallback_rules(why)
 
 
-load_rules(RULES_JSON)
+def collect_rules(paths, demo=False):
+    """叫 COLLECTOR 去 Confluence 收規則，覆寫 RULES_JSON。回它的回傳值。
+
+    走子行程而不是 import 那支來用，有兩個理由：
+
+      * 它的失敗訊息值錢 —— 路徑走不到時會列出「那一層有哪些頁面」，404 時會列
+        出四種成因。import 進來自己接例外的話，這些得重寫一遍，然後慢慢飄掉。
+      * 它的回傳值已經分三級（0 正常／1 有格式問題但照產／2 什麼都沒產），
+        正好是這裡要的判斷依據。
+
+    stdout／stderr 都直接繼承，所以收集過程你是即時看到的，和單獨跑那一支一樣。
+    """
+    script = os.path.join(_HERE, COLLECTOR)
+    if not os.path.isfile(script):
+        raise SystemExit("找不到收集腳本：%s（設定區的 COLLECTOR）" % script)
+
+    out = RULES_JSON if os.path.isabs(RULES_JSON) else os.path.join(_HERE, RULES_JSON)
+
+    # sys.executable 而不是 "python"：在 venv 或 py launcher 下，"python" 不保證
+    # 是現在跑著的這一個。
+    command = [sys.executable, script] + list(paths) + ["-o", out]
+    if demo:
+        command.append("--demo")
+
+    print("收集規則 : %s" % " ".join(command[1:]), file=sys.stderr)
+    print("=" * 60, file=sys.stderr)
+    code = subprocess.call(command)
+    print("=" * 60, file=sys.stderr)
+    return code, out
+
+
+if __name__ != "__main__":
+    # 被 import 當模組用的話，照設定區那一份先載起來，維持原本的行為。
+    # 直接跑的時候改由 main() 決定 —— 要先去 Confluence 收的話，這裡就載早了，
+    # 會先噴一次「讀不到 rules.json」的警告，而那個檔案一秒後就被產出來。
+    load_rules(RULES_JSON)
 
 
 def allowed_conds(rule):
@@ -1154,13 +1223,60 @@ def main():
     except AttributeError:
         pass
 
-    # 命令列給了路徑就用那一份規則，重新載入一次（import 時已經載過預設的）。
-    if len(sys.argv) > 1:
-        load_rules(sys.argv[1])
+    parser = argparse.ArgumentParser(
+        description="讀 Confluence 收下來的規則 JSON，分析一份 log",
+        epilog='例：%(prog)s --paths "v1.0, ssd, feat, p1" mylog.log')
+    parser.add_argument("log", nargs="?", metavar="log 路徑",
+                        help="要分析的 log（相對於你下指令的位置）；"
+                             "不給就用設定區的 LOG_FILENAME")
+    parser.add_argument("--paths", action="append", metavar="路徑",
+                        help="頁面階層的路徑，逗號分隔，例如 "
+                             '"v1.0, ssd, feat, p1"。給了就先去 Confluence 收一次'
+                             "規則並覆寫 RULES_JSON；可以重複給好幾條")
+    parser.add_argument("--rules", metavar="JSON",
+                        help="臨時改讀別的規則 JSON，不動設定區的 RULES_JSON")
+    parser.add_argument("--demo", action="store_true",
+                        help="--paths 時用收集腳本的內建假樹，不連線")
+    args = parser.parse_args()
 
-    log_path = os.path.join(_HERE, LOG_FILENAME)
+    if args.demo and not args.paths:
+        raise SystemExit("--demo 要配 --paths 才有意義（它是收集那一段的選項）")
+    if args.rules and args.paths:
+        raise SystemExit("--rules 和 --paths 不能一起給：一個是「讀現成的這份」，"
+                         "一個是「現在去收一份」。")
+
+    # log 參數本來是規則 JSON 的位置（舊版的第一個參數），所以指到 .json 時特別
+    # 提一句 —— 不然它會被當成 log 讀進去，然後得到一個「AI 什麼都沒抓到」的
+    # 結果，而那個結果看起來像規則寫壞了，離成因很遠。
+    if args.log and args.log.lower().endswith(".json"):
+        print("⚠️ 第一個參數現在是 **log 的路徑**，不是規則 JSON。", file=sys.stderr)
+        print("⚠️ 要指定規則檔請用 --rules %s。" % args.log, file=sys.stderr)
+
+    # 規則：--paths 就現在去收，否則讀現成的那一份。
+    if args.paths:
+        code, out = collect_rules(args.paths, demo=args.demo)
+        if code == 2:
+            print("規則沒收到（收集腳本回 2），不分析 —— 少收一頁的規則拿去跑"
+                  "分析只會得到安靜的錯答案。", file=sys.stderr)
+            return 1
+        if code == 1:
+            print("⚠️ 收集腳本回報格式問題（見上面），JSON 照產，繼續分析。",
+                  file=sys.stderr)
+        load_rules(out)
+    else:
+        load_rules(args.rules or RULES_JSON)
+
+    # log 的路徑照一般命令列習慣，相對於你下指令的位置；設定區的 LOG_FILENAME
+    # 則相對於 tools/，和 RULES_JSON 一致。
+    if args.log:
+        log_path = os.path.abspath(args.log)
+    else:
+        log_path = os.path.join(_HERE, LOG_FILENAME)
+
     if not os.path.isfile(log_path):
         print("找不到 log：%s" % log_path, file=sys.stderr)
+        if os.path.isdir(log_path):
+            print("（那是一個目錄，不是檔案）", file=sys.stderr)
         return 1
 
     with open(log_path, "r", encoding="utf-8", errors="replace") as handle:
@@ -1208,7 +1324,7 @@ def main():
     # print(json.dumps(data, ensure_ascii=False, indent=2))
 
     try:
-        print(render_summary(data, log_name=LOG_FILENAME))
+        print(render_summary(data, log_name=os.path.basename(log_path)))
     except ValueError as exc:
         print("summary 樣板有問題：%s" % exc, file=sys.stderr)
         return 1
