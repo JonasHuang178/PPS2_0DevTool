@@ -23,13 +23,31 @@
 
 區段標題用什麼標記都行（項目符號、標題、單純一行字），只要那行的文字對得上
 SECTION_EXTRACTS／SECTION_CASES —— 腳本找的是「這段文字之後的第一張表」。
+對欄靠標頭的名稱，所以欄位的順序可以不一樣、也可以多出沒用到的欄。
 
-一條關鍵訊息可以佔好幾列：**編號相同的列是同一條**。
-  * 「輸出條件」留空的那一列，它的「輸出」就是預設輸出（所有條件都不成立時
-    用的那一句）。一條最多一列這種。
-  * 「輸出條件」有填的列，依**列的順序**編成 1、2、3……編號是程式發的，
-    作者不用寫、也就不會寫錯。
-  * 續列裡「項目名稱」「怎麼找」這些欄位留空就是「同上」，不必重複貼。
+一條關鍵訊息的多個條件寫在**同一格**裡，用 1. 2. 3. 分段：
+
+    | 輸出條件                      | 輸出                          |
+    | 1. 一次都沒命中。              | 0. 此測試模式為 `<取到的內容>` |
+    | 2. 有 Fail 且含 debug mode。   | 1. log 裡沒有記錄測試模式      |
+    | 3. 有 Fail 且不含 debug mode。 | 2. 本次測試為 Fail，並開啟…    |
+    |                               | 3. 本次測試為 Fail，沒有開啟… |
+
+編號怎麼來（兩格一樣的規則）：
+
+  * 每一段都自己帶 "1." "2." 這種前綴 → 就用它寫的號
+  * 一段都沒帶號 → 依**段落順序**發 1、2、3……（所以 Confluence 的自動編號
+    清單也可以，數字雖然不在文字裡，順序還在）
+  * 有些帶有些沒帶 → 當成寫錯，進 problems
+
+配對靠號碼：輸出條件 N 配輸出 N。**輸出的 0 號是預設輸出**（所有條件都不成立
+時那一句）。想要預設輸出就得手打 "0."，自動編號清單從 1 開始、表達不出 0。
+
+「輸出條件」整格空白時，「輸出」那一格就整格當預設輸出 —— 沒有條件要判斷的
+規則就這樣寫一句話。
+
+同一條規則也可以佔好幾列（**編號相同的列是同一條**，續列裡留空的欄位是
+「同上」），各列的條件依序接在後面。JSON 裡的 number 是程式依序發的。
 
 解析完的 JSON 直接對應 log_analyze_locked.py 要的那幾樣東西，但這支**不會**
 去改那個腳本 —— 接線是下一步的事。
@@ -37,6 +55,7 @@ SECTION_EXTRACTS／SECTION_CASES —— 腳本找的是「這段文字之後的�
 
 import argparse
 import json
+import re
 import sys
 
 from html.parser import HTMLParser
@@ -84,6 +103,12 @@ CASE_FIELDS = {
     "action": "處理方式",
 }
 
+# 預設輸出在「輸出」那一格裡的號碼。
+DEFAULT_NUMBER = 0
+
+# 一段的開頭長什麼樣算帶了號碼："1." "2、" "3)" 都算。
+_NUMBERED = re.compile(r"^(\d+)\s*[.、)）]\s*(.+)$", re.S)
+
 # 自簽憑證的地端服務要設 False，否則 SSL 驗證會先失敗。
 VERIFY_SSL = False
 
@@ -101,8 +126,15 @@ sys.path.insert(0, os.path.join(_REPO_ROOT, "scripts"))
 
 
 # ---------------------------------------------------------------------------
-# 一、把 storage 裡的表格拆成「列 × 格」
+# 一、把 storage 裡的表格拆成「列 × 格 × 段」
 # ---------------------------------------------------------------------------
+
+# 這些標籤收起來的時候算一個段落界線。少了這一步，<p>1. A</p><p>2. B</p>
+# 會黏成 "1. A2. B"，條件就切不開了。
+_BLOCK_TAGS = ("p", "li", "div", "h1", "h2", "h3", "h4", "h5", "h6")
+
+_BREAK = "\n"               # 段落界線的記號，只在格子內部用
+
 
 class _TableReader(HTMLParser):
     """從 storage 挑出表格。只收最外層的表，巢狀表的文字併進所在的格。
@@ -110,13 +142,16 @@ class _TableReader(HTMLParser):
     用 html.parser 而不是正規表示式：格子裡會有 <p>、<br/>、&quot; 這些東西，
     巨集甚至會帶一整張表進來，用字串比對遲早會漏。
 
+    每一格存的是**段落清單**，因為「輸出條件」和「輸出」要依 1. 2. 3. 切開，
+    而那些號碼在 storage 裡是分散在各自的 <p> 或 <li> 裡的。
+
     每張表記下它在原文裡的位置（行, 欄），這樣才能回答「某段文字之後的第一張
     表是哪一張」—— storage 常常整頁擠成一行，所以位置要連欄一起比。
     """
 
     def __init__(self):
         HTMLParser.__init__(self, convert_charrefs=True)
-        self.tables = []        # [{"at": (行, 欄), "rows": [[格, ...], ...]}]
+        self.tables = []        # [{"at": (行, 欄), "rows": [[[段, ...], ...], ...]}]
         self.texts = []         # [((行, 欄), 文字)]，用來找區段標題
         self.spans = []         # 有 colspan/rowspan 的格，欄位會對不起來
         self._open = []         # 表格的巢狀堆疊
@@ -133,11 +168,12 @@ class _TableReader(HTMLParser):
                 self._rows = []
             return
 
-        if len(self._open) != 1:
-            # 不在表格裡，或在巢狀表裡 —— 巢狀表的文字還是會進外層的格。
-            if tag == "br" and self._cell is not None:
-                self._cell.append(" ")
+        if tag == "br" and self._cell is not None:
+            self._cell.append(_BREAK)
             return
+
+        if len(self._open) != 1:
+            return                  # 不在表格裡，或在巢狀表裡
 
         if tag == "tr":
             self._row = []
@@ -146,8 +182,6 @@ class _TableReader(HTMLParser):
             for name, value in attrs:
                 if name in ("colspan", "rowspan") and value not in (None, "1"):
                     self.spans.append((self.getpos(), name, value))
-        elif tag == "br" and self._cell is not None:
-            self._cell.append(" ")
 
     def handle_endtag(self, tag):
         if tag == "table":
@@ -159,13 +193,16 @@ class _TableReader(HTMLParser):
                 self._rows = None
             return
 
+        if tag in _BLOCK_TAGS and self._cell is not None:
+            self._cell.append(_BREAK)
+            return
+
         if len(self._open) != 1:
             return
 
         if tag in ("td", "th") and self._cell is not None:
-            text = " ".join("".join(self._cell).split())
             if self._row is not None:
-                self._row.append(text)
+                self._row.append(_segments("".join(self._cell)))
             self._cell = None
         elif tag == "tr" and self._row is not None:
             if self._rows is not None:
@@ -179,6 +216,21 @@ class _TableReader(HTMLParser):
         text = " ".join(data.split())
         if text:
             self.texts.append((self.getpos(), text))
+
+
+def _segments(raw):
+    """一格的原文 → 段落清單。每一段內部的空白收成一個空格，空段丟掉。"""
+    out = []
+    for piece in raw.split(_BREAK):
+        text = " ".join(piece.split())
+        if text:
+            out.append(text)
+    return out
+
+
+def cell_text(cell):
+    """一格的全部文字（段落用空格接起來）。不需要分段的欄位用這個。"""
+    return " ".join(cell)
 
 
 def read_page(storage):
@@ -210,7 +262,7 @@ def table_after(tables, texts, names, problems):
 # ---------------------------------------------------------------------------
 
 def rows_as_dicts(table, fields, where, problems):
-    """把一張表變成 [{欄位鍵: 值}, ...]，第一列當標頭。
+    """把一張表變成 [{欄位鍵: 段落清單}, ...]，第一列當標頭。
 
     對欄靠的是標頭的**名稱**，不是第幾欄 —— 所以頁面上欄位的順序可以調、
     可以多一欄備註，解析不受影響。沒有名字的欄（標頭那一格是空的）直接忽略，
@@ -221,7 +273,7 @@ def rows_as_dicts(table, fields, where, problems):
         problems.append("%s 的表格是空的" % where)
         return []
 
-    header = rows[0]
+    header = [cell_text(cell) for cell in rows[0]]
     wanted = dict((label, key) for key, label in fields.items())
 
     index = {}
@@ -258,7 +310,98 @@ def rows_as_dicts(table, fields, where, problems):
 
 
 # ---------------------------------------------------------------------------
-# 三、把列組成規則
+# 三、一格裡的 1. 2. 3.
+# ---------------------------------------------------------------------------
+
+def split_numbered(cell, where, problems):
+    """一格的段落清單 → {號碼: 文字}。
+
+    規則只有一條：**有人寫號就照他寫的，沒人寫號就照順序發。** 一半寫一半沒寫
+    是寫錯 —— 那種情況下猜錯的代價是句子配到別的條件上，寧可報錯。
+
+    沒寫號時依順序發 1、2、3……所以 Confluence 的自動編號清單（<ol>）也通，
+    它的數字不在文字裡，但順序還在。
+    """
+    if not cell:
+        return {}
+
+    marked = [_NUMBERED.match(text) for text in cell]
+    numbered = [one for one in marked if one]
+
+    if not numbered:                            # 一段都沒帶號 → 照順序發
+        return dict(enumerate(cell, start=1))
+
+    if len(numbered) != len(cell):
+        plain = [text for text, hit in zip(cell, marked) if not hit]
+        problems.append(
+            "%s這一格有些段落帶號碼、有些沒帶 —— 要嘛每一段都寫 1. 2. 3.，"
+            "要嘛每一段都別寫。沒帶號的是：%s"
+            % (where, "、".join(repr(one) for one in plain)))
+        return {}
+
+    out = {}
+    for hit in numbered:
+        number = int(hit.group(1))
+        text = hit.group(2).strip()
+        if number in out:
+            problems.append("%s這一格有兩段都是 %d." % (where, number))
+            continue
+        out[number] = text
+    return out
+
+
+def pair_numbered(cond_cell, out_cell, where, problems):
+    """把一列的「輸出條件」與「輸出」配成對。
+
+    回 (預設輸出, [(條件, 輸出), ...])。配對靠號碼，輸出的 0 號是預設輸出。
+
+    「輸出條件」整格空白時不配對：「輸出」整格就是預設輸出，這是沒有條件要
+    判斷的規則的寫法。
+    """
+    if not cond_cell:
+        if not out_cell:
+            return ("", [])
+        # 整格當一句。開頭寫了 "0." 的話把那個號拿掉，不要漏進句子裡。
+        text = cell_text(out_cell)
+        hit = _NUMBERED.match(text)
+        if hit and int(hit.group(1)) == DEFAULT_NUMBER:
+            text = hit.group(2).strip()
+        return (text, [])
+
+    conditions = split_numbered(cond_cell, "%s的「輸出條件」" % where, problems)
+    outputs = split_numbered(out_cell, "%s的「輸出」" % where, problems)
+    if not conditions:
+        return ("", [])
+
+    if DEFAULT_NUMBER in conditions:
+        problems.append("%s的「輸出條件」不可以有 %d. —— %d 號是留給預設輸出的"
+                        % (where, DEFAULT_NUMBER, DEFAULT_NUMBER))
+        del conditions[DEFAULT_NUMBER]
+
+    default = outputs.pop(DEFAULT_NUMBER, "")
+
+    pairs = []
+    for number in sorted(conditions):
+        if number not in outputs:
+            problems.append("%s的輸出條件 %d. 沒有同號的輸出" % (where, number))
+            continue
+        pairs.append((conditions[number], outputs.pop(number)))
+
+    for number in sorted(outputs):
+        problems.append("%s的輸出 %d. 沒有同號的輸出條件（%r）"
+                        % (where, number, outputs[number]))
+
+    expected = list(range(1, len(conditions) + 1))
+    if sorted(conditions) != expected:
+        problems.append(
+            "%s的輸出條件號碼要從 1 開始、不能跳號 —— 目前是 %s，期待 %s"
+            % (where, sorted(conditions), expected))
+
+    return (default, pairs)
+
+
+# ---------------------------------------------------------------------------
+# 四、把列組成規則
 # ---------------------------------------------------------------------------
 
 _INHERIT = ("item", "how", "what", "multiple")
@@ -267,15 +410,15 @@ _INHERIT = ("item", "how", "what", "multiple")
 def build_extracts(rows, problems):
     """把「關鍵資訊」的列組成規則清單。
 
-    編號相同的列是同一條；續列裡留空的欄位是「同上」。輸出條件留空的那一列
-    是預設輸出（編號 0），其餘依列序編 1、2、3……
+    編號相同的列是同一條；續列裡留空的欄位是「同上」。同一條的條件依列序接在
+    後面，JSON 裡的 number 是程式發的 —— 格子裡寫的號只用來配對，不會外流。
     """
     rules = []
     by_id = {}
     last_id = ""
 
     for row in rows:
-        ident = row["id"] or last_id            # 編號留空 = 同上
+        ident = cell_text(row["id"]) or last_id      # 編號留空 = 同上
         if not ident:
             problems.append("第 %d 列沒有編號，而且前面也沒有可以接的編號"
                             % row["_row"])
@@ -285,37 +428,33 @@ def build_extracts(rows, problems):
         rule = by_id.get(ident)
         if rule is None:
             rule = {"id": ident, "item": "", "how": "", "what": "",
-                    "multiple": "", "default_output": "", "conds": [],
-                    "_rows": []}
+                    "multiple": "", "default_output": "", "conds": []}
             by_id[ident] = rule
             rules.append(rule)
 
-        rule["_rows"].append(row["_row"])
         for key in _INHERIT:
-            if row[key] and not rule[key]:
-                rule[key] = row[key]
-            elif row[key] and row[key] != rule[key]:
+            text = cell_text(row[key])
+            if text and not rule[key]:
+                rule[key] = text
+            elif text and text != rule[key]:
                 problems.append(
                     "編號 %s 的「%s」在第 %d 列又寫了一次、而且不一樣（%r vs %r）"
                     "—— 續列裡這幾欄留空就是同上"
-                    % (ident, EXTRACT_FIELDS[key], row["_row"],
-                       row[key], rule[key]))
+                    % (ident, EXTRACT_FIELDS[key], row["_row"], text, rule[key]))
 
-        condition, output = row["condition"], row["output"]
-        if condition:
-            if not output:
-                problems.append("編號 %s 第 %d 列有輸出條件、但「輸出」是空的"
+        where = "編號 %s（第 %d 列）" % (ident, row["_row"])
+        default, pairs = pair_numbered(row["condition"], row["output"],
+                                       where, problems)
+        if default:
+            if rule["default_output"]:
+                problems.append("編號 %s 有兩個預設輸出（第 %d 列又給了一個）"
                                 % (ident, row["_row"]))
-                continue
+            else:
+                rule["default_output"] = default
+
+        for condition, output in pairs:
             rule["conds"].append({"number": len(rule["conds"]) + 1,
                                   "condition": condition, "output": output})
-        elif output:
-            if rule["default_output"]:
-                problems.append(
-                    "編號 %s 有兩列的輸出條件都是空的（第 %s 列）—— 預設輸出"
-                    "只能有一列" % (ident, "、".join(str(n) for n in rule["_rows"])))
-                continue
-            rule["default_output"] = output
 
     items = {}
     for rule in rules:
@@ -329,10 +468,8 @@ def build_extracts(rows, problems):
 
         if not rule["default_output"]:
             problems.append(
-                "編號 %s 沒有預設輸出 —— 請補一列：輸出條件留空、「輸出」填上"
-                "所有條件都不成立時要講的那一句" % rule["id"])
-
-        del rule["_rows"]
+                "編號 %s 沒有預設輸出 —— 在「輸出」那一格補一段 %d.，寫所有"
+                "條件都不成立時要講的那一句" % (rule["id"], DEFAULT_NUMBER))
 
     return rules
 
@@ -343,8 +480,8 @@ def build_cases(rows, problems):
     seen = set()
 
     for row in rows:
-        case = dict((key, row[key]) for key in CASE_FIELDS)
-        empty = [CASE_FIELDS[key] for key in sorted(CASE_FIELDS) if not row[key]]
+        case = dict((key, cell_text(row[key])) for key in CASE_FIELDS)
+        empty = [CASE_FIELDS[key] for key in sorted(CASE_FIELDS) if not case[key]]
         if empty:
             problems.append("第 %d 列的案例少了這幾欄：%s"
                             % (row["_row"], "、".join(empty)))
@@ -386,11 +523,22 @@ def parse_rules(storage):
 
 
 # ---------------------------------------------------------------------------
-# 四、內建範例：不連線也能確認解析規則
+# 五、內建範例：不連線也能確認解析規則
 # ---------------------------------------------------------------------------
 
 def _cell(text, tag="td"):
-    return "<%s><p>%s</p></%s>" % (tag, text, tag)
+    """一格。
+
+    text 給 list 就一段一個 <p>，模擬頁面上分行寫的樣子；開頭是 "<" 的字串
+    當成現成的標籤原樣放進去（拿來塞 <ol> 清單）。
+    """
+    if isinstance(text, (list, tuple)):
+        body = "".join("<p>%s</p>" % one for one in text)
+    elif text.startswith("<"):
+        body = text
+    else:
+        body = "<p>%s</p>" % text if text else ""
+    return "<%s>%s</%s>" % (tag, body, tag)
 
 
 def _table(header, rows):
@@ -400,28 +548,43 @@ def _table(header, rows):
     return "<table><tbody>%s</tbody></table>" % "".join(out)
 
 
-# 刻意做得和真頁面一樣彎：項目符號當區段標題、標頭多一欄「備註」、續列的
-# 編號與項目名稱留空、條件與輸出同列。
+# 刻意做得和真頁面一樣彎：項目符號當區段標題、標頭多一欄「備註」、條件與輸出
+# 寫在同一格用 1. 2. 3. 分段、K-006 的條件用 Confluence 的自動編號清單
+# （文字裡沒有數字，只剩順序）。
 SAMPLE_STORAGE = (
     "<ul><li><p>關鍵資訊</p></li></ul>"
     + _table(
         ["編號", "項目名稱", "怎麼找", "要取什麼", "多筆處理",
          "輸出條件", "輸出", "備註"],
         [
+            # 三個條件 + 預設輸出，兩格都手打號碼。
             ["K-001", "測試模式", '在 log 裡找出現 "support mode:" 的那一行。',
              '取 "support mode:" 這個冒號後面的全部內容，到該行結尾為止。',
-             "只取第一個", "", "此測試模式為 `&lt;取到的內容&gt;`", ""],
-            ["", "", "", "", "", "如果這一條一次都沒命中。",
-             "log 裡沒有記錄測試模式", ""],
-            ["", "", "", "", "",
-             '如果 log 裡有出現 "Test Case Fail"，而且取到的值包含 "debug mode"。',
-             "本次測試為 Fail，並開啟 debug mode", ""],
-            ["", "", "", "", "",
-             '如果 log 裡有出現 "Test Case Fail"，而且取到的值不包含 "debug mode"。',
-             "本次測試為 Fail，沒有開啟 debug mode", "優先度低"],
+             "只取第一個",
+             ["1. 如果這一條一次都沒命中。",
+              '2. 如果 log 裡有出現 "Test Case Fail"，而且取到的值包含 "debug mode"。',
+              '3. 如果 log 裡有出現 "Test Case Fail"，而且取到的值不包含 "debug mode"。'],
+             ["0. 此測試模式為 `&lt;取到的內容&gt;`",
+              "1. log 裡沒有記錄測試模式",
+              "2. 本次測試為 Fail，並開啟 debug mode",
+              "3. 本次測試為 Fail，沒有開啟 debug mode"],
+             "優先度低"],
+            # 沒有條件：輸出整格就是預設輸出。
             ["K-003", "連接裝置", '在 log 裡找出現 "Device connected:" 的那些行。',
              '取 "Device connected:" 冒號後面的第一個字，遇到空白或括號就停。',
              "全部列出", "", "此次連接的裝置為 `&lt;取到的內容&gt;`", ""],
+            # 條件那一格用 Confluence 的自動編號清單：文字裡沒有數字，只剩
+            # 順序。輸出照樣要手打 0.，自動清單從 1 開始、表達不出預設輸出。
+            ["K-006", "套件版本",
+             '在 log 裡找同一行裡先出現 "Package version"、後面又出現 '
+             '"from JIRA key" 的那一行。',
+             "取兩個值：版本號與 JIRA key，value 回陣列。",
+             "只取第一個",
+             "<ol><li><p>如果這一條一次都沒命中。</p></li></ol>",
+             ["0. Package version is &lt;取到的內容1&gt; 是從 "
+              "&lt;取到的內容2&gt; 找到的",
+              "1. can not find version"],
+             ""],
         ])
     + "<ul><li><p>案例清單</p></li></ul>"
     + _table(
@@ -438,7 +601,7 @@ SAMPLE_STORAGE = (
 
 
 # ---------------------------------------------------------------------------
-# 五、入口
+# 六、入口
 # ---------------------------------------------------------------------------
 
 def load_storage(args):
