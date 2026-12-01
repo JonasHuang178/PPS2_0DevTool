@@ -85,6 +85,7 @@ __all__ = [
     "get_page_body",
     "find_page",
     "get_child_pages",
+    "get_descendant_pages",
     "search_pages",
     "create_page",
     "update_page",
@@ -517,9 +518,8 @@ def get_child_pages(base_url, token, page_id, expand=None, max_items=None,
                     timeout=DEFAULT_TIMEOUT, verify_ssl=True):
     """列出一個頁面的**直接**子頁面，回傳 content 物件清單。
 
-    只有一層，不遞迴。要整棵樹的話由呼叫端自己遞迴 —— 遞迴的終止條件、深度
-    上限與「同一頁被連到兩次怎麼辦」都是各功能自己的決定，共用模組代為決定只會
-    在下一個呼叫端上擋路。
+    只有一層，不遞迴。要往下走好幾層請用 get_descendant_pages()，深度在那裡是
+    一個明講的參數 —— 共用模組不替呼叫端決定要走多深，但「怎麼走」可以共用。
 
     沒有子頁時回傳空清單，不是錯誤。
     """
@@ -532,6 +532,94 @@ def get_child_pages(base_url, token, page_id, expand=None, max_items=None,
     return get_paged(base_url, token, "/content/%s/child/page" % identifier,
                      params=params or None, max_items=max_items,
                      timeout=timeout, verify_ssl=verify_ssl)
+
+
+def get_descendant_pages(base_url, token, page_id, max_depth=1, expand=None,
+                         max_items=None, timeout=DEFAULT_TIMEOUT,
+                         verify_ssl=True):
+    """往下走 max_depth 層，回傳每個子孫頁面一筆。
+
+    回傳的是 [{"depth": 幾層, "parent_id": 父頁 id, "page": 原樣物件}, ...]，
+    深度優先、同一層照 Confluence 給的順序。
+
+    **不含起點那一頁** —— 起點是你本來就有的東西，要它的資料請自己呼叫
+    get_page_info()。所以 max_depth 數的是「起點底下幾層」：
+
+        max_depth=1   直接子頁（等於 get_child_pages()）
+        max_depth=2   子頁 + 孫頁
+        max_depth=3   再加一層
+
+    回「包一層的 dict」而不是直接回原樣物件的清單：原樣物件裡**沒有**深度與
+    父頁是誰，而走多層的呼叫端幾乎都要那兩個值（要印成樹、要按層分組、要知道
+    某頁掛在哪裡）。包一層就不必讓每個呼叫端自己再查一次 ancestors。
+    `page` 裡面仍然是 Confluence 原樣的物件，沒有挑過欄位。
+
+    expand 會套用在**每一層**的查詢上，所以傳 "body.storage" 就能一次把整棵樹
+    的內文都帶回來。
+
+    ## 請求數
+
+    **一個節點一次請求。** 這支是用 /child/page 逐層往下問的，所以一棵 50 個
+    節點的樹就是 50 次請求 —— 寬或深的樹要有心理準備，必要時用 max_items 設上限
+    （達到上限就停止往下走，回傳已經收集到的）。
+
+    Confluence 另有 /content/<id>/descendant/page 可以一次要回**所有**子孫，
+    但它沒辦法限制層數，而且回來是一包攤平的清單、看不出誰是誰的子頁（要自己
+    從每筆的 ancestors 還原）。只要三層而不是整棵樹時，逐層問反而簡單也省流量。
+
+    ## 為什麼要防重複
+
+    Confluence 的頁面樹是真的樹（一頁只有一個父頁），正常不會繞回來。這裡仍然
+    記著走過的 id：資料真的異常時，沒有這道防線就是無窮遞迴，而使用者看到的只是
+    一個永遠不結束的進度條。
+    """
+    identifier = _clean_page_id(page_id)
+
+    if not isinstance(max_depth, int) or max_depth < 1:
+        raise ConfluenceError("max_depth 必須是大於 0 的整數，收到 %r" % (max_depth,))
+
+    collected = []
+    seen = {identifier}
+
+    def full():
+        return max_items is not None and len(collected) >= max_items
+
+    def walk(parent_id, depth):
+        if depth > max_depth or full():
+            return
+
+        children = get_child_pages(base_url, token, parent_id, expand=expand,
+                                   timeout=timeout, verify_ssl=verify_ssl)
+
+        for child in children:
+            # 上限的檢查要在**加進去之前**、而且在迴圈的最上面。放在 append 之後
+            # 只會讓這一層停下來，外層的迴圈回來之後照樣繼續加 —— 那樣
+            # max_items=3 會收到 5 筆，而呼叫端沒有任何跡象可循。
+            if full():
+                return
+
+            child_id = child.get("id")
+            if not child_id:
+                logger.warn("第 %d 層有一筆子頁沒有 id，跳過", depth)
+                continue
+            if child_id in seen:
+                logger.warn("頁面 %s 在樹裡出現第二次，跳過以免無窮遞迴", child_id)
+                continue
+
+            seen.add(child_id)
+            collected.append({"depth": depth, "parent_id": parent_id,
+                              "page": child})
+
+            walk(child_id, depth + 1)
+
+    walk(identifier, 1)
+
+    if full():
+        logger.warn("子孫頁面達到上限 %d 筆，這棵樹可能還沒走完", max_items)
+
+    logger.debug("頁面 %s 往下 %d 層共 %d 個子孫頁面",
+                 identifier, max_depth, len(collected))
+    return collected
 
 
 def search_pages(base_url, token, cql, expand=None, max_items=None,

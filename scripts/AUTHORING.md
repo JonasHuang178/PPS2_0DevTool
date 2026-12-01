@@ -468,6 +468,15 @@ script_utils/
         attachment["content"] 已經是完整網址，Confluence 不是
     download_page_attachment(download_url, token, save_path) -> 絕對路徑
         串流寫檔；save_path 是現存目錄時，檔名取自 Content-Disposition
+    get_descendant_pages(base_url, token, page_id, max_depth=1, expand=None,
+                         max_items=None)
+            -> [{"depth": 幾層, "parent_id": 父頁 id, "page": 原樣物件}, ...]
+        往下走 max_depth 層，深度優先，**不含起點那一頁**。max_depth 數的是起點
+        底下幾層（1＝直接子頁，2＝再加孫頁）。expand 套用在每一層，所以傳
+        "body.storage" 可以一次把整棵樹的內文帶回來。
+        ⚠️ **一個節點一次請求** —— 50 個節點就是 50 次，寬或深的樹請用 max_items
+        設上限。Confluence 的 /descendant/page 可以一次要回所有子孫，但沒辦法
+        限制層數，而且回來攤平看不出父子關係
     另有 request / get_paged / get_page_info / get_child_pages / search_pages
   ai_utils.py       向 AI 服務提問
     split_connection(connection) -> (provider, url, share_code)
