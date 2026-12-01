@@ -14,6 +14,10 @@
 三種形式都收：數字 id、帶 pageId 的網址、以及 /display/<空間>/<標題> 這種舊式
 連結（網址裡沒有 id，改用空間 + 標題去查，所以會多一次請求）。
 
+拿到 id 之後就是**一次** GET：
+
+    <站台>/rest/api/content/<id>?expand=body.storage
+
 認證、重試、退避、分頁、錯誤轉換全部交給 script_utils/confluence_utils.py，
 這裡一行都不重寫。
 
@@ -178,21 +182,16 @@ def main():
     try:
         # id 可能要連一次才問得出來（display 連結走 find_page），所以放在 try 裡。
         page_id = resolve_page_id(target)
-        print("頁面 id  : %s" % page_id, file=sys.stderr)
 
-        # 先拿中介資料。Confluence 預設不回內文，所以 expand 要明講要哪幾段。
-        page = confluence_utils.get_page_info(
-            CONFLUENCE_URL, CONFLUENCE_TOKEN, page_id,
-            expand="version,space",
-            verify_ssl=VERIFY_SSL)
-
-        print("標題     : %s" % page.get("title", "(無)"), file=sys.stderr)
-        print("空間     : %s" % (page.get("space") or {}).get("key", "(無)"),
-              file=sys.stderr)
-        print("版次     : %s" % (page.get("version") or {}).get("number", "?"),
+        # 這一支就是**一次**請求，打的是
+        #     <站台>/rest/api/content/<id>?expand=body.<格式>
+        # Confluence 預設不回內文，所以 expand 一定要明講 —— 而它對不認得的
+        # expand 不報錯、只是安靜地不回那一段，所以 fmt 在送出前就被擋掉，
+        # 否則這裡會收到空字串而讓人以為頁面是空的。
+        print("請求     : %s/rest/api/content/%s?expand=body.%s"
+              % (CONFLUENCE_URL.rstrip("/"), page_id, BODY_FORMAT),
               file=sys.stderr)
 
-        # 真正要的那一步。沒有內文時回空字串，不是 None 也不是錯誤。
         body = confluence_utils.get_page_body(
             CONFLUENCE_URL, CONFLUENCE_TOKEN, page_id,
             fmt=BODY_FORMAT,
