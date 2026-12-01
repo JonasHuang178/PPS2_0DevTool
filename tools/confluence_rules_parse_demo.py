@@ -5,8 +5,8 @@
 底下所有規則頁的表格收成一個大集合，然後寫出 JSON。
 
     # 從 ROOT_PAGE 一路往下收完，不挑 —— 不帶參數就是這個
-    python tools/confluence_rules_parse_demo.py
-    python tools/confluence_rules_parse_demo.py --all -o rules.json
+    python tools/confluence_rules_parse_demo.py            # 寫到 OUTPUT_JSON
+    python tools/confluence_rules_parse_demo.py -o out.json   # 改寫到別的檔
     python tools/confluence_rules_parse_demo.py --demo --all
 
     # 只收某一支：用階層路徑（命令列優先於設定區的 PATHS）
@@ -27,8 +27,12 @@ PATH_DEPTH 規定每一條路徑必須是幾層（預設 4，也就是 "v1.0, ss
 一條路徑走不到就**整個判失敗**、不產生 JSON、回傳 2 —— 少收一頁的 JSON 拿去
 跑分析只會得到安靜的錯答案。
 
-回傳值：0 全部正常、1 有格式問題但 JSON 照產、2 路徑層數不對或走不到
-（什麼都沒產）。
+JSON 寫到設定區的 OUTPUT_JSON（預設 tools/rules.json，正好是
+log_analyze_confluence.py 的 RULES_JSON 預設值）；命令列的 -o 優先，
+OUTPUT_JSON 清空就回到印在 stdout。
+
+回傳值：0 全部正常、1 有格式問題但 JSON 照產（或寫不進檔案、已改走
+stdout）、2 路徑層數不對或走不到（什麼都沒產）。
 
 路徑是**頁面標題**，用逗號分隔，一層一個；大小寫不符時會再試一次不分大小寫
 （唯一的例外是 SPACE_KEY 模式的第一層，Confluence 那個端點本來就只做精確
@@ -219,6 +223,16 @@ DEFAULT_NUMBER = 0
 
 # 一段的開頭長什麼樣算帶了號碼："1." "2、" "3)" 都算。
 _NUMBERED = re.compile(r"^(\d+)\s*[.、)）]\s*(.+)$", re.S)
+
+# JSON 寫到哪個檔。命令列的 -o 優先；兩邊都沒給才印在 stdout。
+#
+# 相對路徑是**相對於這支腳本所在的資料夾**（也就是 tools/），不是你在哪裡下
+# 指令 —— 這樣從哪個目錄跑都會寫到同一個地方，而且和 log_analyze_confluence.py
+# 的 RULES_JSON 預設值對得上，兩支不用各自改。命令列給的 -o 則照一般習慣，
+# 相對於你下指令的位置。
+#
+# 設成 "" 或 None 就回到印在 stdout（還是可以自己接 > rules.json）。
+OUTPUT_JSON = "rules.json"
 
 # 自簽憑證的地端服務要設 False，否則 SSL 驗證會先失敗。
 VERIFY_SSL = False
@@ -1232,6 +1246,25 @@ def run_paths(args, problems):
     return collect(pages, paths, problems)
 
 
+def output_path(from_argv):
+    """決定 JSON 寫到哪裡。回空字串表示印在 stdout。
+
+    命令列的 -o 優先，而且照一般習慣相對於你下指令的位置（argparse 拿到的
+    就是原樣，不動它）。沒給 -o 才看設定區的 OUTPUT_JSON，而那個的相對路徑
+    是相對於這支腳本所在的資料夾 —— 寫死的設定要「從哪裡跑都一樣」。
+    """
+    if from_argv:
+        return from_argv
+
+    configured = (OUTPUT_JSON or "").strip()
+    if not configured:
+        return ""
+
+    if os.path.isabs(configured):
+        return configured
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), configured)
+
+
 def main():
     # Windows 的主控台預設不是 UTF-8，中文會變亂碼或直接丟 UnicodeEncodeError。
     try:
@@ -1251,7 +1284,8 @@ def main():
                         help="用內建資料，不連線、不需要 requests")
     parser.add_argument("--file", help="單頁模式：解析存下來的 storage 檔")
     parser.add_argument("--page", help="單頁模式：頁面 id 或網址")
-    parser.add_argument("-o", "--out", help="JSON 寫到這個檔，不給就印在 stdout")
+    parser.add_argument("-o", "--out",
+                        help="JSON 寫到這個檔（相對於你下指令的位置）；不給就用設定區的 OUTPUT_JSON")
     args = parser.parse_args()
 
     if (args.paths or args.all) and (args.file or args.page):
@@ -1340,11 +1374,28 @@ def main():
             print("⚠️ %s" % one, file=sys.stderr)
 
     text = json.dumps(result, ensure_ascii=False, indent=2)
-    if args.out:
-        with open(args.out, "w", encoding="utf-8") as handle:
-            handle.write(text + "\n")
+
+    out_path = output_path(args.out)
+    if out_path:
+        # 先把目錄補出來 —— OUTPUT_JSON 寫成 "out/rules.json" 時，少了這一步
+        # 會在跑完所有請求之後才因為 FileNotFoundError 整個白跑。
+        folder = os.path.dirname(out_path)
+        if folder and not os.path.isdir(folder):
+            os.makedirs(folder)
+
+        try:
+            with open(out_path, "w", encoding="utf-8") as handle:
+                handle.write(text + "\n")
+        except (IOError, OSError) as exc:
+            # 收完了才寫不出去，最慘的是連收到的東西一起丟掉 —— 所以改走
+            # stdout，至少那份 JSON 還在。
+            print("⚠️ 寫不進 %s（%s），改印在 stdout"
+                  % (out_path, getattr(exc, "strerror", exc)), file=sys.stderr)
+            print(text)
+            return 1
+
         print("-" * 60, file=sys.stderr)
-        print("寫出       : %s（%d 字元）" % (args.out, len(text)),
+        print("寫出       : %s（%d 字元）" % (out_path, len(text)),
               file=sys.stderr)
     else:
         print(text)
