@@ -146,6 +146,18 @@ PATHS = [
 # None = 不檢查，幾層都可以。全收模式（空路徑）不受這個限制。
 PATH_DEPTH = 4
 
+# 要不要收**路徑上每一頁**，不是只收終點那一頁。
+#   True   v1.0、ssd、feat、p1 四頁都收 —— 規則分散在各層時要這個
+#   False  只收 p1 那一頁
+COLLECT_ALONG_PATH = True
+
+# 同一個「項目名稱」或案例編號出現在兩頁時怎麼辦。
+#   "override"  後收到的取代先收到的。路徑由淺到深收，所以**深的覆蓋淺的**：
+#               v1.0 的通則被 p1 的專屬規則蓋掉，這才是階層該有的意思。
+#               覆蓋不算錯，記在 JSON 的 overrides 裡，不進 problems
+#   "keep"      先收到的贏，後來的丟掉並記進 problems（回傳 1）
+ON_CONFLICT = "override"
+
 # 有路徑走不到時要不要整個判失敗。
 #   True   立刻停、不寫 JSON、回傳 2 —— 收到的規則少一頁就是錯的，
 #          那種 JSON 拿去跑分析只會得到「安靜的錯答案」
@@ -787,17 +799,21 @@ class ConfluencePages(object):
 
 
 def walk_path(pages, path, problems):
-    """照標題一層一層往下走。走不到回 None，並說清楚是在哪一層斷的。
+    """照標題一層一層往下走，回**整條鏈**（路徑上每一頁，由淺到深）。
 
-    走不到的時候**把那一層有哪些頁面列出來** —— 路徑寫錯時那是唯一有用的
-    資訊，沒有它只能去瀏覽器上一層一層對。
+    回的是清單而不是只有終點：規則是分散在各層的 —— v1.0 放通則、ssd 放這類
+    裝置共用的、p1 放最專屬的 —— 所以路徑上每一頁都要收。
+
+    走不到回 None，並**把那一層有哪些頁面列出來** —— 路徑寫錯時那是唯一有用
+    的資訊，沒有它只能去瀏覽器上一層一層對。
     """
     if not path:
         # 空路徑 = 不挑，從 ROOT_PAGE 本身開始收。
         node = pages.root()
         if node is None:
             problems.append("拿不到 ROOT_PAGE 那一頁")
-        return node
+            return None
+        return [node]
 
     node = pages.top(path[0])
     if node is None:
@@ -807,7 +823,8 @@ def walk_path(pages, path, problems):
                            else "請確認它在空間 %s 裡" % SPACE_KEY))
         return None
 
-    for depth, title in enumerate(path[1:], start=1):
+    chain = [node]
+    for title in path[1:]:
         children = pages.children(node["id"])
         found = _match_title(children, title)
         if found is None:
@@ -818,19 +835,47 @@ def walk_path(pages, path, problems):
                    or "（一頁都沒有）"))
             return None
         node = found
+        chain.append(node)
 
-    return node
+    return chain
 
 
 def collect(pages, paths, problems):
-    """走每一條路徑，把它那一支的規則頁收成一份大集合。
+    """走每一條路徑，把路徑上每一頁與終點底下的子樹收成一份大集合。
 
-    回 {"extracts": [...], "cases": [...], "pages": [...]}。撞名時先收到的贏，
-    所以路徑給的順序就是優先順序 —— 案例的順序本來就是優先順序。
+    回 {"extracts", "cases", "pages", "overrides"}。
+
+    **路徑上每一頁都收**（由淺到深），因為規則是分散在各層的：v1.0 放通則、
+    ssd 放這類裝置共用的、feat 放這個功能的、p1 放最專屬的。
+
+    撞名時誰贏看 ON_CONFLICT：
+      "override"  後收到的取代先收到的 —— 路徑由淺到深收，所以**深的覆蓋
+                  淺的**，這才是階層該有的意思。位置不動（案例的順序就是
+                  優先順序，覆蓋只換內容不換位置），每次覆蓋記進 overrides
+      "keep"      先收到的贏，後來的丟掉並記進 problems
     """
-    extracts, cases, seen_pages = [], [], []
-    by_item, by_case = {}, {}
+    extracts, cases, seen_pages, overrides = [], [], [], []
+    by_item, by_case = {}, {}        # 名稱 → (放在清單的第幾個, 來自哪一頁)
     visited = set()
+
+    def put(bucket, index_by_key, key, row, where, what):
+        """把一筆規則／案例放進 bucket，處理撞名。回 True 表示這一頁多了一筆。"""
+        hit = index_by_key.get(key)
+        if hit is None:
+            index_by_key[key] = (len(bucket), where)
+            bucket.append(row)
+            return True
+
+        position, other = hit
+        if ON_CONFLICT == "override":
+            bucket[position] = row              # 位置不動，只換內容
+            index_by_key[key] = (position, where)
+            overrides.append("%s %s：%s 覆蓋了 %s" % (what, key, where, other))
+            return True
+
+        problems.append("%s %s 在兩頁都有定義：%s 先收到了，%s 的這一份丟掉"
+                        % (what, key, other, where))
+        return False
 
     def take(page, where):
         """解析一頁，把它的規則併進大集合。"""
@@ -839,7 +884,6 @@ def collect(pages, paths, problems):
             return                      # 兩條路徑重疊的話不要收兩次
         visited.add(page_id)
 
-        own = []
         result = parse_rules(storage_of(page), allow_container=True)
         if result is None:
             seen_pages.append({"id": page_id, "title": page.get("title"),
@@ -848,54 +892,47 @@ def collect(pages, paths, problems):
             return
 
         source = {"id": page_id, "title": page.get("title"), "path": where}
+        kept_rules = kept_cases = 0
 
         for rule in result["extracts"]:
             rule["source"] = source
-            other = by_item.get(rule["item"])
-            if other is not None:
-                problems.append(
-                    "「%s」在兩頁都有定義：%s 先收到了，%s 的這一份丟掉"
-                    % (rule["item"], other, where))
-                continue
-            by_item[rule["item"]] = where
-            extracts.append(rule)
-            own.append(rule)
+            if put(extracts, by_item, rule["item"], rule, where, "關鍵訊息"):
+                kept_rules += 1
 
-        kept_cases = 0
         for case in result["cases"]:
             case["source"] = source
-            other = by_case.get(case["id"])
-            if other is not None:
-                problems.append(
-                    "案例 %s 在兩頁都有定義：%s 先收到了，%s 的這一份丟掉"
-                    % (case["id"], other, where))
-                continue
-            by_case[case["id"]] = where
-            cases.append(case)
-            kept_cases += 1
+            if put(cases, by_case, case["id"], case, where, "案例"):
+                kept_cases += 1
 
         for one in result["problems"]:
             problems.append("%s：%s" % (where, one))
 
         seen_pages.append({"id": page_id, "title": page.get("title"),
                            "path": where, "container": False,
-                           "extracts": len(own), "cases": kept_cases})
+                           "extracts": kept_rules, "cases": kept_cases})
 
     for path in paths:
-        node = walk_path(pages, path, problems)
-        if node is None:
+        chain = walk_path(pages, path, problems)
+        if chain is None:
             if STRICT_PATHS:
                 raise PathNotFound(" / ".join(path) or "ROOT_PAGE")
             continue
 
-        where = " / ".join(path) or (node.get("title") or "root")
-        take(node, where)
+        # 路徑上每一頁，由淺到深。COLLECT_ALONG_PATH 關掉就只收終點。
+        for depth, node in enumerate(chain, start=1):
+            if not COLLECT_ALONG_PATH and depth < len(chain):
+                continue
+            where = " / ".join(path[:depth]) or (node.get("title") or "root")
+            take(node, where)
 
-        # 子樹：get_descendant_pages 是深度優先，parent_id 讓我們接得出路徑。
-        titles = {node["id"]: where}
-        for row in pages.subtree(node["id"]):
+        # 終點底下的子樹：get_descendant_pages 是深度優先，parent_id 讓我們
+        # 接得出路徑。路徑指到葉頁時這裡什麼都不會多收。
+        last = chain[-1]
+        base = " / ".join(path) or (last.get("title") or "root")
+        titles = {last["id"]: base}
+        for row in pages.subtree(last["id"]):
             child = row["page"]
-            parent = titles.get(row["parent_id"], where)
+            parent = titles.get(row["parent_id"], base)
             child_where = "%s / %s" % (parent, child.get("title") or "?")
             titles[child["id"]] = child_where
             take(child, child_where)
@@ -905,7 +942,8 @@ def collect(pages, paths, problems):
                             % MAX_PAGES)
             break
 
-    return {"extracts": extracts, "cases": cases, "pages": seen_pages}
+    return {"extracts": extracts, "cases": cases, "pages": seen_pages,
+            "overrides": overrides}
 
 
 # ---------------------------------------------------------------------------
@@ -974,6 +1012,23 @@ _R_VERSION = [
      "1. can not find version"],
     ""]
 
+# p1 的專屬版本：項目名稱和 _R_MODE 一樣，所以會覆蓋掉 v1.0 的通則。
+_R_MODE_P1 = [
+    "K-001", "測試模式", '在 log 裡找出現 "support mode:" 的那一行。',
+    '取 "support mode:" 冒號後面的全部內容。p1 這一頁的格式多一個前綴，'
+    '取到的值要去掉開頭的 "pps2-"。',
+    "只取第一個", "", "p1 的測試模式為 `&lt;取到的內容&gt;`", ""]
+
+_R_FAILED_ITEM = [
+    "K-004", "失敗的測項", '在 log 裡找出現 "Test Case Fail:" 的那些行。',
+    '取 "Test Case Fail:" 冒號後面的測項名稱，遇到空白或左括號就停。',
+    "全部列出", "", "失敗的測項為 `&lt;取到的內容&gt;`", ""]
+
+_R_STATS = [
+    "K-005", "測試結果統計", '在 log 裡找出現 "TestRunner finished:" 的那一行。',
+    '取 "TestRunner finished:" 冒號後面的全部內容，到該行結尾為止。',
+    "只取第一個", "", "此次測試結果為 `&lt;取到的內容&gt;`", ""]
+
 _C_FAIL = ["CASE-001", "測試案例失敗", 'log 裡出現 "Test Case Fail" 這個字串。',
            "測試項目的實際結果與預期值不符，待測程式或測項條件其中一方有問題。",
            "比對該測項的預期值與實際值，再回報給該測項的負責人。"]
@@ -983,6 +1038,13 @@ _C_DEVICE = ["CASE-002", "裝置未連接", 'log 裡出現 "Device not found"。
 _C_TIMEOUT = ["CASE-003", "連線逾時", 'log 裡出現 "Timeout" 或 "timed out"。',
               "與目標服務或裝置的連線在時限內沒有完成。",
               "確認網路與對端服務是否存活，必要時調高逾時秒數後重試。"]
+
+
+# CASE-001 的 p1 專屬版本：編號一樣，所以會覆蓋 v1.0 的那一份。
+_C_FAIL_P1 = ["CASE-001", "測試案例失敗（p1）",
+              'log 裡出現 "Test Case Fail" 這個字串。',
+              "p1 這一支的測項條件比通則嚴，實際值差一個 LSB 就算失敗。",
+              "先確認是不是量測誤差，再回報給 p1 的負責人。"]
 
 
 def _rules_page(erows, crows):
@@ -1004,17 +1066,23 @@ _CONTAINER = "<p>這一層只是分類，規則寫在底下的頁面。</p>"
 FAKE_TREE = {
     # "0" 就是 ROOT_PAGE 那一頁：版本頁的共同父頁面。
     "0": {"title": "規則根", "parent": None, "storage": _CONTAINER},
-    "100": {"title": "v1.0", "parent": "0", "storage": _CONTAINER},
-    "110": {"title": "ssd", "parent": "100", "storage": _CONTAINER},
-    "111": {"title": "feat", "parent": "110", "storage": _CONTAINER},
-    "112": {"title": "p1", "parent": "111",
+
+    # 規則分散在各層：淺的是通則，深的是專屬。p1 的「測試模式」與 CASE-001
+    # 和 v1.0 同名，所以會覆蓋掉 v1.0 的那一份。
+    "100": {"title": "v1.0", "parent": "0",
             "storage": _rules_page([_R_MODE], [_C_FAIL])},
-    "113": {"title": "p2", "parent": "111",
+    "110": {"title": "ssd", "parent": "100",
             "storage": _rules_page([_R_DEVICE], [_C_DEVICE])},
+    "111": {"title": "feat", "parent": "110",
+            "storage": _rules_page([_R_VERSION], [_C_TIMEOUT])},
+    "112": {"title": "p1", "parent": "111",
+            "storage": _rules_page([_R_MODE_P1], [_C_FAIL_P1])},
+    "113": {"title": "p2", "parent": "111",
+            "storage": _rules_page([_R_FAILED_ITEM], [])},
     "120": {"title": "sd", "parent": "100", "storage": _CONTAINER},
     "121": {"title": "feat", "parent": "120", "storage": _CONTAINER},
     "122": {"title": "p3", "parent": "121",
-            "storage": _rules_page([_R_VERSION], [_C_TIMEOUT])},
+            "storage": _rules_page([_R_STATS], [])},
     "200": {"title": "v2.0", "parent": "0", "storage": _CONTAINER},
     "210": {"title": "ssd", "parent": "200", "storage": _CONTAINER},
     "220": {"title": "sd", "parent": "200", "storage": _CONTAINER},
@@ -1116,6 +1184,7 @@ def run_single(args, problems):
     problems.extend(result["problems"])
 
     return {"extracts": result["extracts"], "cases": result["cases"],
+            "overrides": [],
             "pages": [{"id": page.get("id"), "title": page.get("title"),
                        "path": where, "container": False,
                        "extracts": len(result["extracts"]),
@@ -1242,6 +1311,7 @@ def main():
         "extracts": collected["extracts"],
         "cases": collected["cases"],
         "pages": collected["pages"],
+        "overrides": collected.get("overrides") or [],
         "problems": problems,
     }
 
@@ -1258,6 +1328,11 @@ def main():
     for one in rules_pages:
         print("  %-28s 關鍵訊息 %d、案例 %d"
               % (one["path"], one["extracts"], one["cases"]), file=sys.stderr)
+
+    if result["overrides"]:
+        print("-" * 60, file=sys.stderr)
+        for one in result["overrides"]:
+            print("↑ %s" % one, file=sys.stderr)
 
     if problems:
         print("-" * 60, file=sys.stderr)
