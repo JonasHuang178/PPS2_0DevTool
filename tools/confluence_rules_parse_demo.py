@@ -20,8 +20,15 @@
     python tools/confluence_rules_parse_demo.py --page 123456    # 單頁，用 id
     python tools/confluence_rules_parse_demo.py "v1.0" -o rules.json
 
-預設是**全收**：從 ROOT_PAGE 本身開始，一路往下走到沒有子頁為止，每一頁都看。
-要只收某一支時才給路徑。
+PATHS 有填就收那幾支，清空（或下 --all）就從 ROOT_PAGE 一路往下全收。
+
+PATH_DEPTH 規定每一條路徑必須是幾層（預設 4，也就是 "v1.0, ssd, feat, p1"
+這種指到葉頁的寫法），送出任何請求之前就先檢查。STRICT_PATHS 開著時，只要有
+一條路徑走不到就**整個判失敗**、不產生 JSON、回傳 2 —— 少收一頁的 JSON 拿去
+跑分析只會得到安靜的錯答案。
+
+回傳值：0 全部正常、1 有格式問題但 JSON 照產、2 路徑層數不對或走不到
+（什麼都沒產）。
 
 路徑是**頁面標題**，用逗號分隔，一層一個；大小寫不符時會再試一次不分大小寫
 （唯一的例外是 SPACE_KEY 模式的第一層，Confluence 那個端點本來就只做精確
@@ -129,7 +136,21 @@ SPACE_KEY = "ENG"
 #   PATHS = ["v1.0, ssd", "v2.0, sd"]           兩支一起，順序就是優先順序
 #
 # 空的清單就是「不挑，從 ROOT_PAGE 一路往下收完」，等於命令列的 --all。
-PATHS = []
+PATHS = [
+    "v1.0, ssd, feat, p1",
+]
+
+# 每一條路徑**必須**是幾層。填數字就會在送出任何請求之前先檢查，層數不對
+# 就直接失敗 —— 路徑是人填的，少打一層的話它會指到上一層、然後把那一層底下
+# 全部收進來，而那個結果看起來是「成功，只是多了一些」，最難發現。
+# None = 不檢查，幾層都可以。全收模式（空路徑）不受這個限制。
+PATH_DEPTH = 4
+
+# 有路徑走不到時要不要整個判失敗。
+#   True   立刻停、不寫 JSON、回傳 2 —— 收到的規則少一頁就是錯的，
+#          那種 JSON 拿去跑分析只會得到「安靜的錯答案」
+#   False  記進 problems、跳過那一條、其餘照收（回傳 1）
+STRICT_PATHS = True
 
 # --page 的預設值。要讀單一頁面時用 --page（不給值就用這個）。
 PAGE = "123456"
@@ -611,9 +632,36 @@ def parse_rules(storage, allow_container=False):
 # 五、照階層路徑走，把一整支收起來
 # ---------------------------------------------------------------------------
 
+class PathNotFound(Exception):
+    """有路徑走不到，而且 STRICT_PATHS 開著 —— 整個收集作廢。"""
+
+
 def parse_path(text):
     """"v1.0, ssd, feat, p1" → ["v1.0", "ssd", "feat", "p1"]。"""
     return [one.strip() for one in text.split(PATH_SEPARATOR) if one.strip()]
+
+
+def check_depths(paths):
+    """送出任何請求之前先檢查每一條路徑的層數。不對就直接失敗。
+
+    放在連線之前：路徑打錯是最常見的手誤，而它的症狀（收到的頁面比預期多）
+    看起來像成功，所以寧可在花掉第一次請求之前就擋下來。
+    """
+    if PATH_DEPTH is None:
+        return
+
+    bad = [path for path in paths if path and len(path) != PATH_DEPTH]
+    if not bad:
+        return
+
+    print("路徑必須是 %d 層（PATH_DEPTH），下面這幾條不對：" % PATH_DEPTH,
+          file=sys.stderr)
+    for path in bad:
+        print("  %d 層：%s" % (len(path), " / ".join(path)), file=sys.stderr)
+    print("要收整支而不是某一頁的話，把 PATH_DEPTH 設成 None，或改用 --all。",
+          file=sys.stderr)
+    # 和「路徑走不到」一樣算什麼都沒產出，所以同樣回 2。
+    raise SystemExit(2)
 
 
 def storage_of(page):
@@ -836,6 +884,8 @@ def collect(pages, paths, problems):
     for path in paths:
         node = walk_path(pages, path, problems)
         if node is None:
+            if STRICT_PATHS:
+                raise PathNotFound(" / ".join(path) or "ROOT_PAGE")
             continue
 
         where = " / ".join(path) or (node.get("title") or "root")
@@ -1088,6 +1138,7 @@ def run_paths(args, problems):
         if not args.paths:
             print("路徑來源 : 設定區的 PATHS（命令列沒給）", file=sys.stderr)
         paths = [parse_path(one) for one in given]
+        check_depths(paths)
 
     if args.demo:
         print("來源     : 內建假樹（沒有連線）", file=sys.stderr)
@@ -1150,6 +1201,17 @@ def main():
             collected = run_paths(args, problems)
         else:
             collected = run_single(args, problems)
+    except PathNotFound as exc:
+        # 走不到就作廢：少收一頁的 JSON 拿去跑分析，得到的是安靜的錯答案 ——
+        # 比直接失敗難查得多。walk_path 已經把「那一層有哪些頁面」記下來了。
+        for one in problems:
+            print("⚠️ %s" % one, file=sys.stderr)
+        print("", file=sys.stderr)
+        print("判定失敗：路徑「%s」走不到，不產生 JSON（STRICT_PATHS=True）。"
+              % exc, file=sys.stderr)
+        print("要讓它跳過走不到的路徑、其餘照收，把 STRICT_PATHS 設成 False。",
+              file=sys.stderr)
+        return 2
     except Exception as exc:                    # noqa: BLE001
         # 連線類的錯誤帶 code（CONFLUENCE_401、CONFLUENCE_404…），印出來最有用。
         if isinstance(exc, SystemExit):
