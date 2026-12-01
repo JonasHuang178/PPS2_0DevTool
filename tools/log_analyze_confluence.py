@@ -1,0 +1,1220 @@
+#!/usr/bin/env python3
+"""log_analyze_locked.py 的 Confluence 版：規則從 JSON 來，不寫在這個檔裡。
+
+和 log_analyze_locked.py 的差別**只有規則從哪裡來**，其餘一模一樣（同樣的四招
+檢查、同樣的 prompt、同樣的 summary、同樣的輸出 JSON 形狀）：
+
+    log_analyze_locked.py       EXTRACTS／CASES 寫死在檔案裡
+    log_analyze_confluence.py   讀 tools/confluence_rules_parse_demo.py 產生的
+                                JSON，動態組出 EXTRACTS／CASES   ← 這一支
+
+    # 先從 Confluence 收規則
+    python tools/confluence_rules_parse_demo.py --all -o tools/rules.json
+    # 再分析 log
+    python tools/log_analyze_confluence.py
+    python tools/log_analyze_confluence.py other_rules.json
+
+做法是 **JSON → 規則文字 → 原本那套解析**，不是「JSON 直接變資料結構」。繞這一圈
+是故意的：
+
+  * 那段文字就是送給 AI 的 prompt 本體。規則既要給 AI 看、又要給程式查樣板，
+    locked.py 的設計是「同一份文字兩邊共用」，拆成兩條路就會開始各自飄。
+  * 編號連續、條件與輸出配得起來、項目名稱不重複…… 這些檢查全都寫在那套解析裡，
+    而且是跑過的。走同一條路，Confluence 上的規則就享有同樣的把關。
+  * 來回一致可以驗：JSON 組出的文字解析回來，必須和 JSON 說的一模一樣。
+
+讀不到 JSON 時（檔案不存在、壞掉、空的）**退回這個檔裡的內建規則**，並在 stderr
+與 summary 裡大聲標明。理由：這支工具的使用者是測試人員，分析整個停擺的成本比
+用到舊規則高；真正要防的是「悄悄用了舊規則」，所以標明就夠了。要改成直接失敗把
+ON_MISSING_RULES 設成 "fail"。
+
+JSON 的形狀（confluence_rules_parse_demo.py 的輸出）：
+
+    {
+      "extracts": [{"id", "item", "how", "what", "multiple",
+                    "default_output", "conds": [{"number", "condition",
+                                                 "output"}], "source"}],
+      "cases":    [{"id", "name", "match", "root_cause", "action", "source"}]
+    }
+
+cases 的**順序就是優先順序**（SINGLE_VERDICT 開著時，好幾個案例都成立要挑先定義
+的那一個），所以 JSON 裡的順序會原樣保留。
+
+其餘的設計說明見 log_analyze_locked.py 的檔頭，兩支完全相同。
+"""
+
+import json
+import os
+import sys
+
+# ===========================================================================
+# 設定區：以下都寫死，請改成你自己的值
+# ===========================================================================
+
+AI_CONNECTION = "openai:https://ai.example.com/api/external/v1/chat:PUT_YOUR_SHARE_CODE_HERE"
+AI_API_KEY = "PUT_YOUR_API_KEY_HERE"
+AI_VERIFY_SSL = False
+AI_TIMEOUT_SECONDS = 120
+AI_RETRIES = 1
+
+LOG_FILENAME = "test.log"
+
+# 規則 JSON 的路徑，相對於這個檔案所在的資料夾（tools/）。
+# 產生方式：python tools/confluence_rules_parse_demo.py --all -o tools/rules.json
+# 命令列給第一個參數時以那個為準。
+RULES_JSON = "rules.json"
+
+# 讀不到 JSON（不存在、壞掉、空的、沒有任何規則）時怎麼辦。
+#   "fallback"  退回這個檔裡的 FALLBACK_EXTRACTS／FALLBACK_CASES，並大聲標明
+#   "fail"      直接失敗，不分析
+ON_MISSING_RULES = "fallback"
+AI_REASK = 1
+
+# 關鍵訊息沒找到時，要不要輸出一筆標示。
+REPORT_MISSING = True
+
+# 物件出現清單外的鍵時，要不要當成格式錯誤。
+STRICT_KEYS = True
+
+# verdict 只接受一筆。案例清單可以定義很多個案例，但一份 log 只會得到一個判定
+# —— 好幾個案例都成立時，以 CASES 裡先定義的那一個為準（清單順序＝優先順序）。
+# AI 回超過一筆就擋下、觸發重問。
+# 設成 False 會回到「符合幾個案例就回幾筆」，prompt 與檢查都會跟著換。
+SINGLE_VERDICT = True
+
+# --- 第 1 招 ---------------------------------------------------------------
+
+CHECK_VALUE_IN_LOG = True
+CHECK_EVIDENCE_IS_LINE = True
+
+# 比對時把連續空白視為一個空白。log 裡打了兩個空白、AI 回一個，不該算幻覺。
+COLLAPSE_WHITESPACE_WHEN_CHECKING = True
+
+# --- 第 2 招 ---------------------------------------------------------------
+
+CHECK_ITEM_NAME = True
+
+# ===========================================================================
+# 欄位定義
+#
+# 注意 extracts 也分成兩組了：
+#   AI_EXTRACT_SCHEMA  —— 要 AI 回的：item / value / conds
+#   EXTRACT_KEYS       —— 最終輸出的：item / value / text
+# text 由 _render_rows() 用樣板組出來，conds 不會出現在輸出裡。
+# 一筆 AI 回的資料裡 conds 有幾個編號，就展開成幾筆輸出。
+# ===========================================================================
+
+AI_EXTRACT_SCHEMA = [
+    ("item", "項目名稱", "這一筆是哪一條關鍵訊息，照抄該條規則的「項目名稱」，必須是清單裡定義過的名稱"),
+    ("value", "取到的值", "從 log 裡取到的原文，必須真的出現在 log 裡；該條一次都沒命中時給空字串。"
+                        "該條的「要取什麼」說要取兩個以上的值時，改回字串陣列，依它講的順序放"),
+    ("conds", "成立的輸出條件編號", '陣列，放**全部**成立的輸出條件編號，字串形式，'
+                                  '依編號由小到大，例如 ["1"] 或 ["1", "3"]；'
+                                  '所有條件都不成立（或該條沒有輸出條件）時給 ["0"]；'
+                                  '該條一次都沒命中而且沒有任何「沒命中」條件成立時給 ["X"]；'
+                                  '"0" 與 "X" 只能單獨出現，不可以和別的編號放在一起；'
+                                  '不可以給空陣列'),
+]
+
+AI_VERDICT_SCHEMA = [
+    ("case_id", "案例編號", "命中的案例編號，例如 CASE-001，必須是案例清單裡定義過的編號；判不出來時給 UNKNOWN"),
+    ("evidence", "判定依據", "支撐這一筆的那一行 log 原文，必須是 log 裡的完整一行，不要拼接、不要改字"),
+]
+
+AI_EXTRACT_KEYS = [key for key, _label, _note in AI_EXTRACT_SCHEMA]
+AI_VERDICT_KEYS = [key for key, _label, _note in AI_VERDICT_SCHEMA]
+
+# 最終輸出的鍵。
+EXTRACT_KEYS = ["item", "value", "text"]
+VERDICT_KEYS = ["case_id", "case_name", "root_cause", "action", "evidence"]
+
+# conds 裡的兩個特殊值，只能單獨出現。
+COND_DEFAULT = "0"      # 所有條件都不成立 → 用「輸出」那一句
+COND_MISSING = "X"      # 沒命中，且沒有針對沒命中的條件 → 用「未找到：項目名稱」
+
+# 沒命中時的句子樣板。<項目名稱> 會被換成該條規則的項目名稱。
+MISSING_TEMPLATE = "未找到：<項目名稱>"
+
+# 樣板裡被換成取到的值的那個佔位字串。
+VALUE_PLACEHOLDER = "<取到的內容>"
+
+# 一條規則要取兩個以上的值時（例如 K-006 的版本號 + JIRA key），AI 的 value 改回
+# 字串陣列，樣板就用帶序號的佔位字串指定要插哪一段 —— <取到的內容1> 是第一段。
+# 不帶序號的 <取到的內容> 在陣列的情形下等於第一段，所以單值規則完全不受影響。
+VALUE_PLACEHOLDER_INDEXED = "<取到的內容%d>"
+
+# value 回陣列時，最終輸出的 value 用這個把各段接起來 —— 輸出的 JSON 形狀不變
+# （value 永遠是字串）。第 1 招的比對則是各段分開拿去跟 log 對，不是對接好的字串。
+MULTI_VALUE_JOIN = "、"
+
+# ===========================================================================
+# 關鍵訊息規則。
+#
+# 這一份文字是三件事的來源：
+#   1. 送給 AI 的規則說明
+#   2. item 的合法值清單（項目名稱）
+#   3. **text 的句子樣板**（輸出清單裡的每一句）
+# 改句子就是改這裡，改完 prompt 與輸出一起變。
+#
+# 「輸出條件」與「輸出」分成兩份各自編號的清單，靠編號配對：
+#
+#     輸出條件：
+#     1. 如果<條件>。
+#     2. 如果<條件>。
+#     輸出：
+#     0. <所有條件都不成立時用的句子>
+#     1. <條件 1 成立時用的句子>
+#     2. <條件 2 成立時用的句子>
+#
+# 編號 0 是保留給「所有條件都不成立」的，所以輸出清單一定要有 0，輸出條件裡則
+# 不可以出現 0。好處是一條規則可能講出來的每一句話都排在同一個區塊裡，照編號
+# 一眼看完 —— 在這一支裡這些句子就是最終輸出，看得清楚比什麼都重要。
+# 代價是編號要自己維護：中間插一條、刪一條都要把兩份清單一起改。所以載入時會
+# 檢查編號配不配得起來（缺號、重號、跳號、多一句沒有條件的都會擋下），但**編號
+# 擺錯位置（該配 1 卻寫成 2）程式驗不出來** —— 那是語意，只有人看得出來。
+#
+# 沒有「輸出條件」的規則不用寫清單，直接單行寫 "輸出：<句子>" 就等於編號 0。
+# ===========================================================================
+
+FALLBACK_EXTRACTS = """
+[關鍵訊息 K-001]
+項目名稱：測試模式
+怎麼找：在 log 裡找出現 "support mode:" 的那一行。
+要取什麼：取 "support mode:" 這個冒號後面的全部內容，到該行結尾為止。冒號後面可能有一個以上的空白，要全部去掉；取到的內容前後空白也要去掉。例如 "support mode:  debug mode" 要取到的是 debug mode，不是 "  debug mode" 也不是整行。
+多筆處理：只取第一個。
+輸出條件：
+1. 如果這一條一次都沒命中。
+2. 如果 log 裡有出現 "Test Case Fail"，而且取到的值包含 "debug mode"。
+3. 如果 log 裡有出現 "Test Case Fail"，而且取到的值不包含 "debug mode"。
+輸出：
+0. 此測試模式為 `<取到的內容>`
+1. log 裡沒有記錄測試模式
+2. 本次測試為 Fail，並開啟 debug mode
+3. 本次測試為 Fail，沒有開啟 debug mode
+
+[關鍵訊息 K-002]
+項目名稱：測試項目
+怎麼找：在 log 裡找出現 "suite=" 的那一行。
+要取什麼：取 "suite=" 後面緊接著的那一個字，遇到空白、逗號或行尾就停。例如 "TestRunner start, suite=PPS2_Basic, device=COM5" 要取到的是 PPS2_Basic，不要把後面的逗號或 device=COM5 一起取進來。
+多筆處理：只取第一個。
+輸出：此測試項目為 `<取到的內容>`
+
+[關鍵訊息 K-003]
+項目名稱：連接裝置
+怎麼找：在 log 裡找出現 "Device connected:" 的那些行。
+要取什麼：取 "Device connected:" 冒號後面的第一個字，遇到空白或括號就停。例如 "Device connected: COM5 (baud 115200)" 要取到的是 COM5，不要把括號那段一起取進來。
+多筆處理：全部列出。log 裡有幾行就輸出幾筆，依出現順序。
+輸出：此次連接的裝置為 `<取到的內容>`
+
+[關鍵訊息 K-004]
+項目名稱：失敗的測項
+怎麼找：在 log 裡找出現 "Test Case Fail:" 的那些行。
+要取什麼：取 "Test Case Fail:" 冒號後面的測項名稱，遇到空白或左括號就停。例如 "Test Case Fail: Flash_Write_Verify (expected 0xA5, actual 0x00)" 要取到的是 Flash_Write_Verify，不要把括號裡的預期值與實際值一起取進來。
+多筆處理：全部列出。log 裡有幾行就輸出幾筆，依出現順序。
+輸出：失敗的測項為 `<取到的內容>`
+
+[關鍵訊息 K-005]
+項目名稱：測試結果統計
+怎麼找：在 log 裡找出現 "TestRunner finished:" 的那一行。
+要取什麼：取 "TestRunner finished:" 冒號後面的全部內容，到該行結尾為止，前後空白去掉。例如 "TestRunner finished: 2 passed, 1 failed" 要取到的是 2 passed, 1 failed，這一條的逗號是內容的一部分，要保留。
+多筆處理：只取第一個。
+輸出：此次測試結果為 `<取到的內容>`
+
+[關鍵訊息 K-006]
+項目名稱：套件版本
+怎麼找：在 log 裡找同一行裡先出現 "Package version"、後面又出現 "from JIRA key" 的那一行，例如 "Package version 1.4.2 from JIRA key 'PPS-1234'"。只有 "Package version" 沒有 "from JIRA key"（或反過來）都不算命中。
+要取什麼：這一條要取兩個值，value 回陣列，依下面的順序放兩段。第一段是 "Package version" 後面、"from JIRA key" 前面那一段，前後空白去掉。第二段是 "from JIRA key" 後面那一段，前後空白去掉；外面包著單引號或雙引號時只取引號裡面的內容，引號本身不要取進來。以 "Package version 1.4.2 from JIRA key 'PPS-1234'" 為例，第一段是 1.4.2，第二段是 PPS-1234。兩段都必須是 log 裡的原文。兩段裡有任何一段取不到或是空的，就當這一條沒有命中，value 給空字串。
+多筆處理：只取第一個。
+輸出條件：
+1. 如果這一條一次都沒命中。
+輸出：
+0. Package version is <取到的內容1> 是從 <取到的內容2> 找到的
+1. can not find version
+"""
+
+# ===========================================================================
+# 案例說明。「案例名稱」、「根本原因」、「處理方式」三欄會被解析進 CASE_TABLE，
+# 最終輸出直接用這裡的原文，AI 不經手（第 2 招）。
+#
+# SINGLE_VERDICT 開著時，**這份清單的順序就是優先順序** —— 一份 log 同時踩到
+# 好幾個案例（例如既有 Test Case Fail 又有 timed out）時，AI 要挑先定義的那一個。
+# 所以案例要由「最該先處理的」往下排，加新案例時想一下它該插在哪裡，不要只往
+# 後面貼。判定條件寫得越不重疊，這個優先順序就越少派上用場。
+# ===========================================================================
+
+FALLBACK_CASES = """
+[案例 CASE-001]
+案例名稱：測試案例失敗
+判定條件：log 裡出現 "Test Case Fail" 這個字串。
+根本原因：測試項目的實際結果與預期值不符，待測程式或測項條件其中一方有問題。
+處理方式：比對該測項的預期值與實際值，先確認測項條件是否仍符合現行規格，再回報給該測項的負責人。
+
+[案例 CASE-002]
+案例名稱：裝置未連接
+判定條件：log 裡出現 "Device not found"、"No device" 或 "device disconnected" 之類找不到裝置或裝置中途斷線的訊息。
+根本原因：測試開始前裝置沒有被正確連上，或中途斷線。
+處理方式：檢查傳輸線與電源，重新插拔裝置並確認在裝置管理員中出現後再重跑一次。
+
+[案例 CASE-003]
+案例名稱：連線逾時
+判定條件：log 裡出現 "Timeout"、"timed out" 或 "connection refused" 之類連線失敗的訊息。
+根本原因：與目標服務或裝置的連線在時限內沒有完成，可能是網路不通或對端沒有回應。
+處理方式：確認網路與對端服務是否存活，必要時調高逾時秒數後重試。
+"""
+
+UNKNOWN_CASE_ID = "UNKNOWN"
+UNKNOWN_CASE = {
+    "case_name": "無法判定",
+    "root_cause": "無法判定",
+    "action": "請人工檢視這份 log",
+}
+
+MISSING_RULE_ON = ('如果某一條關鍵訊息在 log 裡一次都沒命中，仍要輸出一筆：item 是該條的項目名稱，'
+                   'value 是空字串，conds 的給法是——該條的「輸出條件」裡有針對「沒命中」的條件成立時'
+                   '放那些條件的編號，否則給 ["X"]。')
+MISSING_RULE_OFF = "如果某一條關鍵訊息在 log 裡一次都沒命中，就不要為它輸出任何一筆。"
+
+# verdict 的筆數規則，依 SINGLE_VERDICT 換。編號要和 PROMPT_TEMPLATE 裡的位置對上。
+VERDICT_COUNT_RULE_SINGLE = (
+    "1. 只能從「案例清單」裡選，不可以自己發明案例，也不要把不符合的硬湊進來。"
+    "**verdict 只准回一筆**，挑最符合的那一個案例 —— 就算有好幾個案例的判定條件都成立，"
+    "還是只回一筆，不要回兩筆、不要把兩個案例併成一筆、不要自己折衷挑一個清單外的。"
+    "好幾個都成立時，以「案例清單」裡**先定義的**那一個為準（清單的順序就是優先順序）。"
+    "回超過一筆會被擋下來、要求你重答。")
+VERDICT_COUNT_RULE_MULTI = (
+    "1. 只能從「案例清單」裡選，不可以自己發明案例。符合幾個案例就輸出幾筆，"
+    "不要勉強只挑一個，也不要把不符合的硬湊進來。")
+
+VERDICT_ORDER_RULE_SINGLE = "6. verdict 就那一筆，沒有排序的問題。"
+VERDICT_ORDER_RULE_MULTI = "6. verdict 的排序：照各筆 evidence 在 log 裡出現的先後。"
+
+PROMPT_TEMPLATE = """你是一個 log 分析助手。請對下面這份 log 做兩件事：擷取關鍵訊息、判定所屬案例。
+
+第一件事 —— 擷取關鍵訊息，結果放進 extracts：
+「關鍵訊息清單」裡每一條都有「項目名稱」、「怎麼找」、「要取什麼」、「多筆處理」、「輸出」這幾個欄位，有些還有編了號的「輸出條件」，請嚴格照著做：
+1. 先照「怎麼找」在 log 裡定位。
+2. 再照「要取什麼」描述的起點與終點取值 —— 界線以那一條寫的為準，不要自己擴大或縮小範圍。
+3. 取到的內容必須是 log 裡**真實存在**的原文，原樣保留大小寫（前後空白去掉），不要翻譯、不要改寫、不要自行補字或補單位。你回的值會被拿去跟 log 原文比對，比不到就算你答錯、會要求你重答。log 裡沒有的內容就不要回，寧可留空字串。一條規則的「要取什麼」說要取兩個以上的值時，value 改回字串陣列，依它講的順序放，每一段都會分開拿去跟 log 比對。
+4. 「多筆處理」寫「只取第一個」的，命中幾次都只輸出一筆，取 log 裡第一次出現的那一個；寫「全部列出」的，命中幾次就輸出幾筆，依在 log 裡出現的順序。
+5. **不要自己寫句子。** 句子由程式照規則裡的樣板組，你只要回「哪幾條成立」的編號，放進 conds 陣列：
+   a. 該條有「輸出條件」時，**每一條都要判斷過**，把所有成立的編號都放進 conds，不要只回第一個、不要因為前面已經成立就跳過後面。條件可能是在講取到的值，也可能是在講整份 log 裡有沒有某個字串，兩種都要照字面判斷，不要自己加條件也不要自己放寬。
+   b. 所有條件都不成立（或該條沒有「輸出條件」）時，conds 給 ["{cond_default}"]。
+   c. 該條一次都沒命中，而且沒有任何針對「沒命中」的條件成立時，conds 給 ["{cond_missing}"]。
+   d. "{cond_default}" 與 "{cond_missing}" 都只能單獨出現 —— 有任何一條編號成立時，就不要再放這兩個。conds 不可以是空陣列。
+6. extracts 的每一筆是一個物件，只有這 {extract_count} 個鍵，不要多也不要少：
+{extract_key_doc}
+   其中 item 只能是這幾個名稱之一：{item_names}
+7. extracts 的排序：照「關鍵訊息清單」的條目順序，同一條的多筆連在一起、依 log 出現順序。同一個取到的值不要拆成好幾筆 —— 多個條件成立就放在同一筆的 conds 裡，程式會自己展開成多句。
+{missing_rule}
+不要輸出清單裡沒有的項目，也不要自己推論 log 裡沒寫的事情。
+
+第二件事 —— 判定所屬案例，結果放進 verdict：
+{verdict_count_rule}
+2. 同一個案例在 log 裡命中多次時，合併成一筆，evidence 放第一次命中的那一行。
+3. verdict 的每一筆是一個物件，**只有這 {ai_verdict_count} 個鍵**，不要多也不要少：
+{ai_verdict_key_doc}
+   case_id 只能是這幾個編號之一：{case_ids}
+4. **不要回案例名稱、根本原因、處理方式。** 那三項由程式自己照案例清單填，你回了也會被忽略，而且會被當成格式錯誤要求重答。你只要選對 case_id。
+5. evidence 必須是 log 裡的完整一行，整行照抄（含時間戳），不要只回片段、不要把兩行拼在一起、不要改任何字。同樣會被拿去跟 log 比對。
+{verdict_order_rule}
+7. 如果沒有任何案例符合，verdict 就只輸出這一筆：{unknown_row}
+
+共同規則：
+只輸出一個 JSON 物件，最外層只有 extracts 與 verdict 兩個鍵，兩者的值都是物件陣列。
+前後不要加任何說明文字、不要加 markdown 圍欄。所有值都必須是字串，不要用 null 或數字。
+
+=== 關鍵訊息清單 ===
+{extracts}
+
+=== 案例清單 ===
+{cases}
+
+=== 輸出範例（形狀參考，內容請照這份 log 實際填） ===
+{example}
+
+=== 要分析的 log ===
+{log}
+"""
+
+OUTPUT_EXAMPLE = """{
+  "extracts": [
+    {"item": "測試模式", "value": "debug mode", "conds": ["1"]},
+    {"item": "連接裝置", "value": "COM7", "conds": ["0"]},
+    {"item": "連接裝置", "value": "COM8", "conds": ["0"]},
+    {"item": "失敗的測項", "value": "", "conds": ["X"]},
+    {"item": "套件版本", "value": ["1.4.2", "PPS-1234"], "conds": ["0"]}
+  ],
+  "verdict": [
+    {"case_id": "CASE-001", "evidence": "（log 裡的完整一行，整行照抄）"}
+  ]
+}"""
+
+# ===========================================================================
+# summary：最後印在畫面上給人看的那一段字。
+#
+# 要改版面、改措辭、改要顯示哪些欄位，**只改下面這幾個字串就好**，
+# render_summary() 不用動。大括號 {xxx} 是佔位字串，會被換成實際內容；
+# 要印出大括號本身請寫成 {{ 與 }}。打錯佔位字串不會壞掉，會直接告訴你
+# 哪個樣板錯、可用的有哪些。
+#
+# 每個樣板可以用的佔位字串：
+#
+#   SUMMARY_TEMPLATE        {title} {log_name} {extract_count} {verdict_count}
+#                           {extracts} {verdict}
+#   SUMMARY_EXTRACT_LINE    {index} {item} {value} {text}
+#   SUMMARY_VERDICT_BLOCK   {index} {case_id} {case_name} {root_cause}
+#                           {action} {evidence}
+#
+# 不想顯示某一段，就把它從 SUMMARY_TEMPLATE 裡刪掉；佔位字串用不到不會報錯。
+# ===========================================================================
+
+SUMMARY_TITLE = "log 分析結果"
+
+SUMMARY_TEMPLATE = """{title}（{log_name}）
+規則來源：{rules_source}
+
+[關鍵訊息] {extract_count} 筆
+{extracts}
+
+[判定案例] {verdict_count} 筆
+{verdict}"""
+
+# 關鍵訊息每一筆一行。想連原始取到的值一起看，改成：
+#   "  {index}. {text}    （{item}：{value}）"
+SUMMARY_EXTRACT_LINE = "  {index}. {text}"
+
+# 每個案例一個區塊。欄位不想全印就把那幾行刪掉。
+SUMMARY_VERDICT_BLOCK = """  {index}. {case_id} {case_name}
+     根本原因：{root_cause}
+     處理方式：{action}
+     判定依據：{evidence}"""
+
+# 案例區塊之間用什麼隔開。
+SUMMARY_VERDICT_SEPARATOR = "\n"
+
+# 一筆都沒有時，那一段印什麼。
+SUMMARY_EMPTY = "  （無）"
+
+# 關鍵訊息沒找到時，{value} 要印什麼（{text} 不受影響，那是樣板組的）。
+SUMMARY_EMPTY_VALUE = "（沒找到）"
+
+# ===========================================================================
+
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_REPO_ROOT = os.path.dirname(_HERE)
+sys.path.insert(0, os.path.join(_REPO_ROOT, "scripts"))
+
+from script_utils import ai_utils          # noqa: E402  （掛好路徑才 import）
+
+
+# ---------------------------------------------------------------------------
+# 解析自己的區塊格式
+#
+# 解析的是我們自己寫的 "[標頭]" 與 "欄位：值"，不是 log 內容 —— log 的判斷一律
+# 交給 AI。這裡只是讓程式和 AI 讀同一份文字，案例表與句子樣板不必另外維護。
+# ---------------------------------------------------------------------------
+
+_EXTRACT_HEADER = "[關鍵訊息 "
+_CASE_HEADER = "[案例 "
+_COND_HEADER = "輸出條件："
+_OUTPUT_FIELD = "輸出："
+_ITEM_FIELD = "項目名稱："
+
+
+def _split_numbered(line):
+    """把 "3. 某某某" 切成 (3, "某某某")。不是這個形狀就回 (None, None)。"""
+    head, sep, rest = line.partition(".")
+    if sep and head.isdigit():
+        return int(head), rest.strip()
+    return None, None
+
+
+def _pair_by_number(rule):
+    """把條件清單與輸出清單按編號配起來，填進 conds 與 default。
+
+    編號是人手維護的，所以這裡把能驗的都驗掉：0 的歸屬、連號、有條件沒句子、
+    有句子沒條件、空句子。驗不了的只有一種 —— 編號擺錯位置（該配 1 卻寫成 2），
+    那會得到一句格式完美但意思不對的話，只有人看得出來。
+    """
+    ident = rule["ident"]
+    conditions = rule.pop("conditions")
+    outputs = rule.pop("outputs")
+
+    if 0 in conditions:
+        raise ValueError("關鍵訊息 %s 的輸出條件不可以用編號 0，"
+                         "0 是保留給「所有條件都不成立」的" % ident)
+
+    numbers = sorted(conditions)
+    if numbers != list(range(1, len(numbers) + 1)):
+        raise ValueError("關鍵訊息 %s 的輸出條件編號要從 1 連號編到 %d，現在是：%s"
+                         % (ident, len(numbers),
+                            "、".join(str(number) for number in numbers)))
+
+    if not outputs.get(0):
+        raise ValueError("關鍵訊息 %s 的輸出少了編號 0（所有條件都不成立時用的那一句）；"
+                         "沒有輸出條件的規則可以直接單行寫「輸出：<句子>」" % ident)
+
+    missing = [number for number in numbers if not outputs.get(number)]
+    if missing:
+        raise ValueError("關鍵訊息 %s 的輸出少了編號 %s；"
+                         "每一條輸出條件都要有一句同編號的輸出"
+                         % (ident, "、".join(str(number) for number in missing)))
+
+    extra = [number for number in sorted(outputs)
+             if number != 0 and number not in conditions]
+    if extra:
+        raise ValueError("關鍵訊息 %s 的輸出有編號 %s，但沒有同編號的輸出條件"
+                         % (ident, "、".join(str(number) for number in extra)))
+
+    rule["conds"] = [{"condition": conditions[number],
+                      "template": outputs[number]} for number in numbers]
+    rule["default"] = outputs[0]
+
+
+def _parse_extract_rules():
+    """把 EXTRACTS 解析成 [{ident, item, conds, default}, ...]。
+
+    「輸出條件」與「輸出」是兩份各自編號的清單，靠編號配對 —— 配對與檢查都在
+    _pair_by_number()。conds 依編號 1..N 排好，所以 conds[N-1] 就是編號 N；
+    default 是編號 0 那一句。
+    """
+    rules = []
+    current = None
+    section = None              # None／"conds"／"outputs"
+
+    for raw in EXTRACTS.splitlines():
+        line = raw.strip()
+
+        if line.startswith(_EXTRACT_HEADER) and line.endswith("]"):
+            current = {"ident": line[len(_EXTRACT_HEADER):-1].strip(),
+                       "item": "", "conditions": {}, "outputs": {}}
+            rules.append(current)
+            section = None
+            continue
+
+        if current is None or not line:
+            continue
+
+        if line == _COND_HEADER:            # "輸出條件：" 底下是編號清單
+            section = "conds"
+            continue
+
+        if line == _OUTPUT_FIELD:           # "輸出：" 單獨一行，底下是編號清單
+            section = "outputs"
+            continue
+
+        if section is not None:
+            number, text = _split_numbered(line)
+            if number is not None:
+                bucket = (current["conditions"] if section == "conds"
+                          else current["outputs"])
+                if number in bucket:
+                    raise ValueError(
+                        "關鍵訊息 %s 的%s有重複的編號 %d"
+                        % (current["ident"],
+                           "輸出條件" if section == "conds" else "輸出", number))
+                if not text:
+                    raise ValueError(
+                        "關鍵訊息 %s 的%s編號 %d 後面沒有內容"
+                        % (current["ident"],
+                           "輸出條件" if section == "conds" else "輸出", number))
+                bucket[number] = text
+                continue
+            # 清單裡冒出不帶編號的行 —— 當成清單結束，回去當一般欄位處理。
+            section = None
+
+        if line.startswith(_ITEM_FIELD):
+            current["item"] = line[len(_ITEM_FIELD):].strip()
+        elif line.startswith(_OUTPUT_FIELD):
+            # 單行寫法 "輸出：<句子>"，等於編號 0。
+            current["outputs"][0] = line[len(_OUTPUT_FIELD):].strip()
+
+    for rule in rules:
+        if not rule["item"]:
+            raise ValueError("關鍵訊息 %s 沒有「項目名稱」" % rule["ident"])
+        _pair_by_number(rule)
+
+    items = [rule["item"] for rule in rules]
+    duplicated = [name for name in items if items.count(name) > 1]
+    if duplicated:
+        raise ValueError("項目名稱重複：%s" % "、".join(sorted(set(duplicated))))
+    if not rules:
+        raise ValueError("EXTRACTS 裡一條規則都沒解析到，檢查區塊格式")
+
+    return rules
+
+
+def _parse_case_table():
+    """從 CASES 解析出 {case_id: {case_name, root_cause, action}}。"""
+    table = {}
+    fields = None
+    case_id = None
+
+    for raw in CASES.splitlines():
+        line = raw.strip()
+        if line.startswith(_CASE_HEADER) and line.endswith("]"):
+            case_id = line[len(_CASE_HEADER):-1].strip()
+            if case_id in table:
+                raise ValueError("案例編號重複：%s" % case_id)
+            fields = {}
+            table[case_id] = fields
+            continue
+        if fields is None or "：" not in line:
+            continue
+        key, _, value = line.partition("：")
+        fields.setdefault(key.strip(), value.strip())
+
+    result = {}
+    for case_id, fields in table.items():
+        missing = [name for name in ("案例名稱", "根本原因", "處理方式")
+                   if name not in fields]
+        if missing:
+            raise ValueError("案例 %s 缺少欄位：%s" % (case_id, "、".join(missing)))
+        result[case_id] = {
+            "case_name": fields["案例名稱"],
+            "root_cause": fields["根本原因"],
+            "action": fields["處理方式"],
+        }
+
+    if not result:
+        raise ValueError("CASES 裡一個案例都沒解析到，檢查區塊格式")
+    return result
+
+
+# ---------------------------------------------------------------------------
+# JSON → 規則文字
+#
+# 組出來的文字就是 locked.py 的 EXTRACTS／CASES 格式，所以下面那套解析、檢查與
+# 樣板查找一個字都不用改。欄位對照見檔頭。
+# ---------------------------------------------------------------------------
+
+# JSON 的鍵 → 規則文字的欄位名稱。順序就是寫出來的順序。
+_EXTRACT_FIELD_ORDER = (
+    ("item", "項目名稱"),
+    ("how", "怎麼找"),
+    ("what", "要取什麼"),
+    ("multiple", "多筆處理"),
+)
+_CASE_FIELD_ORDER = (
+    ("name", "案例名稱"),
+    ("match", "判定條件"),
+    ("root_cause", "根本原因"),
+    ("action", "處理方式"),
+)
+
+
+def _one_line(value):
+    """欄位值收成一行。
+
+    規則文字是一行一欄位的格式，值裡有換行會被當成下一個欄位（或直接被忽略），
+    所以在組字串的時候就收掉 —— 比解析時才發現好查。
+    """
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        value = str(value)
+    return " ".join(value.split())
+
+
+def _extract_block(rule, where):
+    """一條關鍵訊息 → "[關鍵訊息 K-001] …" 區塊。"""
+    ident = _one_line(rule.get("id")) or "?"
+    lines = ["[關鍵訊息 %s]" % ident]
+
+    for key, label in _EXTRACT_FIELD_ORDER:
+        value = _one_line(rule.get(key))
+        if not value and key != "item":
+            # 項目名稱缺了下面的解析會擋；其餘三欄缺了只是 AI 少了線索，
+            # 不該整批失敗，但要讓人看得到。
+            print("⚠️ %s 的 %s 沒有「%s」" % (where, ident, label),
+                  file=sys.stderr)
+            continue
+        lines.append("%s：%s" % (label, value))
+
+    conds = rule.get("conds") or []
+    default = _one_line(rule.get("default_output"))
+
+    if not conds:
+        # 沒有條件：單行寫法，等於編號 0。
+        lines.append("%s%s" % (_OUTPUT_FIELD, default))
+        return "\n".join(lines)
+
+    lines.append(_COND_HEADER)
+    for number, cond in enumerate(conds, start=1):
+        lines.append("%d. %s" % (number, _one_line(cond.get("condition"))))
+
+    lines.append(_OUTPUT_FIELD)
+    lines.append("%s. %s" % (COND_DEFAULT, default))
+    for number, cond in enumerate(conds, start=1):
+        lines.append("%d. %s" % (number, _one_line(cond.get("output"))))
+
+    return "\n".join(lines)
+
+
+def _case_block(case):
+    """一個案例 → "[案例 CASE-001] …" 區塊。"""
+    lines = ["[案例 %s]" % (_one_line(case.get("id")) or "?")]
+    for key, label in _CASE_FIELD_ORDER:
+        lines.append("%s：%s" % (label, _one_line(case.get(key))))
+    return "\n".join(lines)
+
+
+def rules_text_from_json(data, where):
+    """規則 JSON → (EXTRACTS 文字, CASES 文字)。
+
+    順序原樣保留 —— cases 的順序就是優先順序。
+    """
+    if not isinstance(data, dict):
+        raise ValueError("%s 的最外層不是物件，而是 %s"
+                         % (where, type(data).__name__))
+
+    extracts = data.get("extracts")
+    cases = data.get("cases")
+    for name, rows in (("extracts", extracts), ("cases", cases)):
+        if not isinstance(rows, list):
+            raise ValueError("%s 的 %s 不是陣列，而是 %s"
+                             % (where, name, type(rows).__name__))
+    if not extracts:
+        raise ValueError("%s 裡一條關鍵訊息都沒有" % where)
+    if not cases:
+        raise ValueError("%s 裡一個案例都沒有" % where)
+
+    return ("\n\n".join(_extract_block(rule, where) for rule in extracts),
+            "\n\n".join(_case_block(case) for case in cases))
+
+
+# ---------------------------------------------------------------------------
+# 規則的來源：JSON，讀不到就退回內建
+# ---------------------------------------------------------------------------
+
+EXTRACTS = ""
+CASES = ""
+EXTRACT_RULES = []
+RULE_BY_ITEM = {}
+ITEM_NAMES = []
+CASE_TABLE = {}
+RULES_SOURCE = ""          # summary 與 stderr 都會印，免得悄悄用了舊規則
+
+
+def apply_rules(extracts_text, cases_text, source):
+    """把一組規則文字設成現行規則，並重算所有衍生的東西。
+
+    解析失敗就原樣往外拋，呼叫端決定要退回內建還是整個失敗 —— 這一支不做那個
+    決定，所以同一份程式兩種策略都走得通。
+    """
+    global EXTRACTS, CASES, EXTRACT_RULES, RULE_BY_ITEM, ITEM_NAMES
+    global CASE_TABLE, RULES_SOURCE
+
+    EXTRACTS, CASES = extracts_text, cases_text
+    EXTRACT_RULES = _parse_extract_rules()
+    RULE_BY_ITEM = {rule["item"]: rule for rule in EXTRACT_RULES}
+    ITEM_NAMES = [rule["item"] for rule in EXTRACT_RULES]
+    CASE_TABLE = _parse_case_table()
+    RULES_SOURCE = source
+
+
+def use_fallback_rules(why):
+    """退回這個檔裡的內建規則。"""
+    apply_rules(FALLBACK_EXTRACTS, FALLBACK_CASES, "內建規則（%s）" % why)
+    print("", file=sys.stderr)
+    print("⚠️ 使用內建規則，不是 Confluence 的那一份 —— %s" % why,
+          file=sys.stderr)
+    print("⚠️ 分析結果可能和 Confluence 上現在寫的不一樣。",
+          file=sys.stderr)
+    print("", file=sys.stderr)
+
+
+def load_rules(path):
+    """讀規則 JSON 並套用。失敗時依 ON_MISSING_RULES 決定退回或失敗。"""
+    full = path if os.path.isabs(path) else os.path.join(_HERE, path)
+
+    try:
+        with open(full, "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+        extracts_text, cases_text = rules_text_from_json(data, full)
+        apply_rules(extracts_text, cases_text, full)
+    except (IOError, OSError) as exc:
+        why = "讀不到 %s（%s）" % (full, exc.strerror or exc)
+    except ValueError as exc:
+        # json.JSONDecodeError 也是 ValueError，和規則本身的錯一起接。
+        why = "%s 的內容有問題：%s" % (full, exc)
+    else:
+        return
+
+    if ON_MISSING_RULES == "fail":
+        raise SystemExit("規則載入失敗：%s\n（ON_MISSING_RULES=\"fail\"，"
+                         "所以不退回內建規則）" % why)
+    use_fallback_rules(why)
+
+
+load_rules(RULES_JSON)
+
+
+def allowed_conds(rule):
+    """某條規則的 conds 裡可以出現的編號。"""
+    values = [COND_DEFAULT]
+    values += [str(index + 1) for index in range(len(rule["conds"]))]
+    if REPORT_MISSING:
+        values.append(COND_MISSING)
+    return values
+
+
+# ---------------------------------------------------------------------------
+# prompt：規則文字裡的輸出條件要帶編號，所以不能直接貼原文
+# ---------------------------------------------------------------------------
+
+def render_extracts():
+    """把 EXTRACTS 重新排版成 prompt 用的版本。
+
+    編號是寫在規則裡的，所以條列的行原樣送出去，這裡只在兩個清單的標頭上補一句
+    說明 —— AI 看到的編號就是 allowed_conds() 算出來的那些。
+    """
+    lines = []
+
+    for raw in EXTRACTS.strip().splitlines():
+        line = raw.rstrip()
+        stripped = line.strip()
+
+        if stripped == _COND_HEADER:
+            lines.append("輸出條件（每一條都要判斷，成立的編號全部放進 conds）：")
+            continue
+
+        if stripped == _OUTPUT_FIELD:
+            lines.append("輸出（編號和上面的輸出條件對應，編號 %s 是所有條件都"
+                         "不成立時用的那一句）：" % COND_DEFAULT)
+            continue
+
+        if stripped.startswith(_OUTPUT_FIELD):
+            lines.append("輸出（編號 %s，所有條件都不成立時用這一句）：%s"
+                         % (COND_DEFAULT, stripped[len(_OUTPUT_FIELD):].strip()))
+            continue
+
+        lines.append(line)
+
+    return "\n".join(lines)
+
+
+def _key_doc(schema):
+    return "\n".join(
+        '   - "%s"（%s）：%s' % (key, label, note)
+        for key, label, note in schema
+    )
+
+
+def build_prompt(log_text):
+    unknown_row = {"case_id": UNKNOWN_CASE_ID, "evidence": ""}
+    return PROMPT_TEMPLATE.format(
+        cond_default=COND_DEFAULT,
+        cond_missing=COND_MISSING,
+        extract_count=len(AI_EXTRACT_SCHEMA),
+        extract_key_doc=_key_doc(AI_EXTRACT_SCHEMA),
+        item_names="、".join(ITEM_NAMES),
+        ai_verdict_count=len(AI_VERDICT_SCHEMA),
+        ai_verdict_key_doc=_key_doc(AI_VERDICT_SCHEMA),
+        case_ids="、".join(sorted(CASE_TABLE) + [UNKNOWN_CASE_ID]),
+        missing_rule=MISSING_RULE_ON if REPORT_MISSING else MISSING_RULE_OFF,
+        verdict_count_rule=(VERDICT_COUNT_RULE_SINGLE if SINGLE_VERDICT
+                            else VERDICT_COUNT_RULE_MULTI),
+        verdict_order_rule=(VERDICT_ORDER_RULE_SINGLE if SINGLE_VERDICT
+                            else VERDICT_ORDER_RULE_MULTI),
+        unknown_row=json.dumps(unknown_row, ensure_ascii=False),
+        extracts=render_extracts(),
+        cases=CASES.strip(),
+        example=OUTPUT_EXAMPLE,
+        log=log_text.strip(),
+    )
+
+
+# ---------------------------------------------------------------------------
+# 形狀檢查
+# ---------------------------------------------------------------------------
+
+def _check_objects(rows, keys, key):
+    if not isinstance(rows, list):
+        raise ValueError("%s 不是陣列，而是 %s" % (key, type(rows).__name__))
+    for index, row in enumerate(rows):
+        if not isinstance(row, dict):
+            raise ValueError("%s 第 %d 筆不是物件，而是 %s"
+                             % (key, index + 1, type(row).__name__))
+        missing = [name for name in keys if name not in row]
+        if missing:
+            raise ValueError("%s 第 %d 筆缺少鍵：%s"
+                             % (key, index + 1, "、".join(missing)))
+        if STRICT_KEYS:
+            extra = [name for name in row if name not in keys]
+            if extra:
+                raise ValueError("%s 第 %d 筆有多餘的鍵：%s"
+                                 % (key, index + 1, "、".join(extra)))
+        for name in keys:
+            value = row[name]
+            # conds 是陣列，裡面允許 AI 回數字 —— 只為了少一次沒必要的重問，
+            # 組句子前會統一轉成字串。
+            if name == "conds":
+                if not isinstance(value, list):
+                    raise ValueError(
+                        "%s 第 %d 筆的 conds 不是陣列，而是 %s；就算只有一條成立"
+                        "也要放成陣列" % (key, index + 1, type(value).__name__))
+                if not value:
+                    raise ValueError(
+                        "%s 第 %d 筆的 conds 是空陣列；所有條件都不成立時請給 [\"%s\"]"
+                        % (key, index + 1, COND_DEFAULT))
+                for item in value:
+                    if isinstance(item, bool) or not isinstance(item, (str, int)):
+                        raise ValueError(
+                            "%s 第 %d 筆的 conds 裡有一個不是字串的編號：%r"
+                            % (key, index + 1, item))
+                continue
+            # value 可以是字串，也可以是字串陣列（要取兩個以上值的規則）。
+            # 陣列裡允許數字，組句子前會統一轉成字串。
+            if name == "value" and isinstance(value, list):
+                if not value:
+                    raise ValueError(
+                        "%s 第 %d 筆的 value 是空陣列；該條沒命中請給空字串"
+                        % (key, index + 1))
+                for part in value:
+                    if isinstance(part, bool) or not isinstance(part, (str, int, float)):
+                        raise ValueError(
+                            "%s 第 %d 筆的 value 陣列裡有一段不是字串：%r"
+                            % (key, index + 1, part))
+                continue
+            if not isinstance(value, str):
+                raise ValueError("%s 第 %d 筆的 %s 不是字串，而是 %s"
+                                 % (key, index + 1, name, type(value).__name__))
+
+
+# ---------------------------------------------------------------------------
+# 第 1 招：值必須出自 log
+# ---------------------------------------------------------------------------
+
+def _collapse(text):
+    return " ".join(text.split())
+
+
+def _in_log(value, log_text):
+    if value in log_text:
+        return True
+    if COLLAPSE_WHITESPACE_WHEN_CHECKING:
+        return _collapse(value) in _collapse(log_text)
+    return False
+
+
+def _is_log_line(value, log_lines):
+    if value.strip() in log_lines:
+        return True
+    if COLLAPSE_WHITESPACE_WHEN_CHECKING:
+        collapsed = _collapse(value)
+        return any(_collapse(line) == collapsed for line in log_lines)
+    return False
+
+
+def _check_values_come_from_log(data, log_text):
+    log_lines = [line.strip() for line in log_text.splitlines() if line.strip()]
+
+    if CHECK_VALUE_IN_LOG:
+        for index, row in enumerate(data["extracts"]):
+            # 陣列的每一段都要各自出自 log —— 接好的字串不會出現在 log 裡，
+            # 所以不能拿接好的去比。
+            for part in _value_parts(row["value"]):
+                if part and not _in_log(part, log_text):
+                    raise ValueError(
+                        "extracts 第 %d 筆（%s）的 value「%s」在 log 裡找不到，"
+                        "不要回 log 裡沒有的內容"
+                        % (index + 1, row["item"], part))
+
+    if CHECK_EVIDENCE_IS_LINE:
+        for index, row in enumerate(data["verdict"]):
+            evidence = row["evidence"]
+            if evidence and not _is_log_line(evidence, log_lines):
+                raise ValueError(
+                    "verdict 第 %d 筆（%s）的 evidence 不是 log 裡的完整一行："
+                    "「%s」" % (index + 1, row["case_id"], evidence[:60]))
+
+
+# ---------------------------------------------------------------------------
+# 第 2 招：照抄的欄位改由程式查表填
+# ---------------------------------------------------------------------------
+
+def _check_verdict_count(data):
+    """SINGLE_VERDICT 開著時，verdict 只能有一筆。
+
+    這是**程式**在守這條線，不是只在 prompt 裡拜託 AI —— 回兩筆就擋下、觸發重問。
+    程式守不了的是「挑得對不對」：好幾個案例都成立時它有沒有照清單順序挑先定義的
+    那一個，那是語意，驗不了。
+    """
+    if not SINGLE_VERDICT:
+        return
+
+    rows = data["verdict"]
+    if len(rows) != 1:
+        found = "、".join(row["case_id"] for row in rows) or "一筆都沒有"
+        raise ValueError(
+            "verdict 回了 %d 筆（%s），但這份設定只接受一筆 —— "
+            "好幾個案例都成立時，挑「案例清單」裡先定義的那一個，只回一筆"
+            % (len(rows), found))
+
+
+def _check_names_are_defined(data):
+    if CHECK_ITEM_NAME:
+        for index, row in enumerate(data["extracts"]):
+            if row["item"] not in RULE_BY_ITEM:
+                raise ValueError(
+                    "extracts 第 %d 筆的 item「%s」不是已定義的項目名稱，"
+                    "只能是：%s" % (index + 1, row["item"], "、".join(ITEM_NAMES)))
+
+    for index, row in enumerate(data["verdict"]):
+        case_id = row["case_id"]
+        if case_id != UNKNOWN_CASE_ID and case_id not in CASE_TABLE:
+            raise ValueError(
+                "verdict 第 %d 筆的 case_id「%s」不是已定義的案例編號，"
+                "只能是：%s" % (index + 1, case_id,
+                               "、".join(sorted(CASE_TABLE) + [UNKNOWN_CASE_ID])))
+
+
+def _fill_case(row):
+    case_id = row["case_id"]
+    source = UNKNOWN_CASE if case_id == UNKNOWN_CASE_ID else CASE_TABLE[case_id]
+    return {
+        "case_id": case_id,
+        "case_name": source["case_name"],
+        "root_cause": source["root_cause"],
+        "action": source["action"],
+        "evidence": row["evidence"],
+    }
+
+
+# ---------------------------------------------------------------------------
+# 第 4 招：句子由程式用樣板組
+# ---------------------------------------------------------------------------
+
+def _value_parts(value):
+    """把 AI 回的 value 正規化成「各段字串」的清單。
+
+    單值規則回字串，就是一段；多值規則回陣列，就是幾段。數字也接受，統一轉字串。
+    """
+    if isinstance(value, list):
+        return [part if isinstance(part, str) else str(part) for part in value]
+    return [value if isinstance(value, str) else str(value)]
+
+
+def _render_text(template, parts):
+    """把樣板裡的佔位字串換成取到的值。
+
+    先換帶序號的（<取到的內容1>、<取到的內容2>…），再換不帶序號的那個 ——
+    不帶序號的一律等於第一段，單值規則因此和改之前完全一樣。
+    """
+    text = template
+    for number, part in enumerate(parts, start=1):
+        text = text.replace(VALUE_PLACEHOLDER_INDEXED % number, part)
+    return text.replace(VALUE_PLACEHOLDER, parts[0] if parts else "")
+
+
+def _template_for(rule, cond):
+    if cond == COND_MISSING:
+        return MISSING_TEMPLATE.replace("<項目名稱>", rule["item"])
+    if cond == COND_DEFAULT:
+        return rule["default"]
+    return rule["conds"][int(cond) - 1]["template"]
+
+
+def _render_rows(row, index):
+    """照 conds 裡的每個編號各選一個樣板，組出一到多筆輸出。
+
+    AI 在這一步只貢獻了編號和值，句子的每一個字都來自 EXTRACTS。
+    conds 有幾個編號就回幾筆，item 與 value 相同、text 不同。
+    """
+    rule = RULE_BY_ITEM[row["item"]]
+    allowed = allowed_conds(rule)
+
+    # 去重並保序：AI 回了重複的編號不該變成重複的句子。
+    conds = []
+    for raw in row["conds"]:
+        cond = str(raw).strip()
+        if cond not in allowed:
+            raise ValueError(
+                "extracts 第 %d 筆（%s）的 conds 裡的「%s」不是這條規則的合法編號，"
+                "只能是：%s" % (index + 1, row["item"], cond, "、".join(allowed)))
+        if cond not in conds:
+            conds.append(cond)
+
+    special = [cond for cond in conds if cond in (COND_DEFAULT, COND_MISSING)]
+    if special and len(conds) > 1:
+        raise ValueError(
+            "extracts 第 %d 筆（%s）的 conds 把「%s」和其他編號放在一起：%s；"
+            "「%s」與「%s」只能單獨出現"
+            % (index + 1, row["item"], special[0], "、".join(conds),
+               COND_DEFAULT, COND_MISSING))
+
+    # 編號由小到大，"0" / "X" 這時一定是單獨一個，不會進到排序裡比較。
+    conds.sort(key=lambda cond: int(cond) if cond.isdigit() else 0)
+
+    parts = _value_parts(row["value"])
+    # 輸出的 value 永遠是字串：多段的接起來，單段的就是它本身。
+    value = MULTI_VALUE_JOIN.join(parts) if len(parts) > 1 else parts[0]
+
+    return [{
+        "item": row["item"],
+        "value": value,
+        "text": _render_text(_template_for(rule, cond), parts),
+    } for cond in conds]
+
+
+# ---------------------------------------------------------------------------
+# 串成一個 parse
+# ---------------------------------------------------------------------------
+
+def _fill(template, where, **values):
+    """套一個樣板。樣板是人手改的，所以錯誤訊息要講清楚是哪裡錯。"""
+    try:
+        return template.format(**values)
+    except KeyError as exc:
+        raise ValueError(
+            "%s 裡有不認得的佔位字串 %s，這個樣板可以用的只有：%s"
+            % (where, exc, "、".join("{%s}" % name for name in sorted(values))))
+    except (IndexError, ValueError) as exc:
+        raise ValueError(
+            "%s 的大括號有問題（%s）；要印出大括號本身請寫成 {{ 與 }}"
+            % (where, exc))
+
+
+def render_summary(data, log_name=""):
+    """把 parse 後的 data 組成給人看的 summary 字串。
+
+    這支只負責把資料塞進樣板，所有文字都在上面的 SUMMARY_* 常數裡。
+    """
+    lines = [
+        _fill(SUMMARY_EXTRACT_LINE, "SUMMARY_EXTRACT_LINE",
+              index=index + 1,
+              item=row["item"],
+              value=row["value"] or SUMMARY_EMPTY_VALUE,
+              text=row["text"])
+        for index, row in enumerate(data["extracts"])
+    ]
+
+    blocks = [
+        _fill(SUMMARY_VERDICT_BLOCK, "SUMMARY_VERDICT_BLOCK",
+              index=index + 1, **row)
+        for index, row in enumerate(data["verdict"])
+    ]
+
+    return _fill(
+        SUMMARY_TEMPLATE, "SUMMARY_TEMPLATE",
+        title=SUMMARY_TITLE,
+        log_name=log_name,
+        rules_source=RULES_SOURCE,
+        extract_count=len(data["extracts"]),
+        verdict_count=len(data["verdict"]),
+        extracts="\n".join(lines) if lines else SUMMARY_EMPTY,
+        verdict=SUMMARY_VERDICT_SEPARATOR.join(blocks) if blocks else SUMMARY_EMPTY,
+    )
+
+
+def make_parser(log_text):
+    """回一支 parse 給 ask() 用。包成閉包是因為檢查需要 log 原文。
+
+    所有檢查都必須在這支 parse 裡面，失敗才吃得到 ask() 的重問；
+    搬到 ask() 回來之後做，重問永遠觸發不到（見 ai_utils.as_json 的註解）。
+    """
+
+    def parse(text):
+        data = ai_utils.as_json(text, require=("extracts", "verdict"))
+
+        # 一、形狀
+        _check_objects(data["extracts"], AI_EXTRACT_KEYS, "extracts")
+        _check_objects(data["verdict"], AI_VERDICT_KEYS, "verdict")
+
+        # 二、verdict 的筆數
+        _check_verdict_count(data)
+
+        # 三、第 2 招的查表驗證
+        _check_names_are_defined(data)
+
+        # 四、第 1 招的來源驗證
+        _check_values_come_from_log(data, log_text)
+
+        # 五、第 4 招：用樣板組句子（編號不合法會在這裡擋下）
+        #     一筆的 conds 有幾個編號就展開成幾筆。
+        rendered = []
+        for index, row in enumerate(data["extracts"]):
+            rendered.extend(_render_rows(row, index))
+        data["extracts"] = rendered
+
+        # 六、第 2 招的查表填值
+        data["verdict"] = [_fill_case(row) for row in data["verdict"]]
+        return data
+
+    return parse
+
+
+def main():
+    # Windows 的主控台預設不是 UTF-8，中文會變亂碼或直接丟 UnicodeEncodeError。
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+    except AttributeError:
+        pass
+
+    # 命令列給了路徑就用那一份規則，重新載入一次（import 時已經載過預設的）。
+    if len(sys.argv) > 1:
+        load_rules(sys.argv[1])
+
+    log_path = os.path.join(_HERE, LOG_FILENAME)
+    if not os.path.isfile(log_path):
+        print("找不到 log：%s" % log_path, file=sys.stderr)
+        return 1
+
+    with open(log_path, "r", encoding="utf-8", errors="replace") as handle:
+        log_text = handle.read()
+
+    if not log_text.strip():
+        print("log 是空的：%s" % log_path, file=sys.stderr)
+        return 1
+
+    prompt = build_prompt(log_text)
+    provider, url, share_code = ai_utils.split_connection(AI_CONNECTION)
+
+    # 這幾行走 stderr，stdout 就只有 JSON。
+    print("log      : %s（%d 字元）" % (log_path, len(log_text)), file=sys.stderr)
+    print("端點     : %s" % url, file=sys.stderr)
+    print("shareCode: %d 字元" % len(share_code), file=sys.stderr)
+    print("prompt   : %d 字元" % len(prompt), file=sys.stderr)
+    print("規則來源 : %s" % RULES_SOURCE, file=sys.stderr)
+    for rule in EXTRACT_RULES:
+        print("規則     : %-6s %-7s 條件 %d 條，可回 %s"
+              % (rule["ident"], rule["item"], len(rule["conds"]),
+                 "/".join(allowed_conds(rule))), file=sys.stderr)
+    print("案例     : %d 個（%s）%s"
+          % (len(CASE_TABLE), "、".join(sorted(CASE_TABLE)),
+             "，只回一筆（清單順序＝優先順序）" if SINGLE_VERDICT else "，符合幾個回幾筆"),
+          file=sys.stderr)
+
+    try:
+        data = ai_utils.ask(
+            url, prompt,
+            share_code=share_code,
+            api_key=AI_API_KEY,
+            timeout=AI_TIMEOUT_SECONDS,
+            retries=AI_RETRIES,
+            verify_ssl=AI_VERIFY_SSL,
+            parse=make_parser(log_text),
+            reask=AI_REASK,
+        )
+    except ai_utils.AiError as exc:
+        print("AI 呼叫失敗（%s）：%s" % (getattr(exc, "code", "AI"), exc),
+              file=sys.stderr)
+        return 1
+
+    # 要看原始 JSON 就把這行的註解拿掉。
+    # print(json.dumps(data, ensure_ascii=False, indent=2))
+
+    try:
+        print(render_summary(data, log_name=LOG_FILENAME))
+    except ValueError as exc:
+        print("summary 樣板有問題：%s" % exc, file=sys.stderr)
+        return 1
+
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

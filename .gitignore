@@ -42,3 +42,7 @@ Thumbs.db
 # --- 使用者各自的設定（含憑證）---
 # 範本是 PPS2_0DevTool.example.json；實際的設定檔不追蹤，避免權杖被提交。
 PPS2_0DevTool.json
+
+# --- 從 Confluence 收下來的規則（產生物）---
+# confluence_rules_parse_demo.py 的輸出，內容是公司內部的測試規則，不追蹤。
+tools/rules.json
