@@ -158,6 +158,10 @@ PPS2_0DevTool/
 │       │                     檔案內容、merge request
 │       ├── jira_utils.py     Jira REST（Server/DC）：通用呼叫、分頁、JQL 搜尋、
 │       │                     issue 查詢／建立／ensure、留言、描述更新、附件
+│       ├── confluence_utils.py
+│       │                     Confluence REST（Server）：通用呼叫、分頁、頁面
+│       │                     查詢／內文／子頁、CQL 搜尋、建立／更新／ensure、
+│       │                     附件
 │       └── ai_utils.py       AI 服務：提問、重試與退避、回覆解析與重問
 │                             （為特定一家地端服務寫的，不是通用抽象）
 │

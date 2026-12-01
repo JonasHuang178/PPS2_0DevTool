@@ -16,7 +16,10 @@
 東西到 stdout、不結束行程、不自行讀取設定檔或環境變數、回傳資料結構。
 """
 
+import os
 import time
+
+from urllib.parse import unquote
 
 try:
     import requests
@@ -27,7 +30,7 @@ from script_utils import logger
 
 __all__ = ["HttpError", "DEFAULT_TIMEOUT", "RETRY_STATUS", "MAX_RETRIES",
            "RETRY_BACKOFF_SECONDS", "require_requests", "new_session",
-           "send", "parse_json"]
+           "send", "parse_json", "filename_from_response"]
 
 
 # 逾時一律要有：沒有逾時的請求會讓整個 Qt 流程卡死，而使用者只能按取消。
@@ -129,6 +132,51 @@ def send(session, method, url, params=None, json_body=None,
         return response
 
     raise last_error
+
+
+def filename_from_response(response, download_url):
+    """決定存檔用的檔名：優先用伺服器給的，其次用網址尾巴。
+
+    放在這一層是因為它**與服務無關** —— Content-Disposition 是 HTTP 的機制，
+    Jira 與 Confluence 的附件下載都靠它決定檔名。各寫一份的話兩份會慢慢長歪。
+
+    下載網址的結尾常常是附件 ID 而不是檔名，所以先看 Content-Disposition。
+    兩者都沒有時給一個明確的預設，總比寫出一個叫 "content" 的檔案好。
+
+    非 ASCII 檔名要先看 `filename*=`：HTTP 標頭只能承載 latin-1，因此中文等
+    檔名一律以 RFC 5987 的 `filename*=UTF-8''%E5%A0%B1...` 形式傳送，而同一個
+    標頭裡的 `filename=` 往往是伺服器退而求其次的 ASCII 版本（常常只剩底線或
+    問號）。只解析 `filename=` 的話，中文附件會被存成一個名字面目全非的檔案。
+    """
+    disposition = response.headers.get("Content-Disposition", "")
+
+    # RFC 5987：filename*=<charset>'<language>'<percent-encoded>
+    if "filename*=" in disposition:
+        raw = disposition.split("filename*=", 1)[1].split(";", 1)[0].strip()
+        parts = raw.split("'", 2)
+        if len(parts) == 3:
+            charset, _language, encoded = parts
+            try:
+                name = os.path.basename(
+                    unquote(encoded, encoding=charset or "utf-8"))
+                if name:
+                    return name
+            except (LookupError, ValueError):
+                pass      # 編碼名稱怪異時退回底下的 filename=
+
+    marker = "filename="
+    if marker in disposition:
+        name = disposition.split(marker, 1)[1].strip()
+        if name.startswith('"'):
+            name = name[1:].split('"', 1)[0]
+        else:
+            name = name.split(";", 1)[0].strip()
+        name = os.path.basename(name.strip())
+        if name:
+            return name
+
+    tail = os.path.basename(unquote(download_url.split("?", 1)[0].rstrip("/")))
+    return tail or "attachment.bin"
 
 
 def parse_json(response, url, error_class=HttpError):

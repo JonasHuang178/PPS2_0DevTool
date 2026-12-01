@@ -233,6 +233,7 @@ scripts/
     http_utils.py
     gitlab_utils.py
     jira_utils.py
+    confluence_utils.py
     ai_utils.py
   <功能>/                        入口腳本依功能分組
     __init__.py                  這個功能自己的共用定義
@@ -422,6 +423,10 @@ script_utils/
                     複製、搬移、刪除
   json_utils.py     JSON 讀檔、解析字串（可給預設值）、寫檔、序列化
   http_utils.py     REST 共用底層：session、逾時、重試、HttpError 基底
+    filename_from_response(response, download_url) -> 檔名
+        附件下載的存檔檔名：Content-Disposition 優先（含 RFC 5987 的
+        filename*=，中文檔名要靠它），取不到才用網址尾巴。jira_utils 與
+        confluence_utils 共用這一份
   gitlab_utils.py   GitLab REST
     get_all_mr(server_url, token, project_id, created_after,
                status=("opened",), target_branch=None, source_branch=None,
@@ -436,6 +441,34 @@ script_utils/
         完整收進的檔案、檔案總數、內容為空的檔案與截斷與否 —— 要知道「少了幾個
         檔案」的用這一支
   jira_utils.py     Jira REST（Server/DC）
+  confluence_utils.py  Confluence REST（Server）
+    page_id_from_url(page_url) -> "123456" 或 None
+        從瀏覽器複製的頁面連結取出數字 id；不連線。/display/SPACE/Title 這種
+        舊連結裡沒有 id，回 None，請改用 find_page()
+    get_page_body(base_url, token, page_id, fmt="storage") -> str
+        頁面內文。fmt 是 storage（原始碼，巨集不展開）／view（渲染後，巨集已
+        展開）／export_view／styled_view；回的是標記語言，沒有內文時回空字串
+    find_page(base_url, token, space_key, title, expand=None) -> dict 或 None
+        用空間 + 標題精確找一個頁面；傳 expand="body.storage" 可一次帶回內文
+    ensure_page(base_url, token, space_key, title, body, parent_id=None)
+            -> (page, "created"|"updated"|"unchanged")
+        可重入的建頁／改頁：沒有就建、有且內容不同就改、一模一樣就不送請求。
+        會出現在多步驟流程裡的呼叫端用這一支，不要用 create_page
+    update_page(base_url, token, page_id, body=None, title=None)
+        更新內文或標題。內部一定先讀一次拿版次 —— Confluence 的更新必須帶
+        version.number＝當前版次+1，否則回 409；409 是樂觀鎖，重試無用，
+        要重讀再改。每次呼叫都會長一個新版次，介意就用 ensure_page
+    create_page(base_url, token, space_key, title, body, parent_id=None)
+        建頁。**不可重入**，重跑會撞名失敗（同空間標題唯一）
+    寫入的 fmt 只能是 storage 或 wiki；view／export_view 是渲染結果，寫回去
+        會被當字面文字存起來
+    get_page_attachments(base_url, token, page_id, filename=None) -> list
+    attachment_download_url(base_url, attachment) -> str
+        把附件的 _links.download（相對路徑）拼成完整網址；不連線。Jira 的
+        attachment["content"] 已經是完整網址，Confluence 不是
+    download_page_attachment(download_url, token, save_path) -> 絕對路徑
+        串流寫檔；save_path 是現存目錄時，檔名取自 Content-Disposition
+    另有 request / get_paged / get_page_info / get_child_pages / search_pages
   ai_utils.py       向 AI 服務提問
     split_connection(connection) -> (provider, url, share_code)
         連線字串 `provider:位址:shareCode` 拆成三段；provider 是選填的

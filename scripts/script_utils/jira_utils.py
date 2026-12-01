@@ -605,46 +605,13 @@ def get_issue_attachments(base_url, token, key,
 
 
 def _filename_from_response(response, download_url):
-    """決定存檔用的檔名：優先用伺服器給的，其次用網址尾巴。
+    """見 http_utils.filename_from_response()。
 
-    Jira 的附件下載網址結尾常常是附件 ID 而不是檔名，所以先看
-    Content-Disposition。兩者都沒有時給一個明確的預設，總比寫出一個叫
-    "content" 的檔案好。
-
-    非 ASCII 檔名要先看 `filename*=`：HTTP 標頭只能承載 latin-1，因此中文等
-    檔名一律以 RFC 5987 的 `filename*=UTF-8''%E5%A0%B1...` 形式傳送，而同一個
-    標頭裡的 `filename=` 往往是伺服器退而求其次的 ASCII 版本（常常只剩底線或
-    問號）。只解析 `filename=` 的話，中文附件會被存成一個名字面目全非的檔案。
+    決定存檔檔名是與服務無關的 HTTP 細節（Content-Disposition、RFC 5987），
+    Confluence 的附件下載要的是一模一樣的東西，所以那段搬進 http_utils 共用。
+    這個薄包裝留著，是為了不動本模組既有的呼叫點。
     """
-    disposition = response.headers.get("Content-Disposition", "")
-
-    # RFC 5987：filename*=<charset>'<language>'<percent-encoded>
-    if "filename*=" in disposition:
-        raw = disposition.split("filename*=", 1)[1].split(";", 1)[0].strip()
-        parts = raw.split("'", 2)
-        if len(parts) == 3:
-            charset, _language, encoded = parts
-            try:
-                name = os.path.basename(
-                    unquote(encoded, encoding=charset or "utf-8"))
-                if name:
-                    return name
-            except (LookupError, ValueError):
-                pass      # 編碼名稱怪異時退回底下的 filename=
-
-    marker = "filename="
-    if marker in disposition:
-        name = disposition.split(marker, 1)[1].strip()
-        if name.startswith('"'):
-            name = name[1:].split('"', 1)[0]
-        else:
-            name = name.split(";", 1)[0].strip()
-        name = os.path.basename(name.strip())
-        if name:
-            return name
-
-    tail = os.path.basename(unquote(download_url.split("?", 1)[0].rstrip("/")))
-    return tail or "attachment.bin"
+    return http_utils.filename_from_response(response, download_url)
 
 
 def download_issue_attachment(download_url, token, save_path,

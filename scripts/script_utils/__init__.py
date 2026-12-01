@@ -10,6 +10,8 @@
     http_utils.py    REST 呼叫的共用底層（session、逾時、重試、例外基底）
     gitlab_utils.py  GitLab REST
     jira_utils.py    Jira REST（Server/DC，/rest/api/2）
+    confluence_utils.py
+                     Confluence REST（Server，/rest/api）：頁面、內文、附件
     ai_utils.py      向 AI 服務提問：重試與退避、回覆解析（為特定一家地端服務寫的，
                      不是通用的多供應商抽象）
 
