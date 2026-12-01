@@ -4,7 +4,11 @@
 它不分析 log、不問 AI，只做兩件事：照**頁面階層的路徑**找到起點、把那一支
 底下所有規則頁的表格收成一個大集合，然後寫出 JSON。
 
-    # 用階層路徑指定起點，收那一支底下全部的規則頁
+    # 路徑寫死在設定區的 PATHS 裡，不帶參數就用它 —— 測試時最省事
+    python tools/confluence_rules_parse_demo.py
+    python tools/confluence_rules_parse_demo.py --demo
+
+    # 用階層路徑指定起點，收那一支底下全部的規則頁（命令列優先於 PATHS）
     python tools/confluence_rules_parse_demo.py "v1.0, ssd, feat, p1"
     python tools/confluence_rules_parse_demo.py "v1.0, ssd, feat"      # p1 + p2
     python tools/confluence_rules_parse_demo.py "v1.0"                 # 整個 v1.0
@@ -109,7 +113,21 @@ CONFLUENCE_TOKEN = "PUT_YOUR_CONFLUENCE_PAT_HERE"
 ROOT_PAGE = ""
 SPACE_KEY = "ENG"
 
-# --page 沒給值時要讀的單一頁面。數字 id 或一條頁面網址都可以。
+# 命令列沒給路徑時要收的路徑，**寫死在這裡**，一條一個字串。
+# 這樣測試時直接 `python tools/confluence_rules_parse_demo.py` 就好，不必每次
+# 都把路徑打一遍；要臨時換別的就在命令列給，命令列優先。
+#
+#   PATHS = ["v1.0, ssd, feat, p1"]             只收 p1
+#   PATHS = ["v1.0, ssd, feat"]                 收 p1 與 p2
+#   PATHS = ["v1.0"]                            收整個 v1.0
+#   PATHS = ["v1.0, ssd", "v2.0, sd"]           兩支一起，順序就是優先順序
+#
+# 清成 [] 就回到單頁模式，讀下面的 PAGE。
+PATHS = [
+    "v1.0, ssd, feat, p1",
+]
+
+# --page 沒給值、而且 PATHS 是空的時候，要讀的單一頁面。
 PAGE = "123456"
 
 # 路徑的分隔符號。"v1.0, ssd, feat, p1" 就是靠它切的。
@@ -984,8 +1002,11 @@ def run_single(args, problems):
 
 
 def run_paths(args, problems):
-    """路徑模式：走階層、收整支。"""
-    paths = [parse_path(one) for one in args.paths]
+    """路徑模式：走階層、收整支。命令列沒給路徑就用設定區的 PATHS。"""
+    given = args.paths or PATHS
+    if not args.paths:
+        print("路徑來源 : 設定區的 PATHS（命令列沒給）", file=sys.stderr)
+    paths = [parse_path(one) for one in given]
 
     if args.demo:
         print("來源     : 內建假樹（沒有連線）", file=sys.stderr)
@@ -1030,9 +1051,14 @@ def main():
     if args.paths and (args.file or args.page):
         raise SystemExit("路徑模式與單頁模式不能混用：給路徑，或給 --file／--page")
 
+    # 哪個模式？由明確到預設：命令列的路徑 → --file／--page → 設定區的 PATHS
+    # → 設定區的 PAGE。寫死 PATHS 之後不帶參數跑就是路徑模式。
+    use_paths = bool(args.paths) or (not args.file and not args.page
+                                     and bool(PATHS))
+
     problems = []
     try:
-        if args.paths:
+        if use_paths:
             collected = run_paths(args, problems)
         else:
             collected = run_single(args, problems)
