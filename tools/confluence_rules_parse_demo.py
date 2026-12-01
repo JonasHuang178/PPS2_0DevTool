@@ -1,14 +1,37 @@
 #!/usr/bin/env python3
-"""把 Confluence 規則頁的表格解析成 JSON 的最小可執行範例。
+"""把 Confluence 規則頁的表格收集成一份 JSON 的最小可執行範例。
 
-這一支只做一件事：**確認讀得到、也解析得對**。它不分析 log、不問 AI，
-解析完就把結果用 JSON 印在 stdout，讓你一眼看出哪一格沒被認出來。
+它不分析 log、不問 AI，只做兩件事：照**頁面階層的路徑**找到起點、把那一支
+底下所有規則頁的表格收成一個大集合，然後寫出 JSON。
 
-    python tools/confluence_rules_parse_demo.py --demo          # 用內建範例，不連線
-    python tools/confluence_rules_parse_demo.py --file page.xml  # 存下來的 storage
-    python tools/confluence_rules_parse_demo.py                 # 用設定區的 PAGE
-    python tools/confluence_rules_parse_demo.py 123456          # 頁面 id 或網址
-    python tools/confluence_rules_parse_demo.py --demo > rules.json
+    # 用階層路徑指定起點，收那一支底下全部的規則頁
+    python tools/confluence_rules_parse_demo.py "v1.0, ssd, feat, p1"
+    python tools/confluence_rules_parse_demo.py "v1.0, ssd, feat"      # p1 + p2
+    python tools/confluence_rules_parse_demo.py "v1.0"                 # 整個 v1.0
+    python tools/confluence_rules_parse_demo.py "v1.0, ssd" "v2.0, sd" # 兩支一起收
+
+    python tools/confluence_rules_parse_demo.py --demo "v1.0"   # 內建假樹，不連線
+    python tools/confluence_rules_parse_demo.py --file page.xml  # 單頁，存下來的 storage
+    python tools/confluence_rules_parse_demo.py --page 123456    # 單頁，用 id
+    python tools/confluence_rules_parse_demo.py "v1.0" -o rules.json
+
+路徑是**頁面標題**，用逗號分隔，一層一個；大小寫不符時會再試一次不分大小寫
+（唯一的例外是 SPACE_KEY 模式的第一層，Confluence 那個端點本來就只做精確
+比對）。路徑走到哪一頁，就從那一頁開始往下收 —— 那一頁自己也算。
+
+    v1.0                    "v1.0, ssd, feat"  收 p1 與 p2
+        ssd                 "v1.0, ssd"        收 feat（沒有表格，當分類頁跳過）
+            feat                               加上 p1、p2
+                p1          "v1.0"             收 p1、p2、p3
+                p2
+        sd
+            feat
+                p3
+
+沒有任何表格的頁面當成**分類頁**，靜靜跳過；有表格但區段或欄位不對的才報錯。
+
+⚠️ 一個節點一次請求：走路徑是一層一次，收子樹是一頁一次。整個 v1.0 收下來
+是幾十次請求，所以 MAX_PAGES 留了上限。
 
 --demo 不需要 requests、不需要 PAT、不需要連得到 Confluence，所以可以先用它
 確認解析規則符合你的頁面長相，再換成真的頁面。
@@ -49,6 +72,13 @@ SECTION_EXTRACTS／SECTION_CASES —— 腳本找的是「這段文字之後的�
 同一條規則也可以佔好幾列（**編號相同的列是同一條**，續列裡留空的欄位是
 「同上」），各列的條件依序接在後面。JSON 裡的 number 是程式依序發的。
 
+收好幾頁時會撞名：兩頁都定義「測試模式」的話，**先收到的贏**（路徑的先後，
+同一支裡深度優先），後來的那一份丟掉並記進 problems。案例也一樣，依編號。
+每一條規則與案例都帶 source，記著它是從哪一頁來的，撞名時才查得出來。
+
+案例的順序就是優先順序，所以**收集的順序會影響判定結果** —— 路徑給的順序
+就是優先順序。
+
 解析完的 JSON 直接對應 log_analyze_locked.py 要的那幾樣東西，但這支**不會**
 去改那個腳本 —— 接線是下一步的事。
 """
@@ -71,8 +101,25 @@ CONFLUENCE_URL = "https://wiki.example.com"
 # Confluence 的 personal access token（和 Jira 的 PAT 是兩回事，不能互用）。
 CONFLUENCE_TOKEN = "PUT_YOUR_CONFLUENCE_PAT_HERE"
 
-# 沒給命令列參數時要讀的頁面。數字 id 或一條頁面網址都可以。
+# 路徑的第一層（v1.0、v2.0…）掛在哪裡，兩種填一種：
+#   ROOT_PAGE   這些版本頁的**共同父頁面**，數字 id 或網址。有填就從它的子頁
+#               裡找第一層，最精準
+#   SPACE_KEY   沒有共同父頁時填空間 key，第一層用「空間 + 標題」直接查
+# 兩個都填以 ROOT_PAGE 為準；兩個都沒填就只能用 --page／--file 跑單頁。
+ROOT_PAGE = ""
+SPACE_KEY = "ENG"
+
+# --page 沒給值時要讀的單一頁面。數字 id 或一條頁面網址都可以。
 PAGE = "123456"
+
+# 路徑的分隔符號。"v1.0, ssd, feat, p1" 就是靠它切的。
+PATH_SEPARATOR = ","
+
+# 從路徑的終點往下最多走幾層。起點自己不算，所以 1 = 起點 + 它的直接子頁。
+SUBTREE_LEVELS = 8
+
+# 一次最多收幾頁，達到就停。一個節點一次請求，這道上限讓你不會等到天亮。
+MAX_PAGES = 300
 
 # 兩個區段的標題文字。腳本找的是「這段文字之後的第一張表」。
 SECTION_EXTRACTS = "關鍵資訊"
@@ -495,10 +542,17 @@ def build_cases(rows, problems):
     return cases
 
 
-def parse_rules(storage):
-    """storage → {"extracts": [...], "cases": [...], "problems": [...]}。"""
+def parse_rules(storage, allow_container=False):
+    """storage → {"extracts": [...], "cases": [...], "problems": [...]}。
+
+    allow_container 開著時，**整頁一張表都沒有就回 None** —— 階層裡的 v1.0、
+    ssd 這種只拿來分類的頁面就是這樣，它們不是寫錯，不該報錯。
+    """
     problems = []
     tables, texts, spans = read_page(storage)
+
+    if allow_container and not tables:
+        return None
 
     for at, name, value in spans:
         problems.append("第 %d 行附近有 %s=%s 的儲存格 —— 合併過的儲存格會讓"
@@ -523,7 +577,198 @@ def parse_rules(storage):
 
 
 # ---------------------------------------------------------------------------
-# 五、內建範例：不連線也能確認解析規則
+# 五、照階層路徑走，把一整支收起來
+# ---------------------------------------------------------------------------
+
+def parse_path(text):
+    """"v1.0, ssd, feat, p1" → ["v1.0", "ssd", "feat", "p1"]。"""
+    return [one.strip() for one in text.split(PATH_SEPARATOR) if one.strip()]
+
+
+def storage_of(page):
+    """從 content 物件挖出 storage 內文。沒帶內文回空字串。"""
+    return ((page.get("body") or {}).get("storage") or {}).get("value") or ""
+
+
+def _match_title(pages, title):
+    """在一串頁面裡找標題相符的那一頁。先精確比，再試一次不分大小寫。"""
+    for page in pages:
+        if (page.get("title") or "") == title:
+            return page
+    lowered = title.lower()
+    for page in pages:
+        if (page.get("title") or "").lower() == lowered:
+            return page
+    return None
+
+
+class ConfluencePages(object):
+    """真的那一個：每個方法就是一次 Confluence 請求。
+
+    內文一路帶著走（expand=body.storage），所以收完子樹不必再一頁一頁回去
+    拿內容 —— 回應會大一些，但請求數少一半。
+    """
+
+    expand = "body.storage"
+
+    def __init__(self):
+        # 到這裡才 import，--demo／--file 就不需要 requests。
+        from script_utils import confluence_utils
+        self._api = confluence_utils
+
+    def top(self, title):
+        """路徑的第一層。ROOT_PAGE 有填就從它的子頁找，否則用空間 + 標題查。"""
+        if ROOT_PAGE:
+            root_id = (ROOT_PAGE if ROOT_PAGE.isdigit()
+                       else self._api.page_id_from_url(ROOT_PAGE) or "")
+            if not root_id:
+                raise SystemExit("ROOT_PAGE 認不出 id：%s" % ROOT_PAGE)
+            return _match_title(self.children(root_id), title)
+
+        if not SPACE_KEY:
+            raise SystemExit("ROOT_PAGE 與 SPACE_KEY 都沒填，沒辦法找第一層"
+                             "「%s」—— 兩個填一個" % title)
+
+        return self._api.find_page(CONFLUENCE_URL, CONFLUENCE_TOKEN,
+                                   SPACE_KEY, title, expand=self.expand,
+                                   verify_ssl=VERIFY_SSL)
+
+    def children(self, page_id):
+        return self._api.get_child_pages(
+            CONFLUENCE_URL, CONFLUENCE_TOKEN, page_id, expand=self.expand,
+            verify_ssl=VERIFY_SSL)
+
+    def subtree(self, page_id):
+        return self._api.get_descendant_pages(
+            CONFLUENCE_URL, CONFLUENCE_TOKEN, page_id,
+            max_depth=SUBTREE_LEVELS, expand=self.expand,
+            max_items=MAX_PAGES, verify_ssl=VERIFY_SSL)
+
+    def page(self, page_id):
+        return self._api.get_page_info(
+            CONFLUENCE_URL, CONFLUENCE_TOKEN, page_id, expand=self.expand,
+            verify_ssl=VERIFY_SSL)
+
+
+def walk_path(pages, path, problems):
+    """照標題一層一層往下走。走不到回 None，並說清楚是在哪一層斷的。
+
+    走不到的時候**把那一層有哪些頁面列出來** —— 路徑寫錯時那是唯一有用的
+    資訊，沒有它只能去瀏覽器上一層一層對。
+    """
+    if not path:
+        problems.append("路徑是空的")
+        return None
+
+    node = pages.top(path[0])
+    if node is None:
+        problems.append("找不到第一層「%s」—— %s"
+                        % (path[0],
+                           "請確認它在 ROOT_PAGE 底下" if ROOT_PAGE
+                           else "請確認它在空間 %s 裡" % SPACE_KEY))
+        return None
+
+    for depth, title in enumerate(path[1:], start=1):
+        children = pages.children(node["id"])
+        found = _match_title(children, title)
+        if found is None:
+            problems.append(
+                "路徑 %s 走不下去：「%s」底下沒有「%s」。那一層有：%s"
+                % (" / ".join(path), node.get("title"), title,
+                   "、".join(one.get("title") or "?" for one in children)
+                   or "（一頁都沒有）"))
+            return None
+        node = found
+
+    return node
+
+
+def collect(pages, paths, problems):
+    """走每一條路徑，把它那一支的規則頁收成一份大集合。
+
+    回 {"extracts": [...], "cases": [...], "pages": [...]}。撞名時先收到的贏，
+    所以路徑給的順序就是優先順序 —— 案例的順序本來就是優先順序。
+    """
+    extracts, cases, seen_pages = [], [], []
+    by_item, by_case = {}, {}
+    visited = set()
+
+    def take(page, where):
+        """解析一頁，把它的規則併進大集合。"""
+        page_id = page.get("id") or "?"
+        if page_id in visited:
+            return                      # 兩條路徑重疊的話不要收兩次
+        visited.add(page_id)
+
+        own = []
+        result = parse_rules(storage_of(page), allow_container=True)
+        if result is None:
+            seen_pages.append({"id": page_id, "title": page.get("title"),
+                               "path": where, "container": True,
+                               "extracts": 0, "cases": 0})
+            return
+
+        source = {"id": page_id, "title": page.get("title"), "path": where}
+
+        for rule in result["extracts"]:
+            rule["source"] = source
+            other = by_item.get(rule["item"])
+            if other is not None:
+                problems.append(
+                    "「%s」在兩頁都有定義：%s 先收到了，%s 的這一份丟掉"
+                    % (rule["item"], other, where))
+                continue
+            by_item[rule["item"]] = where
+            extracts.append(rule)
+            own.append(rule)
+
+        kept_cases = 0
+        for case in result["cases"]:
+            case["source"] = source
+            other = by_case.get(case["id"])
+            if other is not None:
+                problems.append(
+                    "案例 %s 在兩頁都有定義：%s 先收到了，%s 的這一份丟掉"
+                    % (case["id"], other, where))
+                continue
+            by_case[case["id"]] = where
+            cases.append(case)
+            kept_cases += 1
+
+        for one in result["problems"]:
+            problems.append("%s：%s" % (where, one))
+
+        seen_pages.append({"id": page_id, "title": page.get("title"),
+                           "path": where, "container": False,
+                           "extracts": len(own), "cases": kept_cases})
+
+    for path in paths:
+        node = walk_path(pages, path, problems)
+        if node is None:
+            continue
+
+        where = " / ".join(path)
+        take(node, where)
+
+        # 子樹：get_descendant_pages 是深度優先，parent_id 讓我們接得出路徑。
+        titles = {node["id"]: where}
+        for row in pages.subtree(node["id"]):
+            child = row["page"]
+            parent = titles.get(row["parent_id"], where)
+            child_where = "%s / %s" % (parent, child.get("title") or "?")
+            titles[child["id"]] = child_where
+            take(child, child_where)
+
+        if MAX_PAGES is not None and len(visited) >= MAX_PAGES:
+            problems.append("收到 %d 頁就停了（MAX_PAGES）—— 可能還沒收完"
+                            % MAX_PAGES)
+            break
+
+    return {"extracts": extracts, "cases": cases, "pages": seen_pages}
+
+
+# ---------------------------------------------------------------------------
+# 六、內建範例：不連線也能確認解析規則
 # ---------------------------------------------------------------------------
 
 def _cell(text, tag="td"):
@@ -551,73 +796,136 @@ def _table(header, rows):
 # 刻意做得和真頁面一樣彎：項目符號當區段標題、標頭多一欄「備註」、條件與輸出
 # 寫在同一格用 1. 2. 3. 分段、K-006 的條件用 Confluence 的自動編號清單
 # （文字裡沒有數字，只剩順序）。
-SAMPLE_STORAGE = (
-    "<ul><li><p>關鍵資訊</p></li></ul>"
-    + _table(
-        ["編號", "項目名稱", "怎麼找", "要取什麼", "多筆處理",
-         "輸出條件", "輸出", "備註"],
-        [
-            # 三個條件 + 預設輸出，兩格都手打號碼。
-            ["K-001", "測試模式", '在 log 裡找出現 "support mode:" 的那一行。',
-             '取 "support mode:" 這個冒號後面的全部內容，到該行結尾為止。',
-             "只取第一個",
-             ["1. 如果這一條一次都沒命中。",
-              '2. 如果 log 裡有出現 "Test Case Fail"，而且取到的值包含 "debug mode"。',
-              '3. 如果 log 裡有出現 "Test Case Fail"，而且取到的值不包含 "debug mode"。'],
-             ["0. 此測試模式為 `&lt;取到的內容&gt;`",
-              "1. log 裡沒有記錄測試模式",
-              "2. 本次測試為 Fail，並開啟 debug mode",
-              "3. 本次測試為 Fail，沒有開啟 debug mode"],
-             "優先度低"],
-            # 沒有條件：輸出整格就是預設輸出。
-            ["K-003", "連接裝置", '在 log 裡找出現 "Device connected:" 的那些行。',
-             '取 "Device connected:" 冒號後面的第一個字，遇到空白或括號就停。',
-             "全部列出", "", "此次連接的裝置為 `&lt;取到的內容&gt;`", ""],
-            # 條件那一格用 Confluence 的自動編號清單：文字裡沒有數字，只剩
-            # 順序。輸出照樣要手打 0.，自動清單從 1 開始、表達不出預設輸出。
-            ["K-006", "套件版本",
-             '在 log 裡找同一行裡先出現 "Package version"、後面又出現 '
-             '"from JIRA key" 的那一行。',
-             "取兩個值：版本號與 JIRA key，value 回陣列。",
-             "只取第一個",
-             "<ol><li><p>如果這一條一次都沒命中。</p></li></ol>",
-             ["0. Package version is &lt;取到的內容1&gt; 是從 "
-              "&lt;取到的內容2&gt; 找到的",
-              "1. can not find version"],
-             ""],
-        ])
-    + "<ul><li><p>案例清單</p></li></ul>"
-    + _table(
-        ["編號", "案例名稱", "判定條件", "根本原因", "處理方式"],
-        [
-            ["CASE-001", "測試案例失敗", 'log 裡出現 "Test Case Fail" 這個字串。',
-             "測試項目的實際結果與預期值不符，待測程式或測項條件其中一方有問題。",
-             "比對該測項的預期值與實際值，再回報給該測項的負責人。"],
-            ["CASE-003", "連線逾時", 'log 裡出現 "Timeout" 或 "timed out"。',
-             "與目標服務或裝置的連線在時限內沒有完成。",
-             "確認網路與對端服務是否存活，必要時調高逾時秒數後重試。"],
-        ])
-)
+_E_HEAD = ["編號", "項目名稱", "怎麼找", "要取什麼", "多筆處理",
+           "輸出條件", "輸出", "備註"]
+_C_HEAD = ["編號", "案例名稱", "判定條件", "根本原因", "處理方式"]
+
+# 三個條件 + 預設輸出，兩格都手打號碼。
+_R_MODE = [
+    "K-001", "測試模式", '在 log 裡找出現 "support mode:" 的那一行。',
+    '取 "support mode:" 這個冒號後面的全部內容，到該行結尾為止。',
+    "只取第一個",
+    ["1. 如果這一條一次都沒命中。",
+     '2. 如果 log 裡有出現 "Test Case Fail"，而且取到的值包含 "debug mode"。',
+     '3. 如果 log 裡有出現 "Test Case Fail"，而且取到的值不包含 "debug mode"。'],
+    ["0. 此測試模式為 `&lt;取到的內容&gt;`",
+     "1. log 裡沒有記錄測試模式",
+     "2. 本次測試為 Fail，並開啟 debug mode",
+     "3. 本次測試為 Fail，沒有開啟 debug mode"],
+    "優先度低"]
+
+# 沒有條件：輸出整格就是預設輸出。
+_R_DEVICE = [
+    "K-003", "連接裝置", '在 log 裡找出現 "Device connected:" 的那些行。',
+    '取 "Device connected:" 冒號後面的第一個字，遇到空白或括號就停。',
+    "全部列出", "", "此次連接的裝置為 `&lt;取到的內容&gt;`", ""]
+
+# 條件那一格用 Confluence 的自動編號清單：文字裡沒有數字，只剩順序。輸出
+# 照樣要手打 0.，自動清單從 1 開始、表達不出預設輸出。
+_R_VERSION = [
+    "K-006", "套件版本",
+    '在 log 裡找同一行裡先出現 "Package version"、後面又出現 '
+    '"from JIRA key" 的那一行。',
+    "取兩個值：版本號與 JIRA key，value 回陣列。",
+    "只取第一個",
+    "<ol><li><p>如果這一條一次都沒命中。</p></li></ol>",
+    ["0. Package version is &lt;取到的內容1&gt; 是從 &lt;取到的內容2&gt; 找到的",
+     "1. can not find version"],
+    ""]
+
+_C_FAIL = ["CASE-001", "測試案例失敗", 'log 裡出現 "Test Case Fail" 這個字串。',
+           "測試項目的實際結果與預期值不符，待測程式或測項條件其中一方有問題。",
+           "比對該測項的預期值與實際值，再回報給該測項的負責人。"]
+_C_DEVICE = ["CASE-002", "裝置未連接", 'log 裡出現 "Device not found"。',
+             "測試開始前裝置沒有被正確連上，或中途斷線。",
+             "檢查傳輸線與電源，重新插拔裝置後再重跑一次。"]
+_C_TIMEOUT = ["CASE-003", "連線逾時", 'log 裡出現 "Timeout" 或 "timed out"。',
+              "與目標服務或裝置的連線在時限內沒有完成。",
+              "確認網路與對端服務是否存活，必要時調高逾時秒數後重試。"]
+
+
+def _rules_page(erows, crows):
+    """組一頁規則頁的 storage。"""
+    return ("<ul><li><p>關鍵資訊</p></li></ul>" + _table(_E_HEAD, erows)
+            + "<ul><li><p>案例清單</p></li></ul>" + _table(_C_HEAD, crows))
+
+
+# --file 以外的單頁範例：三條規則、兩個案例，全在一頁。
+SAMPLE_STORAGE = _rules_page([_R_MODE, _R_DEVICE, _R_VERSION],
+                             [_C_FAIL, _C_TIMEOUT])
+
+# 分類頁：只有說明，沒有表格 —— 收集時要被靜靜跳過。
+_CONTAINER = "<p>這一層只是分類，規則寫在底下的頁面。</p>"
+
+# 內建假樹，形狀照你的頁面階層：
+#   v1.0 / ssd / feat / p1、p2        v1.0 / sd / feat / p3
+#   v2.0 / ssd、sd                    （v2.0 底下還沒寫規則）
+FAKE_TREE = {
+    "100": {"title": "v1.0", "parent": None, "storage": _CONTAINER},
+    "110": {"title": "ssd", "parent": "100", "storage": _CONTAINER},
+    "111": {"title": "feat", "parent": "110", "storage": _CONTAINER},
+    "112": {"title": "p1", "parent": "111",
+            "storage": _rules_page([_R_MODE], [_C_FAIL])},
+    "113": {"title": "p2", "parent": "111",
+            "storage": _rules_page([_R_DEVICE], [_C_DEVICE])},
+    "120": {"title": "sd", "parent": "100", "storage": _CONTAINER},
+    "121": {"title": "feat", "parent": "120", "storage": _CONTAINER},
+    "122": {"title": "p3", "parent": "121",
+            "storage": _rules_page([_R_VERSION], [_C_TIMEOUT])},
+    "200": {"title": "v2.0", "parent": None, "storage": _CONTAINER},
+    "210": {"title": "ssd", "parent": "200", "storage": _CONTAINER},
+    "220": {"title": "sd", "parent": "200", "storage": _CONTAINER},
+}
+
+
+class FakePages(object):
+    """--demo 用的：介面和 ConfluencePages 一樣，但不連線。
+
+    介面一樣才有意義 —— 收集那一段程式是同一份，所以 --demo 驗到的行為就是
+    真的跑起來的行為，差別只在資料從哪裡來。
+    """
+
+    def __init__(self, tree=None):
+        self._tree = tree if tree is not None else FAKE_TREE
+
+    def _page(self, page_id):
+        row = self._tree[page_id]
+        return {"id": page_id, "title": row["title"],
+                "body": {"storage": {"value": row["storage"]}}}
+
+    def top(self, title):
+        return _match_title(
+            [self._page(page_id) for page_id, row in sorted(self._tree.items())
+             if row["parent"] is None], title)
+
+    def children(self, page_id):
+        return [self._page(one) for one, row in sorted(self._tree.items())
+                if row["parent"] == page_id]
+
+    def subtree(self, page_id):
+        out = []
+
+        def walk(parent, depth):
+            if depth > SUBTREE_LEVELS:
+                return
+            for child in self.children(parent):
+                out.append({"depth": depth, "parent_id": parent,
+                            "page": child})
+                walk(child["id"], depth + 1)
+
+        walk(page_id, 1)
+        return out
+
+    def page(self, page_id):
+        return self._page(page_id)
 
 
 # ---------------------------------------------------------------------------
-# 六、入口
+# 七、入口
 # ---------------------------------------------------------------------------
 
-def load_storage(args):
-    """把要解析的 storage 拿到手。回 (storage, 這一頁的資訊)。"""
-    if args.demo:
-        print("來源     : 內建範例（沒有連線）", file=sys.stderr)
-        return SAMPLE_STORAGE, {"source": "demo"}
-
-    if args.file:
-        print("來源     : %s" % args.file, file=sys.stderr)
-        with open(args.file, encoding="utf-8") as handle:
-            return handle.read(), {"source": args.file}
-
-    # 到這裡才需要 confluence_utils 與 requests —— --demo／--file 不必裝。
-    from script_utils import confluence_utils
-
+def _check_url():
+    """CONFLUENCE_URL 最常見的兩種填錯，先擋下來 —— 兩種的症狀都是 404。"""
     for bad, why in (("/display/", "/display 是頁面路由，不是站台根"),
                      ("/rest/api", "/rest/api 由模組自己拼，不要自己帶")):
         if bad in CONFLUENCE_URL:
@@ -626,29 +934,77 @@ def load_storage(args):
                 % (bad, why, CONFLUENCE_URL,
                    CONFLUENCE_URL.split(bad)[0] or "https://<你的站台>"))
 
-    target = (args.page or PAGE or "").strip()
-    page_id = target if target.isdigit() else (
-        confluence_utils.page_id_from_url(target) or "")
-    if not page_id:
-        raise SystemExit(
-            "認不出這是什麼：%s\n請給數字 id 或帶 pageId 的網址；"
-            "/display/<空間>/<標題> 形式請先用 tools/confluence_page_demo.py "
-            "查出 id。" % target)
 
-    print("來源     : %s/rest/api/content/%s"
-          % (CONFLUENCE_URL.rstrip("/"), page_id), file=sys.stderr)
+def run_single(args, problems):
+    """單頁模式：--file 或 --page。回和 collect() 一樣的形狀。"""
+    if args.file:
+        print("來源     : %s" % args.file, file=sys.stderr)
+        with open(args.file, encoding="utf-8") as handle:
+            storage = handle.read()
+        where = args.file
+        page = {"id": None, "title": None}
+    elif args.demo:
+        print("來源     : 內建單頁範例（沒有連線）", file=sys.stderr)
+        storage, where = SAMPLE_STORAGE, "demo"
+        page = {"id": "demo", "title": "內建範例"}
+    else:
+        _check_url()
+        from script_utils import confluence_utils
 
-    page = confluence_utils.get_page_info(
-        CONFLUENCE_URL, CONFLUENCE_TOKEN, page_id,
-        expand="body.storage,version", verify_ssl=VERIFY_SSL)
+        target = (args.page or PAGE or "").strip()
+        page_id = target if target.isdigit() else (
+            confluence_utils.page_id_from_url(target) or "")
+        if not page_id:
+            raise SystemExit(
+                "認不出這是什麼：%s\n請給數字 id 或帶 pageId 的網址；"
+                "/display/<空間>/<標題> 形式請先用 tools/confluence_page_demo.py "
+                "查出 id。" % target)
 
-    storage = ((page.get("body") or {}).get("storage") or {}).get("value") or ""
-    return storage, {
-        "source": "confluence",
-        "id": page.get("id"),
-        "title": page.get("title"),
-        "version": (page.get("version") or {}).get("number"),
-    }
+        print("來源     : %s/rest/api/content/%s"
+              % (CONFLUENCE_URL.rstrip("/"), page_id), file=sys.stderr)
+        page = ConfluencePages().page(page_id)
+        storage = storage_of(page)
+        where = page.get("title") or page_id
+
+    print("storage  : %d 字元" % len(storage), file=sys.stderr)
+
+    result = parse_rules(storage)
+    source = {"id": page.get("id"), "title": page.get("title"), "path": where}
+    for rule in result["extracts"]:
+        rule["source"] = source
+    for case in result["cases"]:
+        case["source"] = source
+    problems.extend(result["problems"])
+
+    return {"extracts": result["extracts"], "cases": result["cases"],
+            "pages": [{"id": page.get("id"), "title": page.get("title"),
+                       "path": where, "container": False,
+                       "extracts": len(result["extracts"]),
+                       "cases": len(result["cases"])}]}
+
+
+def run_paths(args, problems):
+    """路徑模式：走階層、收整支。"""
+    paths = [parse_path(one) for one in args.paths]
+
+    if args.demo:
+        print("來源     : 內建假樹（沒有連線）", file=sys.stderr)
+        pages = FakePages()
+    else:
+        _check_url()
+        print("站台     : %s" % CONFLUENCE_URL, file=sys.stderr)
+        print("第一層   : %s" % ("ROOT_PAGE %s 的子頁" % ROOT_PAGE if ROOT_PAGE
+                                 else "空間 %s" % SPACE_KEY), file=sys.stderr)
+        pages = ConfluencePages()
+
+    for path in paths:
+        print("路徑     : %s" % " / ".join(path), file=sys.stderr)
+    print("往下     : 最多 %d 層、%s 頁"
+          % (SUBTREE_LEVELS, MAX_PAGES if MAX_PAGES is not None else "不限"),
+          file=sys.stderr)
+    print("-" * 60, file=sys.stderr)
+
+    return collect(pages, paths, problems)
 
 
 def main():
@@ -660,44 +1016,73 @@ def main():
         pass            # Python 3.6 以下沒有 reconfigure，就維持原狀
 
     parser = argparse.ArgumentParser(
-        description="把 Confluence 規則頁的表格解析成 JSON")
-    parser.add_argument("page", nargs="?", help="頁面 id 或網址")
+        description="把 Confluence 規則頁的表格收集成一份 JSON",
+        epilog='例：%(prog)s "v1.0, ssd, feat, p1" -o rules.json')
+    parser.add_argument("paths", nargs="*", metavar="路徑",
+                        help='頁面階層的路徑，逗號分隔，例如 "v1.0, ssd, feat"')
     parser.add_argument("--demo", action="store_true",
-                        help="用內建範例，不連線、不需要 requests")
-    parser.add_argument("--file", help="解析存下來的 storage 檔")
+                        help="用內建資料，不連線、不需要 requests")
+    parser.add_argument("--file", help="單頁模式：解析存下來的 storage 檔")
+    parser.add_argument("--page", help="單頁模式：頁面 id 或網址")
+    parser.add_argument("-o", "--out", help="JSON 寫到這個檔，不給就印在 stdout")
     args = parser.parse_args()
 
+    if args.paths and (args.file or args.page):
+        raise SystemExit("路徑模式與單頁模式不能混用：給路徑，或給 --file／--page")
+
+    problems = []
     try:
-        storage, where = load_storage(args)
+        if args.paths:
+            collected = run_paths(args, problems)
+        else:
+            collected = run_single(args, problems)
     except Exception as exc:                    # noqa: BLE001
         # 連線類的錯誤帶 code（CONFLUENCE_401、CONFLUENCE_404…），印出來最有用。
+        if isinstance(exc, SystemExit):
+            raise
         print("拿不到頁面內容（%s）：%s"
               % (getattr(exc, "code", type(exc).__name__), exc),
               file=sys.stderr)
         return 1
 
-    print("storage  : %d 字元" % len(storage), file=sys.stderr)
+    result = {
+        "extracts": collected["extracts"],
+        "cases": collected["cases"],
+        "pages": collected["pages"],
+        "problems": problems,
+    }
 
-    result = parse_rules(storage)
-    result["page"] = where
-
+    rules_pages = [one for one in collected["pages"] if not one["container"]]
+    print("頁面     : 看了 %d 頁，其中 %d 頁有規則、%d 頁是分類頁"
+          % (len(collected["pages"]), len(rules_pages),
+             len(collected["pages"]) - len(rules_pages)), file=sys.stderr)
     print("關鍵訊息 : %d 條（共 %d 個輸出條件）"
           % (len(result["extracts"]),
              sum(len(one["conds"]) for one in result["extracts"])),
           file=sys.stderr)
     print("案例     : %d 個" % len(result["cases"]), file=sys.stderr)
-    print("表格     : 這一頁有 %d 張" % result["tables_found"], file=sys.stderr)
 
-    if result["problems"]:
+    for one in rules_pages:
+        print("  %-28s 關鍵訊息 %d、案例 %d"
+              % (one["path"], one["extracts"], one["cases"]), file=sys.stderr)
+
+    if problems:
         print("-" * 60, file=sys.stderr)
-        for one in result["problems"]:
+        for one in problems:
             print("⚠️ %s" % one, file=sys.stderr)
 
-    # JSON 走 stdout，可以直接存檔或往後接管線。
-    print(json.dumps(result, ensure_ascii=False, indent=2))
+    text = json.dumps(result, ensure_ascii=False, indent=2)
+    if args.out:
+        with open(args.out, "w", encoding="utf-8") as handle:
+            handle.write(text + "\n")
+        print("-" * 60, file=sys.stderr)
+        print("寫出       : %s（%d 字元）" % (args.out, len(text)),
+              file=sys.stderr)
+    else:
+        print(text)
 
     # 有問題時回 1，這樣 CI 或 shell 判斷得出來。
-    return 1 if result["problems"] else 0
+    return 1 if problems else 0
 
 
 if __name__ == "__main__":
