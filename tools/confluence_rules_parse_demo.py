@@ -93,6 +93,7 @@ import re
 import sys
 
 from html.parser import HTMLParser
+from urllib.parse import unquote, urlparse
 
 # ===========================================================================
 # ⚠️ 設定區：以下都寫死，請改成你自己的值
@@ -634,19 +635,59 @@ class ConfluencePages(object):
         from script_utils import confluence_utils
         self._api = confluence_utils
 
+    def resolve_id(self, target, what):
+        """把「使用者填的東西」變成數字 id：數字、帶 id 的網址、display 連結。
+
+        三種都收，和 tools/confluence_tree_demo.py 的 ROOT_PAGE 一致 —— 兩支
+        都是給人填的設定，收的東西不一樣只會讓人在兩邊踩不同的坑。
+        """
+        target = (target or "").strip()
+        if target.isdigit():
+            return target
+
+        page_id = self._api.page_id_from_url(target)
+        if page_id:
+            return page_id
+
+        # 舊式 /display/<空間>/<標題>：網址裡沒有 id，用空間 + 標題去查。
+        parts = [one for one in urlparse(target).path.split("/") if one]
+        if "display" in parts:
+            rest = parts[parts.index("display") + 1:]
+            if len(rest) >= 2:
+                space_key = unquote(rest[0])
+                page_title = unquote(rest[1].replace("+", " "))
+                print("%s 是 display 連結，改用空間 + 標題尋找：%s / %s"
+                      % (what, space_key, page_title), file=sys.stderr)
+                page = self._api.find_page(
+                    CONFLUENCE_URL, CONFLUENCE_TOKEN, space_key, page_title,
+                    verify_ssl=VERIFY_SSL)
+                if page is None:
+                    raise SystemExit(
+                        "%s：空間 %s 裡找不到標題為「%s」的頁面"
+                        % (what, space_key, page_title))
+                print("%s 的 id = %s" % (what, page.get("id")), file=sys.stderr)
+                return page.get("id") or ""
+
+        raise SystemExit(
+            "%s 認不出這是什麼：%s\n"
+            "請給數字 id、帶 pageId 的網址，或 /display/<空間>/<標題> 形式的連結。"
+            % (what, target))
+
     def top(self, title):
         """路徑的第一層。ROOT_PAGE 有填就從它的子頁找，否則用空間 + 標題查。"""
         if ROOT_PAGE:
-            root_id = (ROOT_PAGE if ROOT_PAGE.isdigit()
-                       else self._api.page_id_from_url(ROOT_PAGE) or "")
-            if not root_id:
-                raise SystemExit("ROOT_PAGE 認不出 id：%s" % ROOT_PAGE)
+            root_id = self.resolve_id(ROOT_PAGE, "ROOT_PAGE")
+            print("請求     : %s/rest/api/content/%s/child/page"
+                  % (CONFLUENCE_URL.rstrip("/"), root_id), file=sys.stderr)
             return _match_title(self.children(root_id), title)
 
         if not SPACE_KEY:
             raise SystemExit("ROOT_PAGE 與 SPACE_KEY 都沒填，沒辦法找第一層"
                              "「%s」—— 兩個填一個" % title)
 
+        print("請求     : %s/rest/api/content?spaceKey=%s&title=%s&type=page"
+              % (CONFLUENCE_URL.rstrip("/"), SPACE_KEY, title),
+              file=sys.stderr)
         return self._api.find_page(CONFLUENCE_URL, CONFLUENCE_TOKEN,
                                    SPACE_KEY, title, expand=self.expand,
                                    verify_ssl=VERIFY_SSL)
@@ -967,20 +1008,12 @@ def run_single(args, problems):
         page = {"id": "demo", "title": "內建範例"}
     else:
         _check_url()
-        from script_utils import confluence_utils
+        pages = ConfluencePages()
+        page_id = pages.resolve_id(args.page or PAGE, "--page")
 
-        target = (args.page or PAGE or "").strip()
-        page_id = target if target.isdigit() else (
-            confluence_utils.page_id_from_url(target) or "")
-        if not page_id:
-            raise SystemExit(
-                "認不出這是什麼：%s\n請給數字 id 或帶 pageId 的網址；"
-                "/display/<空間>/<標題> 形式請先用 tools/confluence_page_demo.py "
-                "查出 id。" % target)
-
-        print("來源     : %s/rest/api/content/%s"
+        print("請求     : %s/rest/api/content/%s?expand=body.storage"
               % (CONFLUENCE_URL.rstrip("/"), page_id), file=sys.stderr)
-        page = ConfluencePages().page(page_id)
+        page = pages.page(page_id)
         storage = storage_of(page)
         where = page.get("title") or page_id
 
@@ -1066,9 +1099,26 @@ def main():
         # 連線類的錯誤帶 code（CONFLUENCE_401、CONFLUENCE_404…），印出來最有用。
         if isinstance(exc, SystemExit):
             raise
-        print("拿不到頁面內容（%s）：%s"
-              % (getattr(exc, "code", type(exc).__name__), exc),
-              file=sys.stderr)
+        code = getattr(exc, "code", type(exc).__name__)
+        print("拿不到頁面內容（%s）：%s" % (code, exc), file=sys.stderr)
+
+        # 404 是這支最常見的失敗，而它的訊息看起來像「頁面不存在」，會讓人
+        # 往路徑的方向查 —— 實際上四種成因裡有三種和路徑無關。
+        if str(code).endswith("404"):
+            print("", file=sys.stderr)
+            print("CONFLUENCE_404 的四種成因，請照上面印出的「請求」那一行對：",
+                  file=sys.stderr)
+            print("  1. 那個 id 不存在 —— ROOT_PAGE／PAGE 還是範本裡的 123456？",
+                  file=sys.stderr)
+            print("  2. CONFLUENCE_URL 的 context path 不對（少了或多了 "
+                  "/confluence 這一段）", file=sys.stderr)
+            print("  3. PAT 看不到那一頁 —— Confluence 對**沒有權限**的頁面回 "
+                  "404 不回 403", file=sys.stderr)
+            print("  4. PAT 是 Jira 的 —— 兩邊的 token 不能互用，"
+                  "長度看起來一樣", file=sys.stderr)
+            print("", file=sys.stderr)
+            print("同一個 id 用 tools/confluence_page_demo.py 跑一次：讀得到就"
+                  "是這支的設定問題，讀不到就是 1～4 其中一個。", file=sys.stderr)
         return 1
 
     result = {
