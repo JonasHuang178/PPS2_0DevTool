@@ -14,9 +14,12 @@
 三種形式都收：數字 id、帶 pageId 的網址、以及 /display/<空間>/<標題> 這種舊式
 連結（網址裡沒有 id，改用空間 + 標題去查，所以會多一次請求）。
 
-拿到 id 之後就是**一次** GET：
+拿到 id 之後就是**一次** GET，標題、版次、空間與內文一起拿回來：
 
-    <站台>/rest/api/content/<id>?expand=body.storage
+    <站台>/rest/api/content/<id>?expand=body.storage,version,space
+
+expand 可以一次要好幾段，所以「先看 version 與 title，再看內文」不需要兩次
+請求 —— 標題在預設回應裡就有，版次與空間各加一段 expand 即可。
 
 認證、重試、退避、分頁、錯誤轉換全部交給 script_utils/confluence_utils.py，
 這裡一行都不重寫。
@@ -183,19 +186,39 @@ def main():
         # id 可能要連一次才問得出來（display 連結走 find_page），所以放在 try 裡。
         page_id = resolve_page_id(target)
 
-        # 這一支就是**一次**請求，打的是
-        #     <站台>/rest/api/content/<id>?expand=body.<格式>
-        # Confluence 預設不回內文，所以 expand 一定要明講 —— 而它對不認得的
-        # expand 不報錯、只是安靜地不回那一段，所以 fmt 在送出前就被擋掉，
-        # 否則這裡會收到空字串而讓人以為頁面是空的。
-        print("請求     : %s/rest/api/content/%s?expand=body.%s"
-              % (CONFLUENCE_URL.rstrip("/"), page_id, BODY_FORMAT),
+        # 一次請求，標題／版次／空間／內文一起拿。打的是
+        #     <站台>/rest/api/content/<id>?expand=body.<格式>,version,space
+        #
+        # Confluence 預設不回內文與版次，所以 expand 一定要明講 —— 而它對不
+        # 認得的 expand 不報錯、只是安靜地不回那一段，所以下面自己先檢查
+        # BODY_FORMAT，否則內文會是空字串而讓人以為頁面是空的。
+        #
+        # 用 get_page_info 而不是 get_page_body：後者只回內文字串，要連標題與
+        # 版次一起拿就得再送一次請求。這裡寧可自己從回應裡挖那一段。
+        if BODY_FORMAT not in confluence_utils.BODY_FORMATS:
+            raise SystemExit("BODY_FORMAT 只能是 %s，目前是 %r"
+                             % ("、".join(confluence_utils.BODY_FORMATS),
+                                BODY_FORMAT))
+
+        expand = "body.%s,version,space" % BODY_FORMAT
+        print("請求     : %s/rest/api/content/%s?expand=%s"
+              % (CONFLUENCE_URL.rstrip("/"), page_id, expand),
               file=sys.stderr)
 
-        body = confluence_utils.get_page_body(
+        page = confluence_utils.get_page_info(
             CONFLUENCE_URL, CONFLUENCE_TOKEN, page_id,
-            fmt=BODY_FORMAT,
+            expand=expand,
             verify_ssl=VERIFY_SSL)
+
+        # 先報中介資料：標題在預設回應裡就有，版次與空間來自 expand。
+        print("標題     : %s" % page.get("title", "(無)"), file=sys.stderr)
+        print("版次     : %s" % (page.get("version") or {}).get("number", "?"),
+              file=sys.stderr)
+        print("空間     : %s" % (page.get("space") or {}).get("key", "(無)"),
+              file=sys.stderr)
+
+        # 再挖內文。沒有內文時是空字串，不是 None 也不是錯誤。
+        body = ((page.get("body") or {}).get(BODY_FORMAT) or {}).get("value") or ""
 
     except confluence_utils.ConfluenceError as exc:
         # ConfluenceError 帶 code（CONFLUENCE_401、CONFLUENCE_404…），
