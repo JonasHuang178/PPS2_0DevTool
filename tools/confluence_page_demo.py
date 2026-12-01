@@ -8,7 +8,11 @@
     python tools/confluence_page_demo.py                    # 用設定區的 PAGE
     python tools/confluence_page_demo.py 123456             # 頁面 id
     python tools/confluence_page_demo.py "https://wiki.example.com/pages/viewpage.action?pageId=123456"
+    python tools/confluence_page_demo.py "https://wiki.example.com/display/ENG/Release+Notes"
     python tools/confluence_page_demo.py 123456 > page.html # stdout 只有內文
+
+三種形式都收：數字 id、帶 pageId 的網址、以及 /display/<空間>/<標題> 這種舊式
+連結（網址裡沒有 id，改用空間 + 標題去查，所以會多一次請求）。
 
 認證、重試、退避、分頁、錯誤轉換全部交給 script_utils/confluence_utils.py，
 這裡一行都不重寫。
@@ -17,6 +21,8 @@ stdout 只有內文，其餘訊息走 stderr，所以可以直接往後接管線
 """
 
 import sys
+
+from urllib.parse import unquote, urlparse
 
 # ===========================================================================
 # ⚠️ 設定區：以下都寫死，請改成你自己的值
@@ -57,32 +63,84 @@ sys.path.insert(0, os.path.join(_REPO_ROOT, "scripts"))
 from script_utils import confluence_utils   # noqa: E402  （掛好路徑才 import）
 
 
+def space_and_title_from_url(page_url):
+    """從 /display/<空間>/<標題> 取出 (空間 key, 標題)。不是那種形式回 (None, None)。
+
+    這是 Confluence Server 舊式的頁面連結，網址裡**沒有** id，但空間與標題都在
+    路徑上，而那正好是 find_page() 要的兩個參數：
+
+        /display/ENG/Release+Notes      → ("ENG", "Release Notes")
+        /confluence/display/ENG/Spec    → ("ENG", "Spec")
+
+    標題裡的空白在網址上是 "+"，其餘字元是百分號編碼，所以兩種都要還原。
+    只取 /display/ 後面的頭兩段：正常的 display 連結就是這兩段。
+    """
+    parts = [one for one in urlparse(page_url).path.split("/") if one]
+    if "display" not in parts:
+        return (None, None)
+
+    rest = parts[parts.index("display") + 1:]
+    if len(rest) < 2:
+        return (None, None)
+
+    space_key = unquote(rest[0])
+    title = unquote(rest[1].replace("+", " "))
+    return (space_key or None, title or None)
+
+
 def resolve_page_id(target):
     """把「使用者給的東西」變成數字 id。
 
-    使用者手上通常是一條從瀏覽器複製的連結，而 API 要的是數字 id，所以先讓
-    page_id_from_url() 試一次；它不連線，取不到就回 None。
+    三條路，由不花錢的往花錢的排：
 
-    /display/SPACE/Title 這種舊連結裡**根本沒有 id**，只有空間與標題 —— 那種
-    情況要改用 find_page(space_key, title)，這支範例就直接講清楚而不是硬猜。
+      1. 本來就是數字 id            → 直接用
+      2. 網址裡帶得出 id            → page_id_from_url()，純函式不連線
+      3. /display/<空間>/<標題>     → find_page()，**要連一次**才知道 id
+
+    第 3 條是為了讓你直接貼瀏覽器上的網址：那種連結裡沒有 id，以前得去看頁面
+    原始碼的 ajs-page-id 才拿得到。
     """
     target = (target or "").strip()
     if not target:
         raise SystemExit("沒有指定頁面：請給數字 id 或頁面網址")
 
-    # 本來就是數字 id。
+    # 1. 本來就是數字 id。
     if target.isdigit():
         return target
 
+    # 2. 網址裡帶得出 id（?pageId=、/pages/<id>/…）。
     page_id = confluence_utils.page_id_from_url(target)
     if page_id:
         return page_id
 
+    # 3. 舊式 display 連結：用空間 + 標題去查。
+    space_key, title = space_and_title_from_url(target)
+    if space_key and title:
+        print("網址裡沒有 id，改用空間 + 標題尋找：%s / %s"
+              % (space_key, title), file=sys.stderr)
+
+        page = confluence_utils.find_page(
+            CONFLUENCE_URL, CONFLUENCE_TOKEN, space_key, title,
+            verify_ssl=VERIFY_SSL)
+
+        if page is None:
+            raise SystemExit(
+                "空間 %s 裡找不到標題為「%s」的頁面。\n"
+                "標題要**完全相同**（含大小寫與全半角），請對照瀏覽器上那一頁的"
+                "實際標題；\n網址上的標題有時是舊標題 —— 頁面改名後舊連結仍然"
+                "可用，但查不到。" % (space_key, title))
+
+        page_id = page.get("id")
+        if not page_id:
+            raise SystemExit("找到頁面了，但回應裡沒有 id，無法繼續")
+
+        print("找到了，id = %s" % page_id, file=sys.stderr)
+        return page_id
+
     raise SystemExit(
-        "這條網址裡沒有頁面 id：%s\n"
-        "/display/<空間>/<標題> 這種舊連結不帶 id，請改用\n"
-        "    confluence_utils.find_page(url, token, '<空間 key>', '<頁面標題>')\n"
-        "或在瀏覽器開啟該頁後，從「頁面資訊」取得數字 id。" % target)
+        "認不出這是什麼：%s\n"
+        "請給數字 id、帶 pageId 的網址，或 /display/<空間>/<標題> 形式的連結。"
+        % target)
 
 
 def main():
@@ -93,17 +151,35 @@ def main():
     except AttributeError:
         pass            # Python 3.6 以下沒有 reconfigure，就維持原狀
 
+    # CONFLUENCE_URL 最常見的兩種填錯，先擋下來 —— 兩種的症狀都是 404，而那個
+    # 404 看起來像「頁面不存在」，會讓人往 id 的方向查，離成因很遠。
+    #
+    # /display 不是 context path，它是 Confluence 顯示頁面的路由：
+    #     https://host/confluence/display/ENG/Spec  →  填 https://host/confluence
+    #     https://host/display/ENG/Spec             →  填 https://host
+    # 規則就是「取 /display 之前的全部」。
+    for bad, why in (("/display/", "/display 是頁面路由，不是站台根"),
+                     ("/rest/api", "/rest/api 由模組自己拼，不要自己帶")):
+        if bad in CONFLUENCE_URL:
+            raise SystemExit(
+                "CONFLUENCE_URL 不該包含 %s（%s）。\n目前是：%s\n請改成：%s"
+                % (bad, why, CONFLUENCE_URL,
+                   CONFLUENCE_URL.split(bad)[0] or "https://<你的站台>"))
+
     target = sys.argv[1] if len(sys.argv) > 1 else PAGE
-    page_id = resolve_page_id(target)
 
     # 這幾行走 stderr，stdout 就只有內文。
     print("站台     : %s" % CONFLUENCE_URL, file=sys.stderr)
     print("PAT      : %d 字元" % len(CONFLUENCE_TOKEN), file=sys.stderr)
-    print("頁面 id  : %s" % page_id, file=sys.stderr)
+    print("指定的頁面: %s" % target, file=sys.stderr)
     print("內文格式 : %s" % BODY_FORMAT, file=sys.stderr)
     print("-" * 60, file=sys.stderr)
 
     try:
+        # id 可能要連一次才問得出來（display 連結走 find_page），所以放在 try 裡。
+        page_id = resolve_page_id(target)
+        print("頁面 id  : %s" % page_id, file=sys.stderr)
+
         # 先拿中介資料。Confluence 預設不回內文，所以 expand 要明講要哪幾段。
         page = confluence_utils.get_page_info(
             CONFLUENCE_URL, CONFLUENCE_TOKEN, page_id,
