@@ -25,6 +25,10 @@
 清單裡的 N，編號 0 是所有條件都不成立時用的那一句）。編號是人手寫的，所以配對
 對不起來（缺號、重號、跳號、多一句沒有條件的）在載入時就擋下來。
 
+verdict 預設只回一筆（見 SINGLE_VERDICT）：案例清單愛寫幾個都可以，但 AI 只准
+挑一個最符合的，好幾個案例的判定條件都成立時以清單裡**先定義的**那一個為準。
+回超過一筆會被擋下、觸發重問。要回到「符合幾個就回幾筆」把那個旗標設成 False。
+
 沒有實作的：第 3 招（允許值清單）。
 
     pip install requests
@@ -57,6 +61,12 @@ REPORT_MISSING = True
 
 # 物件出現清單外的鍵時，要不要當成格式錯誤。
 STRICT_KEYS = True
+
+# verdict 只接受一筆。案例清單可以定義很多個案例，但一份 log 只會得到一個判定
+# —— 好幾個案例都成立時，以 CASES 裡先定義的那一個為準（清單順序＝優先順序）。
+# AI 回超過一筆就擋下、觸發重問。
+# 設成 False 會回到「符合幾個案例就回幾筆」，prompt 與檢查都會跟著換。
+SINGLE_VERDICT = True
 
 # --- 第 1 招 ---------------------------------------------------------------
 
@@ -211,6 +221,11 @@ EXTRACTS = """
 # ===========================================================================
 # 案例說明。「案例名稱」、「根本原因」、「處理方式」三欄會被解析進 CASE_TABLE，
 # 最終輸出直接用這裡的原文，AI 不經手（第 2 招）。
+#
+# SINGLE_VERDICT 開著時，**這份清單的順序就是優先順序** —— 一份 log 同時踩到
+# 好幾個案例（例如既有 Test Case Fail 又有 timed out）時，AI 要挑先定義的那一個。
+# 所以案例要由「最該先處理的」往下排，加新案例時想一下它該插在哪裡，不要只往
+# 後面貼。判定條件寫得越不重疊，這個優先順序就越少派上用場。
 # ===========================================================================
 
 CASES = """
@@ -245,6 +260,20 @@ MISSING_RULE_ON = ('如果某一條關鍵訊息在 log 裡一次都沒命中，�
                    '放那些條件的編號，否則給 ["X"]。')
 MISSING_RULE_OFF = "如果某一條關鍵訊息在 log 裡一次都沒命中，就不要為它輸出任何一筆。"
 
+# verdict 的筆數規則，依 SINGLE_VERDICT 換。編號要和 PROMPT_TEMPLATE 裡的位置對上。
+VERDICT_COUNT_RULE_SINGLE = (
+    "1. 只能從「案例清單」裡選，不可以自己發明案例，也不要把不符合的硬湊進來。"
+    "**verdict 只准回一筆**，挑最符合的那一個案例 —— 就算有好幾個案例的判定條件都成立，"
+    "還是只回一筆，不要回兩筆、不要把兩個案例併成一筆、不要自己折衷挑一個清單外的。"
+    "好幾個都成立時，以「案例清單」裡**先定義的**那一個為準（清單的順序就是優先順序）。"
+    "回超過一筆會被擋下來、要求你重答。")
+VERDICT_COUNT_RULE_MULTI = (
+    "1. 只能從「案例清單」裡選，不可以自己發明案例。符合幾個案例就輸出幾筆，"
+    "不要勉強只挑一個，也不要把不符合的硬湊進來。")
+
+VERDICT_ORDER_RULE_SINGLE = "6. verdict 就那一筆，沒有排序的問題。"
+VERDICT_ORDER_RULE_MULTI = "6. verdict 的排序：照各筆 evidence 在 log 裡出現的先後。"
+
 PROMPT_TEMPLATE = """你是一個 log 分析助手。請對下面這份 log 做兩件事：擷取關鍵訊息、判定所屬案例。
 
 第一件事 —— 擷取關鍵訊息，結果放進 extracts：
@@ -266,14 +295,14 @@ PROMPT_TEMPLATE = """你是一個 log 分析助手。請對下面這份 log 做�
 不要輸出清單裡沒有的項目，也不要自己推論 log 裡沒寫的事情。
 
 第二件事 —— 判定所屬案例，結果放進 verdict：
-1. 只能從「案例清單」裡選，不可以自己發明案例。符合幾個案例就輸出幾筆，不要勉強只挑一個，也不要把不符合的硬湊進來。
+{verdict_count_rule}
 2. 同一個案例在 log 裡命中多次時，合併成一筆，evidence 放第一次命中的那一行。
 3. verdict 的每一筆是一個物件，**只有這 {ai_verdict_count} 個鍵**，不要多也不要少：
 {ai_verdict_key_doc}
    case_id 只能是這幾個編號之一：{case_ids}
 4. **不要回案例名稱、根本原因、處理方式。** 那三項由程式自己照案例清單填，你回了也會被忽略，而且會被當成格式錯誤要求重答。你只要選對 case_id。
 5. evidence 必須是 log 裡的完整一行，整行照抄（含時間戳），不要只回片段、不要把兩行拼在一起、不要改任何字。同樣會被拿去跟 log 比對。
-6. verdict 的排序：照各筆 evidence 在 log 裡出現的先後。
+{verdict_order_rule}
 7. 如果沒有任何案例符合，verdict 就只輸出這一筆：{unknown_row}
 
 共同規則：
@@ -302,8 +331,7 @@ OUTPUT_EXAMPLE = """{
     {"item": "套件版本", "value": ["1.4.2", "PPS-1234"], "conds": ["0"]}
   ],
   "verdict": [
-    {"case_id": "CASE-001", "evidence": "（log 裡的完整一行，整行照抄）"},
-    {"case_id": "CASE-003", "evidence": "（log 裡的完整一行，整行照抄）"}
+    {"case_id": "CASE-001", "evidence": "（log 裡的完整一行，整行照抄）"}
   ]
 }"""
 
@@ -608,6 +636,10 @@ def build_prompt(log_text):
         ai_verdict_key_doc=_key_doc(AI_VERDICT_SCHEMA),
         case_ids="、".join(sorted(CASE_TABLE) + [UNKNOWN_CASE_ID]),
         missing_rule=MISSING_RULE_ON if REPORT_MISSING else MISSING_RULE_OFF,
+        verdict_count_rule=(VERDICT_COUNT_RULE_SINGLE if SINGLE_VERDICT
+                            else VERDICT_COUNT_RULE_MULTI),
+        verdict_order_rule=(VERDICT_ORDER_RULE_SINGLE if SINGLE_VERDICT
+                            else VERDICT_ORDER_RULE_MULTI),
         unknown_row=json.dumps(unknown_row, ensure_ascii=False),
         extracts=render_extracts(),
         cases=CASES.strip(),
@@ -724,6 +756,25 @@ def _check_values_come_from_log(data, log_text):
 # ---------------------------------------------------------------------------
 # 第 2 招：照抄的欄位改由程式查表填
 # ---------------------------------------------------------------------------
+
+def _check_verdict_count(data):
+    """SINGLE_VERDICT 開著時，verdict 只能有一筆。
+
+    這是**程式**在守這條線，不是只在 prompt 裡拜託 AI —— 回兩筆就擋下、觸發重問。
+    程式守不了的是「挑得對不對」：好幾個案例都成立時它有沒有照清單順序挑先定義的
+    那一個，那是語意，驗不了。
+    """
+    if not SINGLE_VERDICT:
+        return
+
+    rows = data["verdict"]
+    if len(rows) != 1:
+        found = "、".join(row["case_id"] for row in rows) or "一筆都沒有"
+        raise ValueError(
+            "verdict 回了 %d 筆（%s），但這份設定只接受一筆 —— "
+            "好幾個案例都成立時，挑「案例清單」裡先定義的那一個，只回一筆"
+            % (len(rows), found))
+
 
 def _check_names_are_defined(data):
     if CHECK_ITEM_NAME:
@@ -893,20 +944,23 @@ def make_parser(log_text):
         _check_objects(data["extracts"], AI_EXTRACT_KEYS, "extracts")
         _check_objects(data["verdict"], AI_VERDICT_KEYS, "verdict")
 
-        # 二、第 2 招的查表驗證
+        # 二、verdict 的筆數
+        _check_verdict_count(data)
+
+        # 三、第 2 招的查表驗證
         _check_names_are_defined(data)
 
-        # 三、第 1 招的來源驗證
+        # 四、第 1 招的來源驗證
         _check_values_come_from_log(data, log_text)
 
-        # 四、第 4 招：用樣板組句子（編號不合法會在這裡擋下）
+        # 五、第 4 招：用樣板組句子（編號不合法會在這裡擋下）
         #     一筆的 conds 有幾個編號就展開成幾筆。
         rendered = []
         for index, row in enumerate(data["extracts"]):
             rendered.extend(_render_rows(row, index))
         data["extracts"] = rendered
 
-        # 五、第 2 招的查表填值
+        # 六、第 2 招的查表填值
         data["verdict"] = [_fill_case(row) for row in data["verdict"]]
         return data
 
@@ -945,7 +999,9 @@ def main():
         print("規則     : %-6s %-7s 條件 %d 條，可回 %s"
               % (rule["ident"], rule["item"], len(rule["conds"]),
                  "/".join(allowed_conds(rule))), file=sys.stderr)
-    print("案例     : %d 個（%s）" % (len(CASE_TABLE), "、".join(sorted(CASE_TABLE))),
+    print("案例     : %d 個（%s）%s"
+          % (len(CASE_TABLE), "、".join(sorted(CASE_TABLE)),
+             "，只回一筆（清單順序＝優先順序）" if SINGLE_VERDICT else "，符合幾個回幾筆"),
           file=sys.stderr)
 
     try:
