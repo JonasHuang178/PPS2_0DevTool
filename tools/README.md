@@ -1,0 +1,325 @@
+# tools/ —— 手動跑的腳本
+
+> 這裡的腳本**都不是建置步驟**，也**都不在 Qt 那條呼叫管線上**。
+> 不跑它們，專案照樣建置得起來、功能照樣跑。
+>
+> 它們是「在命令列上手動跑一次」的工具：確認憑證通不通、把 Confluence 上的規則
+> 收下來、分析一份 log、換掉應用程式圖示。
+>
+> 功能腳本（Qt 會呼叫的那些）在 [`scripts/`](../scripts/)，和這裡是兩回事。
+
+這份文件講**怎麼用**。設計理由在各支腳本的檔頭，log 分析那一組的規格書是
+[`log_analyze_spec.md`](log_analyze_spec.md)。
+
+---
+
+## 1. 有哪些
+
+### log 分析（主線）
+
+從 Confluence 上的規則表格，到一份 log 的分析結果。
+
+| 腳本 | 做什麼 |
+|---|---|
+| [`confluence_rules_parse_demo.py`](confluence_rules_parse_demo.py) | 走 Confluence 頁面階層，把規則表格收成 `rules.json` |
+| [`log_analyze_confluence.py`](log_analyze_confluence.py) | 讀 `rules.json`，分析一份 log ← **要用的就是這支** |
+
+### 查問題用的四支小腳本
+
+每一支只做一件事，壞掉的時候由內往外切（見第 5 節）。
+
+| 腳本 | 一句話 |
+|---|---|
+| [`confluence_page_demo.py`](confluence_page_demo.py) | 讀**一頁** Confluence 內容 |
+| [`confluence_tree_demo.py`](confluence_tree_demo.py) | 列出一頁底下的**子頁樹** |
+| [`ai_prompt_demo.py`](ai_prompt_demo.py) | 直接問 AI 一句話 |
+| [`confluence_rules_template.txt`](confluence_rules_template.txt) | Confluence 頁面的格式規範（可直接貼的 Wiki markup） |
+
+### log 分析的前三代
+
+**同一支的四個世代，不是四個功能。** 留著是為了對照「哪一招擋掉了哪一種錯」。
+
+| 腳本 | 和前一代的差別 |
+|---|---|
+| [`log_analyze.py`](log_analyze.py) | 第一版：log 丟給 AI，AI 回 JSON |
+| [`log_analyze_strict.py`](log_analyze_strict.py) | 把能用程式決定的事從 AI 手上拿回來（第 1～3 招） |
+| [`log_analyze_locked.py`](log_analyze_locked.py) | 再加第 4 招：句子也由程式組，AI 只回條件編號 |
+| [`log_analyze_confluence.py`](log_analyze_confluence.py) | 和 locked 唯一的差別：規則從 `rules.json` 來 |
+
+> **要用的是 `log_analyze_confluence.py`。** 前三代的規則都寫死在各自檔案裡，
+> 改了不會互相同步 —— 四個檔案四份規則，是最容易踩的坑。
+
+`log_analyze_spec.md` 寫的是前三代的規格；第四代只改了「規則從哪裡來」，其餘
+一模一樣，所以那份規格書仍然適用，差異記在 `log_analyze_confluence.py` 的檔頭。
+
+### 其他
+
+| 腳本 | 一句話 |
+|---|---|
+| [`make_app_icon.py`](make_app_icon.py) | 從來源圖產生圖示資產。**只有要換圖示時才跑** |
+
+---
+
+## 2. 先裝 requests
+
+連 REST API 的那幾支都要。不裝的症狀是一句明確的錯誤，不是奇怪的行為：
+
+```bash
+pip install requests
+```
+
+```
+AI 呼叫失敗（AI_ERROR）：缺少 requests 套件，無法呼叫 REST API。
+```
+
+`make_app_icon.py` 要的是 `pillow`，和上面無關。
+
+---
+
+## 3. Confluence 頁面要長什麼樣
+
+每一頁放**兩個區段**，每個區段後面接**一張表**。區段標題用無序清單。
+
+```
+- 關鍵資訊
+| 編號 | 項目名稱 | 怎麼找 | 要取什麼 | 多筆處理 | 輸出條件 | 輸出 |
+
+- 案例清單
+| 編號 | 案例名稱 | 判定條件 | 根本原因 | 處理方式 |
+```
+
+腳本是**照標頭的名字**對欄的，所以：
+
+| 可以 | 不可以 |
+|---|---|
+| 欄位順序和上面不一樣 | **缺標頭** |
+| 多出用不到的欄（備註之類） | 合併儲存格 |
+| 區段標題寫 `關鍵訊息` 或 `關鍵資訊` | 編號欄用 Confluence 的自動編號清單 |
+| 案例區段寫 `案例清單`／`案例說明`／`案例` | 格子裡換行當成分隔 |
+
+> **缺一欄不會報錯，這是最危險的一種壞法。** 少一欄會讓後面的值整排往左移，
+> `輸出` 被當成 `輸出條件`，然後產出一份看起來合理、實際上錯的 prompt。
+> 所以腳本仍然檢查標頭，即使你已經規定過不准缺。
+
+`輸出條件` 和 `輸出` 兩格裡可以放多筆，用 `1.` `2.` `3.` 分隔，**照編號配對**。
+`輸出` 的 `0.` 是預設句子（所有條件都不成立時用那句）；`輸出條件` 整格空白時，
+`輸出` 整格就是預設句子。
+
+完整格式與可直接貼的 Wiki markup 在
+[`confluence_rules_template.txt`](confluence_rules_template.txt)
+（Confluence 編輯器裡用 Insert → Markup → Confluence Wiki 貼）。
+
+### 階層
+
+路徑就是**頁面標題**，一層一個。規則可以散在各層：
+
+```
+v1.0            ← 通則寫這裡
+    ssd
+        feat
+            p1  ← 特例寫這裡，同名的以這裡為準
+            p2
+    sd
+        feat
+            p3
+v2.0
+    ssd
+    sd
+```
+
+**路徑上每一頁都收，深的覆蓋淺的。** 覆蓋時位置不動 —— 案例的順序就是優先順序，
+一覆蓋就跳到最後的話，優先順序會跟著變。沒有表格的頁面（純分類頁）自動跳過。
+
+---
+
+## 4. 填設定、開始跑
+
+### 4.1 填四個值
+
+[`confluence_rules_parse_demo.py`](confluence_rules_parse_demo.py) 的設定區：
+
+```python
+CONFLUENCE_URL = "https://wiki.example.com"          # 不要帶 /display 或 /rest/api
+CONFLUENCE_TOKEN = "PUT_YOUR_CONFLUENCE_PAT_HERE"    # Confluence 的 PAT
+```
+
+> **Confluence 的 PAT 和 Jira 的是兩回事，不能互用。** 兩者長度看起來一樣，
+> 用錯的症狀是 404 —— 看起來像「頁面不存在」。
+
+起點二選一：
+
+```python
+ROOT_PAGE = ""        # 共同父頁面的 id／網址（有共同父頁就用這個）
+SPACE_KEY = "ENG"     # 沒有共同父頁時，用「空間 + 第一層標題」查
+```
+
+[`log_analyze_confluence.py`](log_analyze_confluence.py) 的設定區：
+
+```python
+AI_CONNECTION = "openai:https://你的端點/api/external/v1/chat:你的shareCode"
+AI_API_KEY = "PUT_YOUR_API_KEY_HERE"
+```
+
+`RULES_JSON = "rules.json"` 不用動 —— 它和收集腳本的 `OUTPUT_JSON` 預設值是
+同一個位置（`tools/rules.json`），兩支已經接上了。
+
+> 這兩個相對路徑都是**相對於 `tools/`，不是你在哪裡下指令** —— 寫死的設定要
+> 「從哪裡跑都指到同一個地方」。命令列給的路徑則照一般習慣，相對於你下指令的位置。
+
+### 4.2 跑
+
+**最常用的一條** —— 收規則 + 分析，一次做完：
+
+```bash
+python tools/log_analyze_confluence.py --paths "v1.0, ssd, feat, p1" mylog.log
+```
+
+規則沒變、只換 log（**完全不連線**，快）：
+
+```bash
+python tools/log_analyze_confluence.py mylog.log
+```
+
+只收規則，先看看收到什麼：
+
+```bash
+python tools/confluence_rules_parse_demo.py "v1.0, ssd, feat, p1"
+```
+
+> **兩支的路徑參數寫法不一樣，這點容易記錯：**
+>
+> | | 怎麼給路徑 |
+> |---|---|
+> | `confluence_rules_parse_demo.py` | **位置參數**：`"v1.0, ssd, feat, p1" "v1.0, sd, feat, p3"` |
+> | `log_analyze_confluence.py` | **`--paths`**，要重複給：`--paths "..." --paths "..."` |
+>
+> 分析腳本那邊是旗標，因為它的位置參數已經給 log 用了。
+
+| 想做的事 | 怎麼下 |
+|---|---|
+| 多條路徑一起收（收集腳本） | `"v1.0, ssd, feat, p1" "v1.0, sd, feat, p3"` |
+| 多條路徑一起收（分析腳本） | `--paths "v1.0, ssd, feat, p1" --paths "v1.0, sd, feat, p3"` |
+| `ROOT_PAGE` 底下全收，不挑 | 收集腳本下 `--all` |
+| 臨時比對另一份規則 | `--rules other.json mylog.log` |
+| 不想每次打路徑 | 寫死在收集腳本的 `PATHS`，然後不給 `--paths` |
+| 不連線先看格式對不對 | 加 `--demo`（用內建假樹；分析腳本的 `--demo` 要配 `--paths`） |
+| 分析預設的 `tools/test.log` | 不給 log 參數 |
+
+`--paths` 是**轉交**給收集腳本的：路徑寫法、層數檢查（`PATH_DEPTH`）、走不到
+怎麼辦（`STRICT_PATHS`）全由那一支決定。
+
+> **`--paths` 會覆寫 `rules.json`。** 不給 `--paths` 就只讀現成的那份，不連線。
+
+### 路徑一定要填滿四層
+
+`PATH_DEPTH = 4`，所以送出任何請求**之前**就會先檢查層數，少一層直接判失敗：
+
+```
+路徑必須是 4 層（PATH_DEPTH），下面這幾條不對：
+  2 層：v1.0 / ssd
+要收整支而不是某一頁的話，把 PATH_DEPTH 設成 None，或改用 --all。
+```
+
+想用 `"v1.0, ssd"` 這種「收整支」的寫法，就照它說的把 `PATH_DEPTH` 設成 `None`
+或改用 `--all`。
+
+### 4.3 回傳值
+
+| 值 | 意思 |
+|---|---|
+| `0` | 正常 |
+| `1` | 有格式問題但 JSON 照產／分析失敗／log 找不到 |
+| `2` | （收集腳本）路徑層數不對或走不到，**什麼都沒產** |
+
+---
+
+## 5. 壞掉的時候照這個順序切
+
+不要從最外層猜。每一段都有自己的最小測試：
+
+```bash
+python tools/confluence_page_demo.py 你的頁面id
+```
+
+讀得到內容 → 網址、PAT、權限都通。
+
+```bash
+python tools/confluence_tree_demo.py 你的ROOT_PAGE
+```
+
+印得出樹 → 階層走得到。
+
+```bash
+python tools/confluence_rules_parse_demo.py "v1.0, ssd, feat, p1"
+```
+
+產出 `tools/rules.json` → 表格解析得動。這一步會把每個格式問題指到**具體哪一頁
+哪一欄**。
+
+```bash
+python tools/ai_prompt_demo.py
+```
+
+回得出東西 → AI 端點、shareCode、金鑰都通。
+
+### CONFLUENCE_404 的四種成因
+
+404 是最常見的失敗，而它的訊息看起來像「頁面不存在」，會讓人往路徑的方向查 ——
+實際上四種成因裡有三種和路徑無關：
+
+1. 那個 id 不存在（`ROOT_PAGE`／`PAGE` 還是範本裡的 `123456`？）
+2. `CONFLUENCE_URL` 的 context path 不對（少了或多了 `/confluence` 這一段）
+3. PAT 看不到那一頁 —— Confluence 對**沒有權限**的頁面回 404 不回 403
+4. PAT 是 Jira 的
+
+同一個 id 用 `confluence_page_demo.py` 跑一次：讀得到就是收集腳本的設定問題，
+讀不到就是上面 1～4 其中一個。
+
+---
+
+## 6. 兩個要先知道的行為
+
+### 收集失敗就不分析
+
+路徑有一條走不到，整個判失敗、不產生 JSON、不分析：
+
+```
+判定失敗：路徑「v1.0 / ssd / feat / 不存在」走不到，不產生 JSON（STRICT_PATHS=True）。
+規則沒收到（收集腳本回 2），不分析 —— 少收一頁的規則拿去跑分析只會得到安靜的錯答案。
+```
+
+> 這是故意的。**少收一頁的規則不會報錯** —— 分析照跑，只是答案悄悄變了。
+> 那種錯比直接失敗難查得多。
+>
+> 要改成「跳過走不到的、其餘照收」就把 `STRICT_PATHS` 設成 `False`。
+
+這條路徑上**舊的 `rules.json` 不會被動到**，所以上一次收下來的規則還在。
+
+### 讀不到 rules.json 會退回內建規則
+
+退回 `log_analyze_confluence.py` 裡的 `FALLBACK_EXTRACTS`／`FALLBACK_CASES`，
+但會大聲標明：
+
+```
+⚠️ 使用內建規則，不是 Confluence 的那一份 —— 讀不到 .../tools/rules.json
+⚠️ 分析結果可能和 Confluence 上現在寫的不一樣。
+```
+
+而且 summary 裡有一行 `規則來源`，所以拿到結果的人也看得到用了哪一份。
+
+> 真正要防的是「悄悄用了舊規則」，所以標明就夠了 —— 這支工具的使用者是測試人員，
+> 分析整個停擺的成本比用到舊規則高。
+>
+> 要改成直接失敗就把 `ON_MISSING_RULES` 設成 `"fail"`。
+
+---
+
+## 7. rules.json 不進 git
+
+它是產生物，而且內容是公司內部的測試規則，所以在 `.gitignore` 裡。
+
+要帶著走就自己複製一份，或用 `-o` 寫到別的地方：
+
+```bash
+python tools/confluence_rules_parse_demo.py --all -o ~/rules-backup.json
+```
