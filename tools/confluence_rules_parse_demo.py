@@ -63,8 +63,8 @@ stdout）、2 路徑層數不對或走不到（什麼都沒產）。
     - 案例清單
     | 編號 | 案例名稱 | 判定條件 | 根本原因 | 處理方式 |
 
-區段標題用什麼標記都行（項目符號、標題、單純一行字），只要那行的文字對得上
-SECTION_EXTRACTS／SECTION_CASES —— 腳本找的是「這段文字之後的第一張表」。
+區段標題只認 SECTION_EXTRACTS／SECTION_CASES 這兩個字串，**沒有別名**，但用什麼
+標記都行（項目符號、標題、單純一行字）—— 腳本找的是「這段文字之後的第一張表」。
 對欄靠標頭的名稱，所以欄位的順序可以不一樣、也可以多出沒用到的欄。
 
 一條關鍵訊息的多個條件寫在**同一格**裡，用 1. 2. 3. 分段：
@@ -190,14 +190,16 @@ def subtree_levels():
 MAX_PAGES = 300
 
 # 兩個區段的標題文字。腳本找的是「這段文字之後的第一張表」。
+#
+# **一個區段只認一個字串**，沒有別名 —— 頁面上就得寫這兩個字。原本收「關鍵訊息」
+# 「案例說明」「案例」當別名，拿掉了：同一件東西有好幾個合法寫法，各頁就會各寫
+# 一種，而規則散在階層的好幾層、彼此還會互相覆蓋，到時候「這兩頁的區段是不是同
+# 一個」就得靠記憶判斷。少一個寫法比少一次誤判便宜。
+#
+# 比對前會剝掉項目符號與前後空白，所以 "- 關鍵資訊" 和 "關鍵資訊" 都算；用什麼
+# 排版（項目符號、標題、單純一行字）也都算。但標題不能帶冒號或其他標點。
 SECTION_EXTRACTS = "關鍵資訊"
 SECTION_CASES = "案例清單"
-
-# 區段標題的別名 —— 頁面上寫哪一個都認得。
-SECTION_ALIASES = {
-    SECTION_EXTRACTS: ("關鍵資訊", "關鍵訊息"),
-    SECTION_CASES: ("案例清單", "案例說明", "案例"),
-}
 
 # 表格的欄位名稱。頁面上欄位的**順序可以不一樣**、也可以多出沒用到的欄
 # （備註之類），腳本是照標頭的名稱對欄的。
@@ -366,17 +368,23 @@ def read_page(storage):
     return reader.tables, reader.texts, reader.spans
 
 
-def table_after(tables, texts, names, problems):
-    """找「文字是 names 之一的那一行之後的第一張表」。找不到回 None。"""
-    hits = [at for at, text in texts if text.strip(" -*·•\t") in names]
+def table_after(tables, texts, name, problems):
+    """找「文字就是 name 的那一行之後的第一張表」。找不到回 None。
+
+    name 要**完全相同**（剝掉項目符號與前後空白之後）。不做模糊比對：區段標題
+    認錯的代價是整張表被套上另一組欄位，而那會變成「標頭少了六欄」這種看起來像
+    別的毛病的訊息。
+    """
+    hits = [at for at, text in texts if text.strip(" -*·•\t") == name]
     if not hits:
-        problems.append("頁面上找不到區段標題：%s" % "／".join(names))
+        problems.append("頁面上找不到區段標題「%s」（要完全相同，不能帶冒號"
+                        "或其他標點）" % name)
         return None
 
     at = min(hits)
     later = [one for one in tables if one["at"] > at]
     if not later:
-        problems.append("找到區段標題「%s」，但它後面沒有表格" % names[0])
+        problems.append("找到區段標題「%s」，但它後面沒有表格" % name)
         return None
 
     return min(later, key=lambda one: one["at"])
@@ -638,13 +646,13 @@ def parse_rules(storage, allow_container=False):
 
     extracts, cases = [], []
 
-    table = table_after(tables, texts, SECTION_ALIASES[SECTION_EXTRACTS], problems)
+    table = table_after(tables, texts, SECTION_EXTRACTS, problems)
     if table is not None:
         extracts = build_extracts(
             rows_as_dicts(table, EXTRACT_FIELDS, SECTION_EXTRACTS, problems),
             problems)
 
-    table = table_after(tables, texts, SECTION_ALIASES[SECTION_CASES], problems)
+    table = table_after(tables, texts, SECTION_CASES, problems)
     if table is not None:
         cases = build_cases(
             rows_as_dicts(table, CASE_FIELDS, SECTION_CASES, problems),
