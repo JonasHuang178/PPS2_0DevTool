@@ -51,11 +51,16 @@ JSON 的形狀（confluence_rules_parse_demo.py 的輸出）：
       "extracts": [{"id", "item", "how", "what", "multiple",
                     "default_output", "conds": [{"number", "condition",
                                                  "output"}], "source"}],
-      "cases":    [{"id", "name", "match", "root_cause", "action", "source"}]
+      "cases":    [{"id", "name", "match", "root_cause", "action", "source",
+                    "jira"（純紀錄欄，沒填就沒有這個鍵）}]
     }
 
 cases 的**順序就是優先順序**（SINGLE_VERDICT 開著時，好幾個案例都成立要挑先定義
 的那一個），所以 JSON 裡的順序會原樣保留。
+
+"jira" 這一段**這支不讀** —— 它是 Confluence 上「JIRA 連結」那一欄的值，收進 JSON
+只為了留紀錄，不進 prompt、不影響任何判定。認不得的鍵一律略過，所以收集腳本以後再
+加別的純紀錄欄（CASE_OPTIONAL_FIELDS），這支不用跟著改。
 
 其餘的設計說明見 log_analyze_locked.py 的檔頭，兩支完全相同。
 """
