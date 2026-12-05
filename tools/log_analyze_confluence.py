@@ -52,7 +52,8 @@ JSON 的形狀（confluence_rules_parse_demo.py 的輸出）：
                     "default_output", "conds": [{"number", "condition",
                                                  "output"}], "source"}],
       "cases":    [{"id", "name", "match", "root_cause", "action", "source",
-                    "jira"（純紀錄欄，沒填就沒有這個鍵）}]
+                    "jira"（純紀錄欄，沒填就沒有這個鍵）}],
+      "notes":    [{"text", "source"}]
     }
 
 cases 的**順序就是優先順序**（SINGLE_VERDICT 開著時，好幾個案例都成立要挑先定義
@@ -61,6 +62,9 @@ cases 的**順序就是優先順序**（SINGLE_VERDICT 開著時，好幾個案�
 "jira" 這一段**這支不讀** —— 它是 Confluence 上「JIRA 連結」那一欄的值，收進 JSON
 只為了留紀錄，不進 prompt、不影響任何判定。認不得的鍵一律略過，所以收集腳本以後再
 加別的純紀錄欄（CASE_OPTIONAL_FIELDS），這支不用跟著改。
+
+"notes" 是 Confluence 上「測試說明」那一段（階層最後一層才寫），**會印在 summary 的
+[測試說明] 區塊**，但同樣不進 prompt、不參與判定。沒有這一段就整個區塊不出現。
 
 其餘的設計說明見 log_analyze_locked.py 的檔頭，兩支完全相同。
 """
@@ -411,12 +415,25 @@ SUMMARY_TITLE = "log 分析結果"
 
 SUMMARY_TEMPLATE = """{title}（{log_name}）
 規則來源：{rules_source}
-
+{notes}
 [關鍵訊息] {extract_count} 筆
 {extracts}
 
 [判定案例] {verdict_count} 筆
 {verdict}"""
+
+# Confluence 上「測試說明」那一段。一份就印一份，沒有就整個區塊不出現 ——
+# 空標題比沒標題更讓人以為漏了東西。
+SUMMARY_NOTE_BLOCK = """
+[測試說明]
+{notes}
+"""
+
+SUMMARY_NOTE_INDENT = "  "
+
+# 只有**兩份以上**的時候才標來源。一份的時候標了只是雜訊 —— 整份報告就是在講
+# 那一個測項；兩份以上不標才是問題，因為「這段在講哪個測項」會沒有答案。
+SUMMARY_NOTE_SOURCE = "  〔{path}〕"
 
 # 關鍵訊息每一筆一行。想連原始取到的值一起看，改成：
 #   "  {index}. {text}    （{item}：{value}）"
@@ -719,8 +736,28 @@ def rules_text_from_json(data, where):
     if not cases:
         raise ValueError("%s 裡一個案例都沒有" % where)
 
+    # 測試說明：只為了印在最後的報告上，不進 prompt、不參與任何判定，所以沒有
+    # 就是沒有，不算錯 —— 中間層的頁面本來就不會寫它。
+    notes = data.get("notes")
+    if not isinstance(notes, list):
+        notes = []
+
+    texts = []
+    for one in notes:
+        if not isinstance(one, dict):
+            continue
+        text = one.get("text")
+        if not isinstance(text, str) or not text.strip():
+            continue
+        source = one.get("source")
+        path = ""
+        if isinstance(source, dict) and isinstance(source.get("path"), str):
+            path = source["path"]
+        texts.append({"text": text.strip(), "path": path})
+
     return ("\n\n".join(_extract_block(rule, where) for rule in extracts),
-            "\n\n".join(_case_block(case) for case in cases))
+            "\n\n".join(_case_block(case) for case in cases),
+            texts)
 
 
 # ---------------------------------------------------------------------------
@@ -734,18 +771,20 @@ RULE_BY_ITEM = {}
 ITEM_NAMES = []
 CASE_TABLE = {}
 RULES_SOURCE = ""          # summary 與 stderr 都會印，免得悄悄用了舊規則
+NOTES = []                 # Confluence 上「測試說明」那一段，只印在報告上
 
 
-def apply_rules(extracts_text, cases_text, source):
+def apply_rules(extracts_text, cases_text, source, notes=None):
     """把一組規則文字設成現行規則，並重算所有衍生的東西。
 
     解析失敗就原樣往外拋，呼叫端決定要退回內建還是整個失敗 —— 這一支不做那個
     決定，所以同一份程式兩種策略都走得通。
     """
     global EXTRACTS, CASES, EXTRACT_RULES, RULE_BY_ITEM, ITEM_NAMES
-    global CASE_TABLE, RULES_SOURCE
+    global CASE_TABLE, RULES_SOURCE, NOTES
 
     EXTRACTS, CASES = extracts_text, cases_text
+    NOTES = list(notes or ())
     EXTRACT_RULES = _parse_extract_rules()
     RULE_BY_ITEM = {rule["item"]: rule for rule in EXTRACT_RULES}
     ITEM_NAMES = [rule["item"] for rule in EXTRACT_RULES]
@@ -771,8 +810,8 @@ def load_rules(path):
     try:
         with open(full, "r", encoding="utf-8") as handle:
             data = json.load(handle)
-        extracts_text, cases_text = rules_text_from_json(data, full)
-        apply_rules(extracts_text, cases_text, full)
+        extracts_text, cases_text, notes = rules_text_from_json(data, full)
+        apply_rules(extracts_text, cases_text, full, notes)
     except (IOError, OSError) as exc:
         why = "讀不到 %s（%s）" % (full, exc.strerror or exc)
     except ValueError as exc:
@@ -1151,6 +1190,30 @@ def _fill(template, where, **values):
             % (where, exc))
 
 
+def render_notes():
+    """把 NOTES 排成 summary 裡的「測試說明」區塊。沒有說明就回空字串。
+
+    回空字串而不是「（無）」：這一段是 Confluence 上寫給人看的補充，沒寫很正常，
+    印一個空標題反而像漏了東西。
+    """
+    if not NOTES:
+        return ""
+
+    lines = []
+    for one in NOTES:
+        if len(NOTES) > 1 and one.get("path"):
+            lines.append(_fill(SUMMARY_NOTE_SOURCE, "SUMMARY_NOTE_SOURCE",
+                               path=one["path"]))
+        # 一份說明可能好幾段，每一段都要縮排，不然第二段會貼到行首看起來像標題。
+        for piece in one["text"].split("\n"):
+            piece = piece.strip()
+            if piece:
+                lines.append(SUMMARY_NOTE_INDENT + piece)
+
+    return _fill(SUMMARY_NOTE_BLOCK, "SUMMARY_NOTE_BLOCK",
+                 notes="\n".join(lines))
+
+
 def render_summary(data, log_name=""):
     """把 parse 後的 data 組成給人看的 summary 字串。
 
@@ -1176,6 +1239,7 @@ def render_summary(data, log_name=""):
         title=SUMMARY_TITLE,
         log_name=log_name,
         rules_source=RULES_SOURCE,
+        notes=render_notes(),
         extract_count=len(data["extracts"]),
         verdict_count=len(data["verdict"]),
         extracts="\n".join(lines) if lines else SUMMARY_EMPTY,

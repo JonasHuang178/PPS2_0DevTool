@@ -57,11 +57,17 @@ stdout）、2 路徑層數不對或走不到（什麼都沒產）。
 
 頁面長相（一頁，兩個區段，每個區段下面一張表）：
 
+    - 測試說明
+    本測項是一個測試 device 是否正常運作的基本功能測試。
+
     - 關鍵資訊
     | 編號 | 項目名稱 | 怎麼找 | 要取什麼 | 多筆處理 | 輸出條件 | 輸出 |
 
     - 案例清單
-    | 編號 | 案例名稱 | 判定條件 | 根本原因 | 處理方式 |
+    | 編號 | 案例名稱 | 判定條件 | 根本原因 | 處理方式 | JIRA 連結 |
+
+「測試說明」後面接的是**文字不是表格**，只有階層最後一層（實際測項那一頁）會
+寫它。它不參與分析，收下來只為了印在最後的報告上。
 
 區段標題只認 SECTION_EXTRACTS／SECTION_CASES 這兩個字串，**沒有別名**，但用什麼
 標記都行（項目符號、標題、單純一行字）—— 腳本找的是「這段文字之後的第一張表」。
@@ -200,6 +206,15 @@ MAX_PAGES = 300
 # 排版（項目符號、標題、單純一行字）也都算。但標題不能帶冒號或其他標點。
 SECTION_EXTRACTS = "關鍵資訊"
 SECTION_CASES = "案例清單"
+
+# 第三個區段：這個測項在做什麼，寫給讀報告的人看的一段白話。
+#
+# 和上面兩個不一樣，它**後面不是表格而是文字** —— 從這行標題之後，一路收到下一個
+# 區段標題或第一張表為止。
+#
+# 只有階層最後一層（p1、p2、p3 這種實際測項的頁面）會寫它；中間層沒寫不算錯，就
+# 只是沒有。一條路徑上有好幾頁都寫了的話，**深的那一頁贏**（和規則同一個道理）。
+SECTION_NOTE = "測試說明"
 
 # 表格的欄位名稱。頁面上欄位的**順序可以不一樣**、也可以多出沒用到的欄
 # （備註之類），腳本是照標頭的名稱對欄的。
@@ -437,6 +452,36 @@ def table_after(tables, texts, name, problems):
         return None
 
     return min(later, key=lambda one: one["at"])
+
+
+def text_after(texts, tables, name):
+    """找「文字就是 name 的那一行之後的那段文字」。沒有那一行回 ""。
+
+    到**下一個區段標題或第一張表**為止，哪個先到算哪個 —— 否則「測試說明」會把
+    後面「關鍵資訊」那一行也一起吃進來。
+
+    找不到不算錯，所以不收 problems：中間層的頁面本來就不會寫這一段。
+    """
+    stops = (SECTION_EXTRACTS, SECTION_CASES)
+
+    hits = [at for at, text in texts if text.strip(" -*·•\t") == name]
+    if not hits:
+        return ""
+
+    at = min(hits)
+    end = min([one["at"] for one in tables if one["at"] > at] or [None])
+
+    out = []
+    for where, text in texts:
+        if where <= at:
+            continue
+        if end is not None and where > end:
+            break
+        if text.strip(" -*·•\t") in stops:
+            break
+        out.append(text)
+
+    return "\n".join(out).strip()
 
 
 # ---------------------------------------------------------------------------
@@ -694,7 +739,7 @@ def build_cases(rows, problems):
 
 
 def parse_rules(storage, allow_container=False):
-    """storage → {"extracts": [...], "cases": [...], "problems": [...]}。
+    """storage → {"extracts": [...], "cases": [...], "note": "...", "problems": [...]}。
 
     allow_container 開著時，**整頁一張表都沒有就回 None** —— 階層裡的 v1.0、
     ssd 這種只拿來分類的頁面就是這樣，它們不是寫錯，不該報錯。
@@ -725,6 +770,7 @@ def parse_rules(storage, allow_container=False):
             problems)
 
     return {"extracts": extracts, "cases": cases, "problems": problems,
+            "note": text_after(texts, tables, SECTION_NOTE),
             "tables_found": len(tables)}
 
 
@@ -931,7 +977,7 @@ def walk_path(pages, path, problems):
 def collect(pages, paths, problems):
     """走每一條路徑，把路徑上每一頁與終點底下的子樹收成一份大集合。
 
-    回 {"extracts", "cases", "pages", "overrides"}。
+    回 {"extracts", "cases", "notes", "pages", "overrides"}。
 
     **路徑上每一頁都收**（由淺到深），因為規則是分散在各層的：v1.0 放通則、
     ssd 放這類裝置共用的、feat 放這個功能的、p1 放最專屬的。
@@ -943,6 +989,7 @@ def collect(pages, paths, problems):
       "keep"      先收到的贏，後來的丟掉並記進 problems
     """
     extracts, cases, seen_pages, overrides = [], [], [], []
+    notes = []                       # [{"text", "source"}]，一個測項一份
     by_item, by_case = {}, {}        # 名稱 → (放在清單的第幾個, 來自哪一頁)
     visited = set()
 
@@ -976,7 +1023,7 @@ def collect(pages, paths, problems):
         if result is None:
             seen_pages.append({"id": page_id, "title": page.get("title"),
                                "path": where, "container": True,
-                               "extracts": 0, "cases": 0})
+                               "extracts": 0, "cases": 0, "note": False})
             return
 
         source = {"id": page_id, "title": page.get("title"), "path": where}
@@ -992,12 +1039,27 @@ def collect(pages, paths, problems):
             if put(cases, by_case, case["id"], case, where, "案例"):
                 kept_cases += 1
 
+        # 測試說明：**同一支上深的覆蓋淺的，不同支各留一份**。
+        #
+        # 規則是「誰的路徑是誰的前綴」—— v1.0 / ssd / feat 寫了一段、它底下的 p1
+        # 也寫了，那是同一個測項被講得更細，深的贏；但 p1 和 p2 互不為前綴，是兩
+        # 個測項，兩份都要留。用「一條路徑一份」當鍵在 --all 之下會錯，因為終點
+        # 底下的子樹是好幾個測項共用一條路徑。
+        if result["note"]:
+            for one in [x for x in notes
+                        if where.startswith(x["source"]["path"] + " / ")]:
+                overrides.append("測試說明：%s 覆蓋了 %s"
+                                 % (where, one["source"]["path"]))
+                notes.remove(one)
+            notes.append({"text": result["note"], "source": source})
+
         for one in result["problems"]:
             problems.append("%s：%s" % (where, one))
 
         seen_pages.append({"id": page_id, "title": page.get("title"),
                            "path": where, "container": False,
-                           "extracts": kept_rules, "cases": kept_cases})
+                           "extracts": kept_rules, "cases": kept_cases,
+                           "note": bool(result["note"])})
 
     for path in paths:
         chain = walk_path(pages, path, problems)
@@ -1030,8 +1092,8 @@ def collect(pages, paths, problems):
                             % MAX_PAGES)
             break
 
-    return {"extracts": extracts, "cases": cases, "pages": seen_pages,
-            "overrides": overrides}
+    return {"extracts": extracts, "cases": cases, "notes": notes,
+            "pages": seen_pages, "overrides": overrides}
 
 
 # ---------------------------------------------------------------------------
@@ -1145,7 +1207,7 @@ _C_FAIL_P1 = ["CASE-001", "測試案例失敗（p1）",
               "先確認是不是量測誤差，再回報給 p1 的負責人。"]
 
 
-def _rules_page(erows, crows):
+def _rules_page(erows, crows, note=""):
     """組一頁規則頁的 storage。
 
     案例表的標頭**照列的長度挑** —— 有任何一列帶了純紀錄欄就用加長版的標頭。
@@ -1153,7 +1215,14 @@ def _rules_page(erows, crows):
     講的是合併儲存格，離成因很遠。
     """
     wide = any(len(row) > len(_C_HEAD) for row in crows)
-    return ("<ul><li><p>關鍵資訊</p></li></ul>" + _table(_E_HEAD, erows)
+    head = ""
+    if note:
+        # 最後一層的頁面才有這一段，而且它在兩張表**前面** —— 順序照使用者
+        # 頁面上的寫法。
+        head = ("<ul><li><p>%s</p></li></ul>" % SECTION_NOTE
+                + "".join("<p>%s</p>" % one for one in note.split("\n")))
+    return (head
+            + "<ul><li><p>關鍵資訊</p></li></ul>" + _table(_E_HEAD, erows)
             + "<ul><li><p>案例清單</p></li></ul>"
             + _table(_C_HEAD_JIRA if wide else _C_HEAD, crows))
 
@@ -1181,13 +1250,18 @@ FAKE_TREE = {
     "111": {"title": "feat", "parent": "110",
             "storage": _rules_page([_R_VERSION], [_C_TIMEOUT])},
     "112": {"title": "p1", "parent": "111",
-            "storage": _rules_page([_R_MODE_P1], [_C_FAIL_P1])},
+            "storage": _rules_page([_R_MODE_P1], [_C_FAIL_P1],
+                                   note="本測項是一個測試 device 是否正常運作"
+                                        "的基本功能測試。")},
     "113": {"title": "p2", "parent": "111",
-            "storage": _rules_page([_R_FAILED_ITEM], [])},
+            "storage": _rules_page([_R_FAILED_ITEM], [],
+                                   note="本測項逐一跑完全部測項並收集失敗清單。"
+                                        "\n跑完整輪約需四十分鐘，中途斷電要重跑。")},
     "120": {"title": "sd", "parent": "100", "storage": _CONTAINER},
     "121": {"title": "feat", "parent": "120", "storage": _CONTAINER},
     "122": {"title": "p3", "parent": "121",
-            "storage": _rules_page([_R_STATS], [])},
+            "storage": _rules_page([_R_STATS], [],
+                                   note="本測項只看最後的統計數字，不看個別測項。")},
     "200": {"title": "v2.0", "parent": "0", "storage": _CONTAINER},
     "210": {"title": "ssd", "parent": "200", "storage": _CONTAINER},
     "220": {"title": "sd", "parent": "200", "storage": _CONTAINER},
@@ -1288,12 +1362,17 @@ def run_single(args, problems):
         case["source"] = source
     problems.extend(result["problems"])
 
+    notes = []
+    if result["note"]:
+        notes.append({"text": result["note"], "source": source})
+
     return {"extracts": result["extracts"], "cases": result["cases"],
-            "overrides": [],
+            "notes": notes, "overrides": [],
             "pages": [{"id": page.get("id"), "title": page.get("title"),
                        "path": where, "container": False,
                        "extracts": len(result["extracts"]),
-                       "cases": len(result["cases"])}]}
+                       "cases": len(result["cases"]),
+                       "note": bool(result["note"])}]}
 
 
 def run_paths(args, problems):
@@ -1435,6 +1514,7 @@ def main():
     result = {
         "extracts": collected["extracts"],
         "cases": collected["cases"],
+        "notes": collected.get("notes") or [],
         "pages": collected["pages"],
         "overrides": collected.get("overrides") or [],
         "problems": problems,
@@ -1449,10 +1529,20 @@ def main():
              sum(len(one["conds"]) for one in result["extracts"])),
           file=sys.stderr)
     print("案例     : %d 個" % len(result["cases"]), file=sys.stderr)
+    print("測試說明 : %d 份" % len(result["notes"]), file=sys.stderr)
 
     for one in rules_pages:
-        print("  %-28s 關鍵訊息 %d、案例 %d"
-              % (one["path"], one["extracts"], one["cases"]), file=sys.stderr)
+        print("  %-28s 關鍵訊息 %d、案例 %d%s"
+              % (one["path"], one["extracts"], one["cases"],
+                 "、測試說明" if one.get("note") else ""), file=sys.stderr)
+
+    for one in result["notes"]:
+        # 說明可能是好幾段，摘要只印第一行 —— 完整的在 JSON 裡。
+        first = one["text"].splitlines()[0]
+        print("  %-28s %s%s"
+              % (one["source"]["path"], first[:40],
+                 "…" if len(first) > 40 or "\n" in one["text"] else ""),
+              file=sys.stderr)
 
     if result["overrides"]:
         print("-" * 60, file=sys.stderr)
