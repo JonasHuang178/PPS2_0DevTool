@@ -220,6 +220,19 @@ CASE_FIELDS = {
     "action": "處理方式",
 }
 
+# 案例表「可有可無」的欄：有就收進 JSON，沒有也不報錯。
+#
+# 和 CASE_FIELDS 的差別只在這一點，而這一點很要緊 —— CASE_FIELDS 少一欄會讓整張
+# 表不收（值整排左移，解析出來的東西看起來合法但是錯的）。純紀錄用的欄沒有這個
+# 風險：它不參與分析、不進 prompt、不影響任何判斷，所以舊頁面沒加也照跑。
+#
+# JIRA 連結填網址或單號都行，腳本原樣收下不做格式檢查。格子裡是超連結時收的是
+# **網址**而不是顯示文字 —— 在 Confluence 上貼網址常會被自動變成顯示成標題的
+# 連結，收顯示文字就只會得到一句話。
+CASE_OPTIONAL_FIELDS = {
+    "jira": "JIRA 連結",
+}
+
 # 預設輸出在「輸出」那一格裡的號碼。
 DEFAULT_NUMBER = 0
 
@@ -285,6 +298,7 @@ class _TableReader(HTMLParser):
         self._rows = None
         self._row = None
         self._cell = None
+        self._links = None      # 這一格裡 <a href> 的網址，照出現順序
 
     # -- 標籤 ---------------------------------------------------------------
 
@@ -299,6 +313,14 @@ class _TableReader(HTMLParser):
             self._cell.append(_BREAK)
             return
 
+        if tag == "a" and self._links is not None:
+            # 顯示文字照常進 self._cell，網址另外收 —— 「純紀錄」的欄要的是網址，
+            # 而 Confluence 上貼網址常會被自動換成顯示成頁面標題的連結。
+            for name, value in attrs:
+                if name == "href" and value:
+                    self._links.append(value)
+            return
+
         if len(self._open) != 1:
             return                  # 不在表格裡，或在巢狀表裡
 
@@ -306,6 +328,7 @@ class _TableReader(HTMLParser):
             self._row = []
         elif tag in ("td", "th"):
             self._cell = []
+            self._links = []
             for name, value in attrs:
                 if name in ("colspan", "rowspan") and value not in (None, "1"):
                     self.spans.append((self.getpos(), name, value))
@@ -329,8 +352,9 @@ class _TableReader(HTMLParser):
 
         if tag in ("td", "th") and self._cell is not None:
             if self._row is not None:
-                self._row.append(_segments("".join(self._cell)))
+                self._row.append(_segments("".join(self._cell), self._links))
             self._cell = None
+            self._links = None
         elif tag == "tr" and self._row is not None:
             if self._rows is not None:
                 self._rows.append(self._row)
@@ -345,19 +369,44 @@ class _TableReader(HTMLParser):
             self.texts.append((self.getpos(), text))
 
 
-def _segments(raw):
-    """一格的原文 → 段落清單。每一段內部的空白收成一個空格，空段丟掉。"""
+class _Cell(list):
+    """一格：段落清單，外加那一格裡的超連結網址。
+
+    刻意**繼承 list** 而不是換成另一種型別 —— 既有的程式（cell_text、
+    split_numbered、rows_as_dicts…）全都把一格當成「段落的清單」在用，改型別
+    就得一處一處跟著改，而每一處都是一個改漏的機會。
+    """
+
+    def __init__(self, segments, links=None):
+        list.__init__(self, segments)
+        self.links = list(links or ())
+
+
+def _segments(raw, links=None):
+    """一格的原文 → _Cell。每一段內部的空白收成一個空格，空段丟掉。"""
     out = []
     for piece in raw.split(_BREAK):
         text = " ".join(piece.split())
         if text:
             out.append(text)
-    return out
+    return _Cell(out, links)
 
 
 def cell_text(cell):
     """一格的全部文字（段落用空格接起來）。不需要分段的欄位用這個。"""
     return " ".join(cell)
+
+
+def cell_link(cell):
+    """一格裡第一條超連結的網址；沒有超連結就回那一格的文字。
+
+    回文字而不是空字串：填的人直接打單號（PPS-1234）而不是貼網址，那也是有效
+    的紀錄，不該因為「不是連結」就丟掉。
+    """
+    links = getattr(cell, "links", None)
+    if links:
+        return links[0]
+    return cell_text(cell)
 
 
 def read_page(storage):
@@ -394,20 +443,25 @@ def table_after(tables, texts, name, problems):
 # 二、照標頭的名稱對欄
 # ---------------------------------------------------------------------------
 
-def rows_as_dicts(table, fields, where, problems):
+def rows_as_dicts(table, fields, where, problems, optional=None):
     """把一張表變成 [{欄位鍵: 段落清單}, ...]，第一列當標頭。
 
     對欄靠的是標頭的**名稱**，不是第幾欄 —— 所以頁面上欄位的順序可以調、
     可以多一欄備註，解析不受影響。沒有名字的欄（標頭那一格是空的）直接忽略，
     那通常是畫表格時多留的一欄。
+
+    optional 裡的欄**有就收、沒有也不報錯**，而且那一列沒有這一欄時鍵不存在，
+    不是空字串 —— 「這張表沒有這一欄」和「這一格是空的」要分得出來。
     """
     rows = table["rows"]
     if not rows:
         problems.append("%s 的表格是空的" % where)
         return []
 
+    optional = optional or {}
     header = [cell_text(cell) for cell in rows[0]]
     wanted = dict((label, key) for key, label in fields.items())
+    wanted.update(dict((label, key) for key, label in optional.items()))
 
     index = {}
     for position, label in enumerate(header):
@@ -421,6 +475,7 @@ def rows_as_dicts(table, fields, where, problems):
             continue
         index[key] = position
 
+    # 只有必填欄會算「少了」—— optional 的欄不在就是不在。
     missing = [fields[key] for key in sorted(fields) if key not in index]
     if missing:
         problems.append(
@@ -623,6 +678,16 @@ def build_cases(rows, problems):
             problems.append("案例編號重複：%s" % case["id"])
             continue
         seen.add(case["id"])
+
+        # 純紀錄的欄：有填就收，空白就不放這個鍵。空字串和「沒這一欄」在 JSON
+        # 裡長得一樣，但讀的人想問的是「填了沒有」，所以不填就不出現。
+        for key in CASE_OPTIONAL_FIELDS:
+            if key not in row:
+                continue                        # 這張表沒有這一欄
+            value = cell_link(row[key])
+            if value:
+                case[key] = value
+
         cases.append(case)
 
     return cases
@@ -655,7 +720,8 @@ def parse_rules(storage, allow_container=False):
     table = table_after(tables, texts, SECTION_CASES, problems)
     if table is not None:
         cases = build_cases(
-            rows_as_dicts(table, CASE_FIELDS, SECTION_CASES, problems),
+            rows_as_dicts(table, CASE_FIELDS, SECTION_CASES, problems,
+                          optional=CASE_OPTIONAL_FIELDS),
             problems)
 
     return {"extracts": extracts, "cases": cases, "problems": problems,
@@ -1001,6 +1067,10 @@ _E_HEAD = ["編號", "項目名稱", "怎麼找", "要取什麼", "多筆處理"
            "輸出條件", "輸出", "備註"]
 _C_HEAD = ["編號", "案例名稱", "判定條件", "根本原因", "處理方式"]
 
+# 加了純紀錄欄的版本。假樹刻意**只有一部分頁面**有這一欄 —— 混著用才測得到
+# 「舊頁面沒加也照跑」這件事。
+_C_HEAD_JIRA = _C_HEAD + [CASE_OPTIONAL_FIELDS["jira"]]
+
 # 三個條件 + 預設輸出，兩格都手打號碼。
 _R_MODE = [
     "K-001", "測試模式", '在 log 裡找出現 "support mode:" 的那一行。',
@@ -1054,12 +1124,18 @@ _R_STATS = [
 _C_FAIL = ["CASE-001", "測試案例失敗", 'log 裡出現 "Test Case Fail" 這個字串。',
            "測試項目的實際結果與預期值不符，待測程式或測項條件其中一方有問題。",
            "比對該測項的預期值與實際值，再回報給該測項的負責人。"]
+# 這一筆多了 JIRA 連結，而且是「貼網址被 Confluence 自動變成連結」的樣子 ——
+# 顯示文字是單號加標題，收下來的要是 href 裡的網址。
 _C_DEVICE = ["CASE-002", "裝置未連接", 'log 裡出現 "Device not found"。',
              "測試開始前裝置沒有被正確連上，或中途斷線。",
-             "檢查傳輸線與電源，重新插拔裝置後再重跑一次。"]
+             "檢查傳輸線與電源，重新插拔裝置後再重跑一次。",
+             '<a href="https://jira.example.com/browse/PPS-1234">'
+             'PPS-1234: 裝置連線不穩</a>']
+# 這一筆只打單號，沒有貼成連結 —— 那也是有效的紀錄。
 _C_TIMEOUT = ["CASE-003", "連線逾時", 'log 裡出現 "Timeout" 或 "timed out"。',
               "與目標服務或裝置的連線在時限內沒有完成。",
-              "確認網路與對端服務是否存活，必要時調高逾時秒數後重試。"]
+              "確認網路與對端服務是否存活，必要時調高逾時秒數後重試。",
+              "PPS-5678"]
 
 
 # CASE-001 的 p1 專屬版本：編號一樣，所以會覆蓋 v1.0 的那一份。
@@ -1070,9 +1146,16 @@ _C_FAIL_P1 = ["CASE-001", "測試案例失敗（p1）",
 
 
 def _rules_page(erows, crows):
-    """組一頁規則頁的 storage。"""
+    """組一頁規則頁的 storage。
+
+    案例表的標頭**照列的長度挑** —— 有任何一列帶了純紀錄欄就用加長版的標頭。
+    用旗標的話，加了欄位忘了改旗標就會得到「某列比標頭多一格」，而那個錯訊息
+    講的是合併儲存格，離成因很遠。
+    """
+    wide = any(len(row) > len(_C_HEAD) for row in crows)
     return ("<ul><li><p>關鍵資訊</p></li></ul>" + _table(_E_HEAD, erows)
-            + "<ul><li><p>案例清單</p></li></ul>" + _table(_C_HEAD, crows))
+            + "<ul><li><p>案例清單</p></li></ul>"
+            + _table(_C_HEAD_JIRA if wide else _C_HEAD, crows))
 
 
 # --file 以外的單頁範例：三條規則、兩個案例，全在一頁。
