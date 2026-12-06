@@ -20,6 +20,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import script_io
 import log_info
 from script_utils import logger
+from script_utils import pps_log_utils
 
 REQUEST_VERSION = "2.0.0"
 ACTION          = "parse_log"
@@ -50,14 +51,16 @@ def main():
     logger.info("解析 log：%s", log_path)
     script_io.progress("讀取 log…")
 
-    # 檔案不存在是使用者看得懂的失敗，不是程式的例外 —— 攔下來給一句
-    # 說得清楚的話，而不是讓 traceback 冒到 detail 裡。
-    if not os.path.isfile(log_path):
-        script_io.reply_fail("log 檔案不存在：%s" % log_path,
-                             code="LOG_FILE_NOT_FOUND")
-
     script_io.progress("解析欄位…")
-    info, found = log_info.parse_log(log_path)
+
+    # 共用模組以例外回報錯誤（它不能結束行程），由入口腳本決定怎麼呈現。
+    # 依**型別**分支，不是比對訊息字串 —— 訊息會改，型別不會。
+    try:
+        info, found = pps_log_utils.parse_file(log_path)
+    except pps_log_utils.PpsLogNotFound as exc:
+        script_io.reply_fail("log 檔案不存在：%s" % log_path,
+                             detail=str(exc),
+                             code="LOG_FILE_NOT_FOUND")
 
     logger.info("找到 %d 個欄位", found)
 
@@ -72,7 +75,7 @@ def main():
         message=message,
         detail="log：%s" % log_path,
         data={
-            "schema_version": log_info.LOG_SCHEMA_VERSION,
+            "schema_version": pps_log_utils.SCHEMA_VERSION,
             "found": found,
             "info": info,
         },

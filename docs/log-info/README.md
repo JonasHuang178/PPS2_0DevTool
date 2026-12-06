@@ -54,9 +54,12 @@ SHA             : 3f9a1c7d5e2b48a6c0d1e2f3a4b5c6d7e8f90123
 ```
 
 > **這個版面是暫定的。** 它是為了讓畫面先跑起來而設計的，不是哪一支真實工具
-> 的輸出。換成真實格式時**只改 `scripts/log_info/__init__.py` 的
-> `SECTION_FIELDS`** —— 那張表是唯一描述版面的地方，解析的程式碼與 Qt 端
-> 都不必動。
+> 的輸出。換成真實格式時**只改 `scripts/script_utils/pps_log_utils.py` 的
+> `SECTIONS`** —— 那張表是唯一描述版面的地方，解析的程式碼與 Qt 端都不必動。
+
+讀 log 的能力放在 `script_utils/` 而不是這個功能底下，因為「讀 PPS log」是
+一種技術能力，不是這個分頁的私有邏輯 —— CI、別的腳本、未來別的功能都可以
+`from script_utils import pps_log_utils` 直接用。
 
 兩份寫死內容的測試用 log 在 `scripts/log_info/samples/`
 （`sample_pass.log` 與 `sample_fail.log`）。把來源路徑指到那個資料夾就能

@@ -137,21 +137,32 @@ log 上出現。
 
 ### 當成函式庫用
 
-解析寫在 `log_info` 套件裡，不在入口腳本裡 —— 別的 Python 呼叫端可以直接用，
-不必開子行程：
+解析不在這個功能底下，在共用模組 `script_utils/pps_log_utils.py` —— 任何
+Python 呼叫端都可以直接用，不必開子行程：
 
 ```python
-from log_info import parse_log
-info, found = parse_log("…/sample_pass.log")
+from script_utils import pps_log_utils
+
+info, found = pps_log_utils.parse_file("…/sample_pass.log")
 print(info["device"]["name"])
+
+# 已經有內容在手上（例如從 artifact 下載下來的）就不必先落地成檔案
+info, found = pps_log_utils.parse_text(text)
 ```
+
+錯誤以可區分的型別拋出，呼叫端依型別分支，不要比對訊息字串：
+
+| 例外 | 什麼時候 |
+|---|---|
+| `pps_log_utils.PpsLogNotFound` | 路徑不存在或不是一個檔案 |
+| `pps_log_utils.PpsLogError` | 以上所有錯誤的基底 |
 
 ### 換成真實的 log 格式
 
-版面的對應表是 `scripts/log_info/__init__.py` 的 `SECTION_FIELDS`：
+版面的對應表是 `scripts/script_utils/pps_log_utils.py` 的 `SECTIONS`：
 
 ```python
-SECTION_FIELDS = {
+SECTIONS = {
     "pattern info": ("pattern", {
         "author":  "author",
         "version": "version",
@@ -160,6 +171,10 @@ SECTION_FIELDS = {
 }
 ```
 
-形狀是「log 的段落名稱 → (回應中的群組鍵, {log 的鍵: 回應中的欄位鍵})」。
-**那是唯一描述版面的地方** —— 改它就夠了，解析的程式碼與 Qt 端都不必動。
-段落名稱與鍵名的比對不分大小寫、忽略前後與中間多餘的空白。
+形狀是「log 的段落名稱 → (結果中的群組鍵, {log 的鍵: 結果中的欄位鍵})」。
+**那是唯一描述版面的地方** —— 改它就夠了，解析的程式碼、入口腳本與 Qt 端
+都不必動。段落名稱與鍵名的比對不分大小寫、忽略前後與中間多餘的空白。
+
+若真實格式根本不是「段落 + 鍵 : 值」（例如 JSON、XML，或值散在執行紀錄
+中間），那要換掉 `parse_text()` 的實作，但 `parse_file()` / `parse_text()`
+的介面與 `info` 的形狀不變 —— 入口腳本與 Qt 端一樣不必動。

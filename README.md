@@ -125,8 +125,7 @@ PPS2_0DevTool/
 │   ├── script_io.py          請求與回應的處理
 │   │
 │   ├── log_info/             入口腳本依「功能」分組
-│   │   ├── __init__.py       功能專屬：功能名稱與版號、挑選的副檔名、
-│   │   │                     log 版面的對應表（SECTION_FIELDS）與解析
+│   │   ├── __init__.py       功能專屬：功能名稱與版號、挑選的副檔名
 │   │   ├── README.md         FEATURE_VERSION 的變更記錄
 │   │   ├── log_info_list_source.py              取得來源清單
 │   │   ├── log_info_parse.py                    解析一份 log
@@ -170,8 +169,10 @@ PPS2_0DevTool/
 │       │                     檔案內容、merge request
 │       ├── jira_utils.py     Jira REST（Server/DC）：通用呼叫、分頁、JQL 搜尋、
 │       │                     issue 查詢／建立／ensure、留言、描述更新、附件
-│       └── ai_utils.py       AI 服務：提問、重試與退避、回覆解析與重問
-│                             （為特定一家地端服務寫的，不是通用抽象）
+│       ├── ai_utils.py       AI 服務：提問、重試與退避、回覆解析與重問
+│       │                     （為特定一家地端服務寫的，不是通用抽象）
+│       └── pps_log_utils.py  PPS log 檔案的**讀取與解析**（格式定義在
+│                             SECTIONS；與寫診斷輸出的 logger 是相反的事）
 │
 └── openspec/                 規格與設計決策
     ├── specs/                現行行為契約（五個 capability）
