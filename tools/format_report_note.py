@@ -4,17 +4,20 @@
 輸入是 analyze_log.py 以 -o 寫出來的那個檔案，輸出是純文字，版面如下：
 
     [Append Note]
+    *測項說明*
     本測項是一個測試 device 是否正常運作的基本功能測試。
 
-    - p1 的測試模式為 `debug mode`
-    - 韌體版本是 1.4.2
+    *額外資訊*
+    * p1 的測試模式為 `debug mode`
+    * 韌體版本是 1.4.2
 
-    - CASE-001 測試案例失敗（p1）
-      根本原因：p1 這一支的測項條件比通則嚴，實際值差一個 LSB 就算失敗。
-      處理方式：先確認是不是量測誤差，再回報給 p1 的負責人。
-      判定依據：[ERROR] device not responding after 3 retries
+    *案例*
+    * 處理方式：先確認是不是量測誤差，再回報給 p1 的負責人。
+    * 根本原因：p1 這一支的測項條件比通則嚴，實際值差一個 LSB 就算失敗。
 
-    開頭那一行（OPENING）  → 測項說明原文  →  關鍵訊息一條一行  →  判定案例
+    開頭那一行（OPENING）  →  測項說明  →  額外資訊  →  案例
+
+星號是 Confluence 與 Jira 的粗體標記，所以貼進票裡會直接變成粗體小標。
 
 用法：
 
@@ -59,7 +62,10 @@ RULES_BASENAME = True          # True 只印檔名，False 印完整路徑
 
 
 # --- 測項說明 -------------------------------------------------------------
-# 直接用 Confluence 上「測項說明」那一段的原文，標點照它自己的。
+# 說明前面那一行小標。星號是 Confluence／Jira 的粗體標記。不想要就設成 ""。
+# 和 Confluence 上的區段標題（收集腳本的 SECTION_NOTE）用同一個字。
+NOTE_LEAD = "*測項說明*"
+# 直接用 Confluence 上那一段的原文，標點照它自己的。
 NOTE_SENTENCE = "{note}"
 # 有好幾份說明時（路徑停在中間層，底下有好幾個測項）才標出自哪一頁。
 NOTE_WITH_SOURCE = "{source}：{note}"
@@ -67,31 +73,36 @@ NOTE_WITH_SOURCE = "{source}：{note}"
 NOTE_PARAGRAPH_JOIN = "\n"
 
 
-# --- 關鍵訊息：一條一行 ---------------------------------------------------
-# 清單前面要不要一行標題。想要就填，例如 "關鍵訊息："。
-EXTRACT_LEAD = ""
+# --- 額外資訊：一條一行 ---------------------------------------------------
+# 清單前面那一行標題。星號是 Confluence／Jira 的粗體標記。不想要就設成 ""。
+EXTRACT_LEAD = "*額外資訊*"
 # 每一條長什麼樣。可以用 {index}（從 1 開始）、{text}、{item}、{value}。
 # 想要編號就改成 "{index}. {text}"。
-EXTRACT_ITEM = "- {text}"
+EXTRACT_ITEM = "* {text}"
 # 一條都沒有時印什麼。不想印就設成 ""。
-EXTRACT_NONE = "- （沒有抓到關鍵訊息）"
+EXTRACT_NONE = "* （沒有抓到額外資訊）"
 
 
-# --- 判定案例：一個案例一塊 -----------------------------------------------
-# 清單前面要不要一行標題。
-VERDICT_LEAD = ""
-# 一個案例最多四行，欄位是空的那一行就不出現。
+# --- 案例：一個案例一塊 ---------------------------------------------------
+# 清單前面那一行標題。
+VERDICT_LEAD = "*案例*"
+# 一個案例最多四行。欄位是空的那一行不出現，樣板設成 "" 的那一行也不出現。
 # 可以用 {index}、{case_id}、{case_name}、{root_cause}、{action}、{evidence}。
-VERDICT_NAME = "- {case_id} {case_name}"
-VERDICT_CAUSE = "  根本原因：{root_cause}"
-VERDICT_ACTION = "  處理方式：{action}"
-VERDICT_EVIDENCE = "  判定依據：{evidence}"
+#
+# 輸出順序由 VERDICT_LINE_ORDER 決定，不是這裡的宣告順序。
+# VERDICT_NAME 與 VERDICT_EVIDENCE 預設關掉：貼進票裡時只要「怎麼處理、為什麼」
+# 這兩句。要把案例編號或 log 原文一起帶出來，填回內容即可。
+VERDICT_NAME = ""
+VERDICT_ACTION = "* 處理方式：{action}"
+VERDICT_CAUSE = "* 根本原因：{root_cause}"
+VERDICT_EVIDENCE = ""
 # 命中好幾個案例時，要不要在清單前面先講幾個。例如 "命中 {count} 個案例："。
 VERDICT_MANY_LEAD = ""
-# 案例與案例之間要不要空一行。
-VERDICT_BLANK_BETWEEN = False
+# 案例與案例之間要不要空一行。VERDICT_NAME 關掉時一定要空，不然兩個案例的
+# 「處理方式／根本原因」會黏成四行，看不出哪兩行是同一個案例。
+VERDICT_BLANK_BETWEEN = True
 # 一個都沒命中時印什麼。
-VERDICT_NONE = "- （沒有命中任何已知案例）"
+VERDICT_NONE = "* （沒有命中任何已知案例）"
 
 
 # --- 版面 -----------------------------------------------------------------
@@ -119,6 +130,18 @@ TAIL_MARKS = "。．.，,、；;：: \t\u3000"
 REPORT_JSON = "report.json"
 
 # ===========================================================================
+
+
+# 案例那幾行的輸出順序。要調換就改這個序列，不必動程式。
+VERDICT_LINE_ORDER = ("name", "action", "cause", "evidence")
+
+# 每一行用哪個樣板、需要哪些欄位有值才印得出來。
+_VERDICT_LINES = {
+    "name": (VERDICT_NAME, "VERDICT_NAME", ("case_id", "case_name")),
+    "cause": (VERDICT_CAUSE, "VERDICT_CAUSE", ("root_cause",)),
+    "action": (VERDICT_ACTION, "VERDICT_ACTION", ("action",)),
+    "evidence": (VERDICT_EVIDENCE, "VERDICT_EVIDENCE", ("evidence",)),
+}
 
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
@@ -164,7 +187,11 @@ def note_lines(notes):
                              note=text, source=source))
         elif NOTE_SENTENCE:
             out.append(_fill(NOTE_SENTENCE, "NOTE_SENTENCE", note=text))
-    return out
+
+    # 小標只在真的有說明時才出現 —— 沒寫說明的測項不該多一行空標題。
+    if not out:
+        return []
+    return ([NOTE_LEAD] if NOTE_LEAD else []) + out
 
 
 def extract_lines(extracts):
@@ -181,8 +208,11 @@ def extract_lines(extracts):
                            value=clean(row.get("value"))))
 
     if not items:
-        return [EXTRACT_NONE] if EXTRACT_NONE else []
+        # 標題要留著：它是版面的一部分，少了它「（沒有抓到…）」會變成孤行。
+        items = [EXTRACT_NONE] if EXTRACT_NONE else []
 
+    if not items:
+        return []
     return ([EXTRACT_LEAD] if EXTRACT_LEAD else []) + items
 
 
@@ -192,7 +222,9 @@ def verdict_lines(verdict):
     欄位是空的那一行就不出現 —— 不會留下「根本原因：」這種只有標籤的殘行。
     """
     if not verdict:
-        return [VERDICT_NONE] if VERDICT_NONE else []
+        if not VERDICT_NONE:
+            return []
+        return ([VERDICT_LEAD] if VERDICT_LEAD else []) + [VERDICT_NONE]
 
     out = []
     if VERDICT_LEAD:
@@ -201,12 +233,7 @@ def verdict_lines(verdict):
         out.append(_fill(VERDICT_MANY_LEAD, "VERDICT_MANY_LEAD",
                          count=len(verdict)))
 
-    rows = (
-        (VERDICT_NAME, "VERDICT_NAME", ("case_id", "case_name")),
-        (VERDICT_CAUSE, "VERDICT_CAUSE", ("root_cause",)),
-        (VERDICT_ACTION, "VERDICT_ACTION", ("action",)),
-        (VERDICT_EVIDENCE, "VERDICT_EVIDENCE", ("evidence",)),
-    )
+    rows = [_VERDICT_LINES[key] for key in VERDICT_LINE_ORDER]
 
     for index, row in enumerate(verdict):
         if index and VERDICT_BLANK_BETWEEN:
