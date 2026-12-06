@@ -110,8 +110,26 @@ PPS2_0DevTool/
 │   ├── app_icon_{16..256}.png          去背後的多尺寸圖（內嵌進執行檔）
 │   └── PPS2_0DevTool.ico               多尺寸 ICO（給 RC_ICONS 用）
 │
-├── tools/
-│   └── make_app_icon.py      圖示資產產生腳本（**不是**建置步驟）
+├── tools/                    命令列小工具。**都不是**建置步驟，也不在 Qt 那條
+│   │                         呼叫管線上 —— 跑之前先讀 tools/README.md
+│   ├── README.md             這一區的使用說明：頁面要長什麼樣、怎麼跑、出錯怎麼查
+│   ├── make_app_icon.py      圖示資產產生腳本
+│   │
+│   ├── confluence_page_demo.py  讀一頁 Confluence 內容（驗網址、PAT、權限）
+│   ├── confluence_tree_demo.py  列一頁底下的子頁面樹
+│   ├── ai_prompt_demo.py        直接試打 AI（驗端點、shareCode、金鑰）
+│   │
+│   ├── confluence_rules_parse_demo.py  把 Confluence 上的規則收成 rules.json
+│   ├── confluence_rules_template.txt   規則頁面的範本（**已過期**，和現在的腳本
+│   │                         要求的格式不一致，見 tools/README.md 的警告）
+│   ├── rules.json            收集的結果（**不納入版本控制**，每次重跑重生）
+│   │
+│   ├── log_analyze_confluence.py  讀 rules.json 分析 log ← 規則在 Confluence 上
+│   ├── log_analyze.py        規則寫死在腳本裡的原版
+│   ├── log_analyze_strict.py ＋第 1 招（值必須出自 log）＋第 2 招（查表填欄位）
+│   ├── log_analyze_locked.py ＋第 4 招（句子也由程式組）
+│   ├── log_analyze_spec.md   上面三支寫死規則的規格（**還沒收錄 _confluence**）
+│   └── test.log              跑分析用的範例 log
 │
 ├── ci/
 │   └── pps-ai-analysis.gitlab-ci.yml  五步分析流程的 GitLab CI 範例
@@ -266,6 +284,7 @@ qmake PPS2_0DevTool.pro && make
 | [`docs/user-guide.md`](docs/user-guide.md) | 用這個工具的人 | 設定檔每一個鍵的意思、設定檔與 git 的關係、怎麼打開診斷輸出 |
 | [`docs/contributing.md`](docs/contributing.md) | 要動這個專案的人 | 外殼提供哪些服務、多步驟流程怎麼寫、請求／回應格式、命令列用法、跨平台、圖示資產怎麼重新產生 |
 | [`scripts/AUTHORING.md`](scripts/AUTHORING.md) | 要寫腳本的人 | 腳本的**硬性規則**。寫任何腳本之前先讀這一份 |
+| [`tools/README.md`](tools/README.md) | 要跑 `tools/` 裡小工具的人 | Confluence 規則頁面要長什麼樣、三種跑法、離開碼、出錯時由內而外怎麼查 |
 
 ### 規格
 
