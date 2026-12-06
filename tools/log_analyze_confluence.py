@@ -24,6 +24,9 @@
     # 臨時讀別的規則檔，不去連線、不動 RULES_JSON
     python tools/log_analyze_confluence.py --rules other_rules.json mylog.log
 
+    # 報告除了印在畫面上，也寫成一個 JSON 檔
+    python tools/log_analyze_confluence.py -o report.json mylog.log
+
 --paths 是**轉交**給 confluence_rules_parse_demo.py 的，路徑的寫法、層數檢查
 （PATH_DEPTH）、走不到怎麼辦（STRICT_PATHS）全由那一支決定 —— 這裡只多做一件
 事：它回 2（什麼都沒收到）時就不分析。少收一頁的規則拿去跑分析不會報錯，只會
@@ -66,6 +69,22 @@ cases 的**順序就是優先順序**（SINGLE_VERDICT 開著時，好幾個案�
 "notes" 是 Confluence 上「測項說明」那一段（階層最後一層才寫），**會印在 summary 的
 [測項說明] 區塊**，但同樣不進 prompt、不參與判定。沒有這一段就整個區塊不出現。
 
+輸出：**stdout 只有給人看的那段報告**。要同時留一份檔案就給 -o（或把設定區的
+REPORT_JSON 填起來），寫出來的 JSON 長這樣：
+
+    {
+      "title", "log", "rules_source",
+      "notes":    [{"text", "source"}],
+      "extracts": [{"item", "value", "text"}],
+      "verdict":  [{"case_id", "case_name", "root_cause", "action",
+                    "evidence"}],
+      "report":   "整段報告原文，和 stdout 印出來的逐字相同"
+    }
+
+同一份東西放兩種形狀是故意的：人要整段排版好的字，程式要欄位，而兩者都出自同一次
+分析，不會對不起來。AI 回的 conds（它選了哪幾個編號）**不寫進去** —— 那是過程，
+不是報告的內容。寫檔失敗不讓整支失敗，只在 stderr 大聲講：報告已經印出來了。
+
 其餘的設計說明見 log_analyze_locked.py 的檔頭，兩支完全相同。
 """
 
@@ -98,6 +117,21 @@ LOG_FILENAME = "test.log"
 #
 # 命令列的 --rules 可以臨時指到別的檔（例如比對兩份規則的差別）。
 RULES_JSON = "rules.json"
+
+# 要不要把報告再寫成一個 JSON 檔。**空字串＝不寫**，只印在 stdout（原本的行為）。
+#
+# 寫死的相對路徑是相對於這個檔案所在的資料夾（tools/），和 RULES_JSON 一致 ——
+# 寫死的設定要「從哪裡跑都一樣」，不然換個目錄跑就多出一個檔，兩個看起來都成功。
+# 命令列的 -o 優先，而且照一般習慣相對於你下指令的位置。
+#
+# 檔案裡同時放兩份東西（見 build_report_json）：
+#   "report"   給人看的報告原文，和 stdout 印出來的逐字相同
+#   其餘欄位    同一份報告的結構化資料，給程式接下一棒用
+#
+# 兩份都放是因為這兩種讀者要的東西不一樣，而且都從同一次分析來，不會對不起來：
+# 人要的是整段排版好的字，程式要的是欄位。只放前者，接手的人得去剖析中文排版；
+# 只放後者，就不是「把報告輸出成檔案」了。
+REPORT_JSON = ""
 
 # --paths 時要叫哪一支去收。同樣相對於 tools/。
 #
@@ -1284,6 +1318,78 @@ def make_parser(log_text):
     return parse
 
 
+# ---------------------------------------------------------------------------
+# 把報告寫成 JSON 檔
+# ---------------------------------------------------------------------------
+
+def report_output_path(from_argv):
+    """決定報告 JSON 寫到哪裡。回空字串表示不寫。
+
+    命令列的 -o 優先，而且照一般習慣相對於你下指令的位置（argparse 拿到的就是
+    原樣，不動它）。沒給 -o 才看設定區的 REPORT_JSON，而那個的相對路徑是相對於
+    這支腳本所在的資料夾 —— 和 RULES_JSON 同一個規則。
+    """
+    if from_argv:
+        return from_argv
+
+    configured = (REPORT_JSON or "").strip()
+    if not configured:
+        return ""
+
+    if os.path.isabs(configured):
+        return configured
+    return os.path.join(_HERE, configured)
+
+
+def build_report_json(data, report, log_path):
+    """把一次分析的結果組成要寫進檔案的物件。
+
+    鍵用的是 EXTRACT_KEYS／VERDICT_KEYS，不是把 data 的列整個倒出來 —— AI 回的
+    列上還有 conds 這種只在過程中用到的鍵，那是「AI 選了哪幾個編號」，不是報告
+    的內容，流出去只會讓接手的人以為那也是契約的一部分。
+    """
+    return {
+        "title": SUMMARY_TITLE,
+        "log": log_path,
+        "rules_source": RULES_SOURCE,
+        "notes": [{"text": one.get("text", ""), "source": one.get("path", "")}
+                  for one in NOTES],
+        "extracts": [{key: row.get(key, "") for key in EXTRACT_KEYS}
+                     for row in data["extracts"]],
+        "verdict": [{key: row.get(key, "") for key in VERDICT_KEYS}
+                    for row in data["verdict"]],
+        "report": report,
+    }
+
+
+def write_report_json(path, payload):
+    """寫檔。成功回 True，寫不進去回 False（報告已經印在 stdout 上了）。
+
+    寫不進去**不讓整支失敗**：報告本身已經印出來了，分析也真的做完了，為了一個
+    寫檔權限把結果丟掉不划算。但要大聲講，不然會以為檔案寫好了。
+    """
+    folder = os.path.dirname(path)
+    if folder and not os.path.isdir(folder):
+        try:
+            os.makedirs(folder)
+        except (IOError, OSError) as exc:
+            print("⚠️ 建不出資料夾 %s（%s），報告沒寫成檔案"
+                  % (folder, getattr(exc, "strerror", exc)), file=sys.stderr)
+            return False
+
+    text = json.dumps(payload, ensure_ascii=False, indent=2)
+    try:
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(text + "\n")
+    except (IOError, OSError) as exc:
+        print("⚠️ 寫不進 %s（%s），報告沒寫成檔案"
+              % (path, getattr(exc, "strerror", exc)), file=sys.stderr)
+        return False
+
+    print("報告     : %s（%d 字元）" % (path, len(text)), file=sys.stderr)
+    return True
+
+
 def main():
     # Windows 的主控台預設不是 UTF-8，中文會變亂碼或直接丟 UnicodeEncodeError。
     try:
@@ -1306,6 +1412,9 @@ def main():
                         help="臨時改讀別的規則 JSON，不動設定區的 RULES_JSON")
     parser.add_argument("--demo", action="store_true",
                         help="--paths 時用收集腳本的內建假樹，不連線")
+    parser.add_argument("-o", "--out", metavar="JSON",
+                        help="把報告也寫成這個 JSON 檔（相對於你下指令的位置）；"
+                             "不給就看設定區的 REPORT_JSON，那個也空的就只印在畫面上")
     args = parser.parse_args()
 
     if args.demo and not args.paths:
@@ -1393,10 +1502,17 @@ def main():
     # print(json.dumps(data, ensure_ascii=False, indent=2))
 
     try:
-        print(render_summary(data, log_name=os.path.basename(log_path)))
+        report = render_summary(data, log_name=os.path.basename(log_path))
     except ValueError as exc:
         print("summary 樣板有問題：%s" % exc, file=sys.stderr)
         return 1
+
+    # 先印再寫。報告是這支的主產出，不能因為寫檔那一步出事就看不到。
+    print(report)
+
+    out_path = report_output_path(args.out)
+    if out_path:
+        write_report_json(out_path, build_report_json(data, report, log_path))
 
     return 0
 

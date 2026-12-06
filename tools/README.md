@@ -305,6 +305,7 @@ python tools/confluence_rules_parse_demo.py "v1.0, ssd, feat, p1"
 | 多條路徑一起收（分析腳本） | `--paths "v1.0, ssd, feat, p1" --paths "v1.0, sd, feat, p3"` |
 | `ROOT_PAGE` 底下全收，不挑 | 收集腳本下 `--all` |
 | 臨時比對另一份規則 | `--rules other.json mylog.log` |
+| 報告也留一份檔案 | `-o report.json`（見 4.4） |
 | 不想每次打路徑 | 寫死在收集腳本的 `PATHS`，然後不給 `--paths` |
 | 不連線先看格式對不對 | 加 `--demo`（用內建假樹；分析腳本的 `--demo` 要配 `--paths`） |
 | 分析預設的 `tools/test.log` | 不給 log 參數 |
@@ -334,6 +335,44 @@ python tools/confluence_rules_parse_demo.py "v1.0, ssd, feat, p1"
 | `0` | 正常 |
 | `1` | 有格式問題但 JSON 照產／分析失敗／log 找不到 |
 | `2` | （收集腳本）路徑層數不對或走不到，**什麼都沒產** |
+
+### 4.4 報告也寫成一個 JSON 檔
+
+分析腳本的 stdout **只有給人看的那段報告**。要同時留一份檔案就給 `-o`：
+
+```bash
+python tools/log_analyze_confluence.py -o report.json mylog.log
+```
+
+畫面上照樣印報告，`-o` 是「**也**寫一份」，不是「改成寫檔」。資料夾不存在會自己
+建。不想每次打就填設定區的 `REPORT_JSON`（空字串＝不寫，就是原本的行為）：
+
+| | 相對於誰 |
+|---|---|
+| 命令列的 `-o` | **你下指令的位置**（照一般習慣） |
+| 設定區的 `REPORT_JSON` | **`tools/`**，和 `RULES_JSON` 同一個規則 |
+
+檔案裡同時放兩種形狀：
+
+```json
+{
+  "title": "log 分析結果",
+  "log": "/.../mylog.log",
+  "rules_source": "/.../tools/rules.json",
+  "notes":    [{ "text": "...", "source": "v1.0 / ssd / feat / p1" }],
+  "extracts": [{ "item": "測試模式", "value": "debug mode", "text": "..." }],
+  "verdict":  [{ "case_id": "CASE-001", "case_name": "...",
+                 "root_cause": "...", "action": "...", "evidence": "..." }],
+  "report":   "整段報告原文，和畫面上印的逐字相同"
+}
+```
+
+`report` 給人看，其餘欄位給程式接下一棒 —— 兩者出自同一次分析，不會對不起來。
+AI 回的 `conds`（它選了哪幾個編號）**不寫進去**，那是過程不是報告內容。
+
+> **寫檔失敗不會讓整支失敗**（回傳值還是 `0`），只在 stderr 印一行 `⚠️`。
+> 報告已經印出來、分析也真的做完了，為了一個寫檔權限把結果丟掉不划算 —— 但
+> 看到那行 `⚠️` 就是檔案沒寫成，不要以為有。
 
 ---
 
