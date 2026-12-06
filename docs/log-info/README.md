@@ -9,7 +9,7 @@
 
 | 區塊 | 內容 |
 |---|---|
-| **Source**（左） | 來源路徑該層的 `.log` 檔案清單；右下角 Export JSON 與 Export Jira Report |
+| **Log list**（左） | 來源路徑該層的 `.log` 檔案清單；右下角 Export JSON 與 Export Jira Report |
 | **Pattern Info** | Author、Version |
 | **Log Info** | Execute Time、Result |
 | **Device Info** | Device Name、Capacity、Version、Model Number、Serial Number、Chip ID |

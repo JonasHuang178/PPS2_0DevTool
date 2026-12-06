@@ -235,8 +235,20 @@
        <layout class="QHBoxLayout" name="liMainLayout">
         <item>
          <widget class="QGroupBox" name="liSourceGroupBox">
+          <property name="minimumSize">
+           <size>
+            <width>560</width>
+            <height>0</height>
+           </size>
+          </property>
+          <property name="maximumSize">
+           <size>
+            <width>560</width>
+            <height>16777215</height>
+           </size>
+          </property>
           <property name="title">
-           <string>Source</string>
+           <string>Log list</string>
           </property>
           <layout class="QVBoxLayout" name="liSourceLayout">
            <item>
@@ -287,6 +299,19 @@
            </item>
           </layout>
          </widget>
+        </item>
+        <item>
+         <spacer name="liMiddleSpacer">
+          <property name="orientation">
+           <enum>Qt::Horizontal</enum>
+          </property>
+          <property name="sizeHint" stdset="0">
+           <size>
+            <width>20</width>
+            <height>20</height>
+           </size>
+          </property>
+         </spacer>
         </item>
         <item>
          <widget class="QWidget" name="liInfoPanel" native="true">
