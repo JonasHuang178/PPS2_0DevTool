@@ -1,0 +1,43 @@
+================================================================
+ PPS 2.0 Pattern Execute Log
+================================================================
+
+[Pattern Info]
+Author          : Wendy Lin
+Version         : v1.3.9
+
+[Log Info]
+Execute Time    : 2026-12-04 09:11:46
+Result          : FAIL
+
+[Device Info]
+Device Name     : PS5021-E21T
+Capacity        : 512 GB
+Version         : EDFM10.3
+Model Number    : SSD-E21T-512G
+Serial Number   : FEDCBA9876543210
+Chip ID         : 0x98 0x3C 0x98 0xB3
+
+[Git Info - Pattern]
+Name            : pps2_pattern
+Branch          : feature/e21t-retry
+SHA             : 0011223344556677889900aabbccddeeff001122
+
+[Git Info - Common lib C]
+Name            : pps_common_lib_c
+Branch          : main
+SHA             : a1b2c3d4e5f60718293a4b5c6d7e8f9012345678
+
+[Git Info - Common lib CPP]
+Name            : pps_common_lib_cpp
+Branch          : main
+SHA             : ccddeeff00112233445566778899aabbccddeeff
+
+----------------------------------------------------------------
+ Execute
+----------------------------------------------------------------
+[09:11:46.004] [INFO ] Step 1/4  Initialize device          ... PASS
+[09:11:48.330] [INFO ] Step 2/4  Write pattern 0x55AA       ... PASS
+[09:11:52.918] [ERROR] Step 3/4  Read back and compare      ... FAIL
+[09:11:52.918] [ERROR] Mismatch at LBA 0x000A3F00, expected 0x55 got 0x5D
+[09:11:53.102] [INFO ] Aborted after 3 steps

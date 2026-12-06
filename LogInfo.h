@@ -4,6 +4,7 @@
 #include "PythonRunner.h"
 
 #include <QList>
+#include <QModelIndex>
 #include <QObject>
 #include <QString>
 
@@ -109,6 +110,11 @@ public slots:
     void onSourcePathChanged(const QString &sourceFilePath,
                              const QString &functionName);
 
+private slots:
+    // 清單上選到的那一筆換了。解析那一份 log 並把結果填進右側欄位。
+    void onSourceCurrentChanged(const QModelIndex &current,
+                                const QModelIndex &previous);
+
 private:
     // 清單中的一筆。顯示 name，保存 path ——
     // 完整路徑前綴完全相同又很長，顯示出來只會撐爆清單寬度。
@@ -117,6 +123,12 @@ private:
         QString name;
         QString path;
     };
+
+    // 解析選到的那一份 log。路徑為空時只清空欄位，不呼叫腳本。
+    void parseLog(const QString &logPath);
+
+    // 把解析結果填進右側欄位。只在收到 PASS 之後呼叫一次。
+    void applyInfo(const QJsonObject &info);
 
     // 重新掃描來源路徑該層的 .log，結果換掉清單的內容。
     // 來源路徑為空時不呼叫腳本，直接清空 —— 那會是一次注定失敗的呼叫。

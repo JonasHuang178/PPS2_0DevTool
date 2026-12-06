@@ -18,6 +18,7 @@ const int kPathRole = Qt::UserRole + 1;
 
 // 入口腳本依功能分組收在 scripts/<功能>/ 之下。
 const char *kListSourceScript = "scripts/log_info/log_info_list_source.py";
+const char *kParseScript      = "scripts/log_info/log_info_parse.py";
 
 // 腳本失敗時給使用者看的原因。腳本連結果 JSON 都沒回傳時 message 會是空的，
 // 那種情況下顯示空字串等於什麼都沒說。
@@ -57,6 +58,13 @@ void LogInfo::attachWidgets(const LogInfoWidgets &widgets)
         m_widgets.sourceView->setEditTriggers(QAbstractItemView::NoEditTriggers);
         m_widgets.sourceView->setSelectionMode(
                     QAbstractItemView::SingleSelection);
+
+        // 選到哪一筆就解析哪一筆 —— 這個功能沒有「執行」鈕，清單的選取
+        // 本身就是操作。用 currentChanged 而不是 clicked：鍵盤上下鍵移動
+        // 時也要跟著換，否則用鍵盤的人會看到欄位停在上一筆。
+        connect(m_widgets.sourceView->selectionModel(),
+                SIGNAL(currentChanged(QModelIndex,QModelIndex)),
+                this, SLOT(onSourceCurrentChanged(QModelIndex,QModelIndex)));
     }
 
     clearInfoFields();
@@ -92,6 +100,19 @@ void LogInfo::onSourcePathChanged(const QString &sourceFilePath,
                  sourceFilePath.isEmpty() ? QString("（空）") : sourceFilePath));
 
     reloadSource();
+}
+
+void LogInfo::onSourceCurrentChanged(const QModelIndex &current,
+                                     const QModelIndex &previous)
+{
+    Q_UNUSED(previous);
+
+    if (!current.isValid()) {
+        clearInfoFields();
+        return;
+    }
+
+    parseLog(current.data(kPathRole).toString());
 }
 
 // ---------------------------------------------------------------------------
@@ -134,6 +155,94 @@ void LogInfo::reloadSource()
     // runFunctionScript() 回 false 的情況（腳本檔案不存在、Python 起不來、
     // 或正在忙）由外殼負責跳訊息框，這裡不重複處理 —— 畫面維持原狀，因為
     // 那幾種失敗都不代表來源路徑的內容變了。
+}
+
+void LogInfo::parseLog(const QString &logPath)
+{
+    if (logPath.isEmpty()) {
+        clearInfoFields();
+        return;
+    }
+
+    QTDebug(QString("[%1] 解析 %2").arg(functionName(), logPath));
+
+    QJsonObject params;
+    params.insert(QString("log_path"), logPath);
+
+    m_shell->runFunctionScript(
+                functionName(), QString(kParseScript),
+                QString("parse_log"), params,
+                [this](const PythonRunner::PythonRunnerResult &result) {
+        // 失敗時清空：留著上一筆的值會被當成這一筆的值讀，而那正是這個
+        // 畫面唯一的用途。
+        if (!result.success) {
+            clearInfoFields();
+            m_shell->showUI_ErrorMessageBox(
+                        QString("解析 log 失敗：%1").arg(failureReason(result)));
+            return;
+        }
+
+        // 一個欄位都沒找到仍然是 PASS（那是「這份 log 不是這個版面」，
+        // 不是錯誤）—— 畫面上一整排空欄位已經把事實說清楚，不跳訊息框。
+        applyInfo(result.data.value(QString("info")).toObject());
+    });
+}
+
+// 把解析結果填進欄位。
+//
+// 每一欄都是「有就填、沒有就空」：腳本保證回傳完整的結構，缺的欄位是空字串，
+// 所以這裡不需要為每一欄寫存在性判斷。
+void LogInfo::applyInfo(const QJsonObject &info)
+{
+    const QJsonObject pattern      = info.value(QString("pattern")).toObject();
+    const QJsonObject log          = info.value(QString("log")).toObject();
+    const QJsonObject device       = info.value(QString("device")).toObject();
+    const QJsonObject gitPattern   = info.value(QString("git_pattern")).toObject();
+    const QJsonObject gitLibC      = info.value(QString("git_common_lib_c")).toObject();
+    const QJsonObject gitLibCpp    = info.value(QString("git_common_lib_cpp")).toObject();
+
+    struct Pair
+    {
+        const QJsonObject *source;
+        const char        *key;
+        QLineEdit         *edit;
+    };
+
+    const Pair pairs[] = {
+        { &pattern,    "author",        m_widgets.patternAuthorEdit },
+        { &pattern,    "version",       m_widgets.patternVersionEdit },
+        { &log,        "execute_time",  m_widgets.logExecuteTimeEdit },
+        { &log,        "result",        m_widgets.logResultEdit },
+        { &device,     "name",          m_widgets.deviceNameEdit },
+        { &device,     "capacity",      m_widgets.deviceCapacityEdit },
+        { &device,     "version",       m_widgets.deviceVersionEdit },
+        { &device,     "model_number",  m_widgets.deviceModelNumberEdit },
+        { &device,     "serial_number", m_widgets.deviceSerialNumberEdit },
+        { &device,     "chip_id",       m_widgets.deviceChipIdEdit },
+        { &gitPattern, "name",          m_widgets.gitPatternNameEdit },
+        { &gitPattern, "branch",        m_widgets.gitPatternBranchEdit },
+        { &gitPattern, "sha",           m_widgets.gitPatternShaEdit },
+        { &gitLibC,    "name",          m_widgets.gitCommonLibCNameEdit },
+        { &gitLibC,    "branch",        m_widgets.gitCommonLibCBranchEdit },
+        { &gitLibC,    "sha",           m_widgets.gitCommonLibCShaEdit },
+        { &gitLibCpp,  "name",          m_widgets.gitCommonLibCppNameEdit },
+        { &gitLibCpp,  "branch",        m_widgets.gitCommonLibCppBranchEdit },
+        { &gitLibCpp,  "sha",           m_widgets.gitCommonLibCppShaEdit }
+    };
+
+    for (unsigned i = 0; i < sizeof(pairs) / sizeof(pairs[0]); ++i) {
+        if (!pairs[i].edit)
+            continue;
+
+        const QString value =
+                pairs[i].source->value(QString(pairs[i].key)).toString();
+        pairs[i].edit->setText(value);
+
+        // 值比欄位寬時游標停在尾端會只看得到後半截。移到開頭，看到的是
+        // 開頭那幾個字 —— SHA 與 Chip ID 都是前面那幾碼在認。
+        pairs[i].edit->setCursorPosition(0);
+        pairs[i].edit->setToolTip(value);
+    }
 }
 
 QList<LogInfo::FileEntry> LogInfo::parseFiles(const QJsonObject &data)
@@ -197,7 +306,13 @@ void LogInfo::clearInfoFields()
     };
 
     for (unsigned i = 0; i < sizeof(edits) / sizeof(edits[0]); ++i) {
-        if (edits[i])
-            edits[i]->clear();
+        if (!edits[i])
+            continue;
+
+        edits[i]->clear();
+
+        // tooltip 一併清掉。留著的話滑鼠停在空欄位上會冒出上一筆的值，
+        // 而那是這個畫面最不該發生的事。
+        edits[i]->setToolTip(QString());
     }
 }

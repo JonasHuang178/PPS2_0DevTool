@@ -6,7 +6,7 @@ PPS 2.0 開發輔助工具。框架與腳本執行管線已完成，底下三個
 |---|---|---|
 | **Single Building** | 從來源樹挑 `.cpp` 寫進暫存設定檔 | 4 支 |
 | **AI Analysis GitLab MR** | 取 Merge Request、送 AI 分析、產出 markdown 報告 | 6 支，外加 device 機制 |
-| **Log Info** | 列出來源路徑該層的 `.log`（解析內容與匯出的需求未定案） | 1 支 |
+| **Log Info** | 列出來源路徑該層的 `.log`、解析選到的那一份並顯示（匯出的需求未定案） | 2 支 |
 
 每個功能走同一條管線（請求／回應協定、處理中對話框、來源路徑掛勾），新增一個功能
 不必動外殼 —— 做法見 [`docs/contributing.md`](docs/contributing.md)。每個功能也都能
@@ -90,7 +90,7 @@ re-export。呼叫端一律寫 `from script_utils import <分組>`，兩種形�
 PPS2_0DevTool/
 ├── main.cpp                  啟動檢查、單一實例鎖、crash handler
 ├── pps2_0devtool.{h,cpp,ui}  應用程式外殼（含每個功能各自的來源路徑）
-├── LogInfo.{h,cpp}           功能：Log Info（解析內容與匯出的需求未定案）
+├── LogInfo.{h,cpp}           功能：Log Info（匯出的需求未定案）
 ├── SingleBuilding.{h,cpp}    功能：Single Building
 ├── AIAnalysisGitLabMR.{h,cpp}  功能：AI Analysis GitLab MR
 ├── json.{h,cpp}              設定檔讀取（只讀工具層級）
@@ -125,9 +125,14 @@ PPS2_0DevTool/
 │   ├── script_io.py          請求與回應的處理
 │   │
 │   ├── log_info/             入口腳本依「功能」分組
-│   │   ├── __init__.py       功能專屬：功能名稱與版號、挑選的副檔名
+│   │   ├── __init__.py       功能專屬：功能名稱與版號、挑選的副檔名、
+│   │   │                     log 版面的對應表（SECTION_FIELDS）與解析
 │   │   ├── README.md         FEATURE_VERSION 的變更記錄
-│   │   └── log_info_list_source.py              取得來源清單
+│   │   ├── log_info_list_source.py              取得來源清單
+│   │   ├── log_info_parse.py                    解析一份 log
+│   │   └── samples/          寫死內容的測試用 log（**暫定版面**）
+│   │       ├── sample_pass.log
+│   │       └── sample_fail.log
 │   │
 │   ├── single_building/
 │   │   ├── __init__.py       功能專屬：設定檔名、挑選的副檔名

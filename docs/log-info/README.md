@@ -2,8 +2,8 @@
 
 讀 log 檔案、把其中的 Pattern / Log / Device / Git 資訊顯示在畫面上。
 
-> **這個功能還沒做完。** 目前只有版面與來源清單 —— 解析 log 內容、
-> Export JSON 與 Export Jira Report 的需求尚未定案，兩個匯出鈕因此是停用的。
+> **這個功能還沒做完。** Export JSON 與 Export Jira Report 的需求尚未定案，
+> 兩個匯出鈕因此是停用的。
 
 ## 畫面
 
@@ -15,7 +15,63 @@
 | **Device Info** | Device Name、Capacity、Version、Model Number、Serial Number、Chip ID |
 | **Git Info** | Pattern / Common lib C / Common lib CPP 三個分頁，各有 Name、Branch、SHA |
 
-右側所有欄位都是唯讀的顯示欄位。
+右側所有欄位都是唯讀的顯示欄位。**在左邊清單點選一份 log，右側就填上那一份
+的內容**；這個功能沒有「執行」鈕，選取本身就是操作。用鍵盤上下鍵移動選取也一樣。
+
+值比欄位寬時（SHA、Chip ID）游標固定在開頭，完整內容在 tooltip 裡。
+
+## log 的版面
+
+解析認得的是這樣的段落與欄位：
+
+```
+[Pattern Info]
+Author          : Jonas Huang
+Version         : v1.4.2
+
+[Log Info]
+Execute Time    : 2026-12-05 14:32:07
+Result          : PASS
+
+[Device Info]
+Device Name     : PS5027-E27T
+Capacity        : 1024 GB
+Version         : EDFMB0.1
+Model Number    : SSD-E27T-1TB
+Serial Number   : 0123456789ABCDEF
+Chip ID         : 0x98 0x3C 0x98 0xB3 0x76 0xD7
+
+[Git Info - Pattern]
+Name            : pps2_pattern
+Branch          : release/2.0
+SHA             : 3f9a1c7d5e2b48a6c0d1e2f3a4b5c6d7e8f90123
+
+[Git Info - Common lib C]
+...
+
+[Git Info - Common lib CPP]
+...
+```
+
+> **這個版面是暫定的。** 它是為了讓畫面先跑起來而設計的，不是哪一支真實工具
+> 的輸出。換成真實格式時**只改 `scripts/log_info/__init__.py` 的
+> `SECTION_FIELDS`** —— 那張表是唯一描述版面的地方，解析的程式碼與 Qt 端
+> 都不必動。
+
+兩份寫死內容的測試用 log 在 `scripts/log_info/samples/`
+（`sample_pass.log` 與 `sample_fail.log`）。把來源路徑指到那個資料夾就能
+在畫面上試。
+
+解析規則刻意寬鬆，因為 log 是別的程式產生的：
+
+| | |
+|---|---|
+| 不認得的段落與鍵 | 略過，不是錯誤 |
+| 認得的段落裡缺的鍵 | 留空 |
+| 大小寫與對齊用的空白 | 不影響比對 |
+| 同一個鍵出現多次 | 後者覆蓋前者（log 通常是追加寫入的） |
+| 段落外的鍵值行 | 略過 —— 執行紀錄那幾百行不會被誤收 |
+| 無法以 UTF-8 解碼的位元組 | 以替代字元取代，不中止 |
 
 ## 來源路徑
 
@@ -41,6 +97,9 @@
 | 來源路徑不是一個目錄 | 腳本回 FAIL，跳錯誤訊息框，清單清空 |
 | 掃描失敗 | 清單清空 —— 保留失敗前的內容會讓使用者誤以為那是當前路徑的內容 |
 | 切換到這個分頁 | 重新掃描一次 |
+| 清單換掉（重新掃描） | 右側欄位清空 |
+| 選到的 log 一個欄位都解析不出來 | 成功，欄位全空，不跳訊息框（那是「不是這個版面」，不是錯誤） |
+| 解析失敗（檔案不存在等） | 欄位清空並跳錯誤訊息框 |
 
 ## 不開 Qt 怎麼跑
 
