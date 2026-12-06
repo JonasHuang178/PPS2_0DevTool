@@ -23,6 +23,7 @@
 |---|---|
 | [`confluence_rules_parse_demo.py`](confluence_rules_parse_demo.py) | 走 Confluence 頁面階層，把規則表格收成 `rules.json` |
 | [`log_analyze_confluence.py`](log_analyze_confluence.py) | 讀 `rules.json`，分析一份 log ← **要用的就是這支** |
+| [`report_summary.py`](report_summary.py) | 把分析出來的報告 JSON 讀成一段可以往別處貼的文字（見 4.5） |
 
 ### 查問題用的四支小腳本
 
@@ -373,6 +374,52 @@ AI 回的 `conds`（它選了哪幾個編號）**不寫進去**，那是過程�
 > **寫檔失敗不會讓整支失敗**（回傳值還是 `0`），只在 stderr 印一行 `⚠️`。
 > 報告已經印出來、分析也真的做完了，為了一個寫檔權限把結果丟掉不划算 —— 但
 > 看到那行 `⚠️` 就是檔案沒寫成，不要以為有。
+
+### 4.5 把報告讀成一段往別處貼的文字
+
+[`report_summary.py`](report_summary.py) 吃的是 4.4 那個報告 JSON，吐的是純文字：
+
+```bash
+python tools/log_analyze_confluence.py -o report.json mylog.log
+python tools/report_summary.py report.json
+python tools/report_summary.py report.json -o note.txt
+```
+
+```
+[Append Note]
+本測項是一個測試 device 是否正常運作的基本功能測試。
+
+- p1 的測試模式為 `debug mode`
+- 韌體版本是 1.4.2
+
+- CASE-001 測試案例失敗（p1）
+  根本原因：p1 這一支的測項條件比通則嚴，實際值差一個 LSB 就算失敗。
+  處理方式：先確認是不是量測誤差，再回報給 p1 的負責人。
+  判定依據：[ERROR] device not responding after 3 retries
+```
+
+和報告 JSON 裡那個 `report` 欄位的差別：那是給人在終端機上看的，有 `[關鍵訊息]`
+這種標頭、有筆數；這一支組的是**往別處貼的那一份**。兩者出自同一份資料。
+
+**所有文字都在設定區的樣板裡**，程式碼只負責塞值和決定哪幾行出現：
+
+| 要改的 | 樣板 |
+|---|---|
+| 最上面那一行 | `OPENING = "[Append Note]"` |
+| 測項說明 | `NOTE_SENTENCE = "{note}"`（原文照用） |
+| 關鍵訊息每一條 | `EXTRACT_ITEM = "- {text}"`，想編號就 `"{index}. {text}"` |
+| 案例那幾行 | `VERDICT_NAME`／`VERDICT_CAUSE`／`VERDICT_ACTION`／`VERDICT_EVIDENCE` |
+| 一句一行 vs 一整段 | `SENTENCE_JOIN`、`PARAGRAPHS` |
+
+任何一個樣板設成 `""` 就那一行整個不出現。欄位是空的那一行也不會出現 —— 不會留下
+`根本原因：` 這種只有標籤的殘行。
+
+> **標點照資料自己的，樣板不補。** 現在每個樣板都以 `{佔位字串}` 結尾，值後面沒
+> 東西了，補句號會變成兩個。只有把樣板改成「根本原因是`{root_cause}`。」這種
+> 「值在中間」的寫法，才要把 `STRIP_TAIL_MARKS` 設成 `True`。
+
+餵錯檔案會被擋下來 —— `rules.json` 裡也有一個叫 `extracts` 的鍵，不擋的話會安靜地
+輸出「沒有抓到關鍵訊息」，而那句話讀起來完全合理。
 
 ---
 

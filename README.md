@@ -125,6 +125,7 @@ PPS2_0DevTool/
 │   ├── rules.json            收集的結果（**不納入版本控制**，每次重跑重生）
 │   │
 │   ├── log_analyze_confluence.py  讀 rules.json 分析 log ← 規則在 Confluence 上
+│   ├── report_summary.py     把報告 JSON 讀成一段往別處貼的文字
 │   ├── log_analyze.py        規則寫死在腳本裡的原版
 │   ├── log_analyze_strict.py ＋第 1 招（值必須出自 log）＋第 2 招（查表填欄位）
 │   ├── log_analyze_locked.py ＋第 4 招（句子也由程式組）
