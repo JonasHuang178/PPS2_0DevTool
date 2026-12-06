@@ -63,8 +63,8 @@ cases 的**順序就是優先順序**（SINGLE_VERDICT 開著時，好幾個案�
 只為了留紀錄，不進 prompt、不影響任何判定。認不得的鍵一律略過，所以收集腳本以後再
 加別的純紀錄欄（CASE_OPTIONAL_FIELDS），這支不用跟著改。
 
-"notes" 是 Confluence 上「測試說明」那一段（階層最後一層才寫），**會印在 summary 的
-[測試說明] 區塊**，但同樣不進 prompt、不參與判定。沒有這一段就整個區塊不出現。
+"notes" 是 Confluence 上「測項說明」那一段（階層最後一層才寫），**會印在 summary 的
+[測項說明] 區塊**，但同樣不進 prompt、不參與判定。沒有這一段就整個區塊不出現。
 
 其餘的設計說明見 log_analyze_locked.py 的檔頭，兩支完全相同。
 """
@@ -422,10 +422,10 @@ SUMMARY_TEMPLATE = """{title}（{log_name}）
 [判定案例] {verdict_count} 筆
 {verdict}"""
 
-# Confluence 上「測試說明」那一段。一份就印一份，沒有就整個區塊不出現 ——
+# Confluence 上「測項說明」那一段。一份就印一份，沒有就整個區塊不出現 ——
 # 空標題比沒標題更讓人以為漏了東西。
 SUMMARY_NOTE_BLOCK = """
-[測試說明]
+[測項說明]
 {notes}
 """
 
@@ -736,7 +736,7 @@ def rules_text_from_json(data, where):
     if not cases:
         raise ValueError("%s 裡一個案例都沒有" % where)
 
-    # 測試說明：只為了印在最後的報告上，不進 prompt、不參與任何判定，所以沒有
+    # 測項說明：只為了印在最後的報告上，不進 prompt、不參與任何判定，所以沒有
     # 就是沒有，不算錯 —— 中間層的頁面本來就不會寫它。
     notes = data.get("notes")
     if not isinstance(notes, list):
@@ -771,7 +771,7 @@ RULE_BY_ITEM = {}
 ITEM_NAMES = []
 CASE_TABLE = {}
 RULES_SOURCE = ""          # summary 與 stderr 都會印，免得悄悄用了舊規則
-NOTES = []                 # Confluence 上「測試說明」那一段，只印在報告上
+NOTES = []                 # Confluence 上「測項說明」那一段，只印在報告上
 
 
 def apply_rules(extracts_text, cases_text, source, notes=None):
@@ -1191,7 +1191,7 @@ def _fill(template, where, **values):
 
 
 def render_notes():
-    """把 NOTES 排成 summary 裡的「測試說明」區塊。沒有說明就回空字串。
+    """把 NOTES 排成 summary 裡的「測項說明」區塊。沒有說明就回空字串。
 
     回空字串而不是「（無）」：這一段是 Confluence 上寫給人看的補充，沒寫很正常，
     印一個空標題反而像漏了東西。

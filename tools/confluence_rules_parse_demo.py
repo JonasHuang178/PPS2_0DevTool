@@ -57,7 +57,7 @@ stdout）、2 路徑層數不對或走不到（什麼都沒產）。
 
 頁面長相（一頁，兩個區段，每個區段下面一張表）：
 
-    - 測試說明
+    - 測項說明
     本測項是一個測試 device 是否正常運作的基本功能測試。
 
     - 關鍵資訊
@@ -66,7 +66,7 @@ stdout）、2 路徑層數不對或走不到（什麼都沒產）。
     - 案例清單
     | 編號 | 案例名稱 | 判定條件 | 根本原因 | 處理方式 | JIRA 連結 |
 
-「測試說明」後面接的是**文字不是表格**，只有階層最後一層（實際測項那一頁）會
+「測項說明」後面接的是**文字不是表格**，只有階層最後一層（實際測項那一頁）會
 寫它。它不參與分析，收下來只為了印在最後的報告上。
 
 區段標題只認 SECTION_EXTRACTS／SECTION_CASES 這兩個字串，**沒有別名**，但用什麼
@@ -214,7 +214,7 @@ SECTION_CASES = "案例清單"
 #
 # 只有階層最後一層（p1、p2、p3 這種實際測項的頁面）會寫它；中間層沒寫不算錯，就
 # 只是沒有。一條路徑上有好幾頁都寫了的話，**深的那一頁贏**（和規則同一個道理）。
-SECTION_NOTE = "測試說明"
+SECTION_NOTE = "測項說明"
 
 # 表格的欄位名稱。頁面上欄位的**順序可以不一樣**、也可以多出沒用到的欄
 # （備註之類），腳本是照標頭的名稱對欄的。
@@ -457,7 +457,7 @@ def table_after(tables, texts, name, problems):
 def text_after(texts, tables, name):
     """找「文字就是 name 的那一行之後的那段文字」。沒有那一行回 ""。
 
-    到**下一個區段標題或第一張表**為止，哪個先到算哪個 —— 否則「測試說明」會把
+    到**下一個區段標題或第一張表**為止，哪個先到算哪個 —— 否則「測項說明」會把
     後面「關鍵資訊」那一行也一起吃進來。
 
     找不到不算錯，所以不收 problems：中間層的頁面本來就不會寫這一段。
@@ -1039,7 +1039,7 @@ def collect(pages, paths, problems):
             if put(cases, by_case, case["id"], case, where, "案例"):
                 kept_cases += 1
 
-        # 測試說明：**同一支上深的覆蓋淺的，不同支各留一份**。
+        # 測項說明：**同一支上深的覆蓋淺的，不同支各留一份**。
         #
         # 規則是「誰的路徑是誰的前綴」—— v1.0 / ssd / feat 寫了一段、它底下的 p1
         # 也寫了，那是同一個測項被講得更細，深的贏；但 p1 和 p2 互不為前綴，是兩
@@ -1048,7 +1048,7 @@ def collect(pages, paths, problems):
         if result["note"]:
             for one in [x for x in notes
                         if where.startswith(x["source"]["path"] + " / ")]:
-                overrides.append("測試說明：%s 覆蓋了 %s"
+                overrides.append("測項說明：%s 覆蓋了 %s"
                                  % (where, one["source"]["path"]))
                 notes.remove(one)
             notes.append({"text": result["note"], "source": source})
@@ -1529,12 +1529,12 @@ def main():
              sum(len(one["conds"]) for one in result["extracts"])),
           file=sys.stderr)
     print("案例     : %d 個" % len(result["cases"]), file=sys.stderr)
-    print("測試說明 : %d 份" % len(result["notes"]), file=sys.stderr)
+    print("測項說明 : %d 份" % len(result["notes"]), file=sys.stderr)
 
     for one in rules_pages:
         print("  %-28s 關鍵訊息 %d、案例 %d%s"
               % (one["path"], one["extracts"], one["cases"],
-                 "、測試說明" if one.get("note") else ""), file=sys.stderr)
+                 "、測項說明" if one.get("note") else ""), file=sys.stderr)
 
     for one in result["notes"]:
         # 說明可能是好幾段，摘要只印第一行 —— 完整的在 JSON 裡。
