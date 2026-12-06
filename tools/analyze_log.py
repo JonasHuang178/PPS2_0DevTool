@@ -1,54 +1,63 @@
 #!/usr/bin/env python3
-"""log_analyze_locked.py 的 Confluence 版：規則從 JSON 來，不寫在這個檔裡。
+"""依照 Confluence 上定義的規則分析一份 log，輸出關鍵訊息與案例判定。
 
-和 log_analyze_locked.py 的差別**只有規則從哪裡來**，其餘一模一樣（同樣的四招
-檢查、同樣的 prompt、同樣的 summary、同樣的輸出 JSON 形狀）：
+規則不寫在這個檔案裡，而是讀 collect_rules_from_confluence.py 收下來的 JSON，
+動態組出關鍵訊息規則與案例清單。一次 AI 呼叫同時完成兩件事：
 
-    log_analyze_locked.py       EXTRACTS／CASES 寫死在檔案裡
-    log_analyze_confluence.py   讀 tools/confluence_rules_parse_demo.py 產生的
-                                JSON，動態組出 EXTRACTS／CASES   ← 這一支
+    1. 依照關鍵訊息規則，在 log 裡找出指定的值。
+    2. 依照案例清單，判定這份 log 命中哪一個案例。
+
+用法：
 
     # 讀現成的規則（上一次收下來的那份），分析設定區的 LOG_FILENAME
-    python tools/log_analyze_confluence.py
+    python tools/analyze_log.py
 
-    # 指定 log（相對於你下指令的位置）
-    python tools/log_analyze_confluence.py mylog.log
-    python tools/log_analyze_confluence.py ~/logs/run42.log
+    # 指定 log（相對於下指令的位置）
+    python tools/analyze_log.py mylog.log
+    python tools/analyze_log.py ~/logs/run42.log
 
     # 先去 Confluence 收規則（覆寫 RULES_JSON），再分析
-    python tools/log_analyze_confluence.py --paths "v1.0, ssd, feat, p1"
-    python tools/log_analyze_confluence.py --paths "v1.0, ssd, feat, p1" mylog.log
-    python tools/log_analyze_confluence.py --paths "v1.0, ssd" --paths "v2.0, sd"
-    python tools/log_analyze_confluence.py --paths "v1.0" --demo mylog.log
+    python tools/analyze_log.py --paths "v1.0, ssd, feat, p1"
+    python tools/analyze_log.py --paths "v1.0, ssd, feat, p1" mylog.log
+    python tools/analyze_log.py --paths "v1.0, ssd" --paths "v2.0, sd"
+    python tools/analyze_log.py --paths "v1.0" --demo mylog.log
 
-    # 臨時讀別的規則檔，不去連線、不動 RULES_JSON
-    python tools/log_analyze_confluence.py --rules other_rules.json mylog.log
+    # 臨時讀別的規則檔，不連線、不動 RULES_JSON
+    python tools/analyze_log.py --rules other_rules.json mylog.log
 
     # 報告除了印在畫面上，也寫成一個 JSON 檔
-    python tools/log_analyze_confluence.py -o report.json mylog.log
+    python tools/analyze_log.py -o report.json mylog.log
 
---paths 是**轉交**給 confluence_rules_parse_demo.py 的，路徑的寫法、層數檢查
-（PATH_DEPTH）、走不到怎麼辦（STRICT_PATHS）全由那一支決定 —— 這裡只多做一件
-事：它回 2（什麼都沒收到）時就不分析。少收一頁的規則拿去跑分析不會報錯，只會
-得到一個安靜的錯答案。
+--paths 會轉交給 collect_rules_from_confluence.py：路徑的寫法、層數檢查
+（PATH_DEPTH）、走不到時的處置（STRICT_PATHS）都由那一支決定。這裡只多做一件
+事 —— 收集腳本回 2（什麼都沒產出）時就不分析。少收一頁的規則拿去分析不會報錯，
+只會得到一個看不出異常的錯答案。
 
-不給 --paths 就完全不連線，讀 RULES_JSON 那個檔而已。
+不給 --paths 就完全不連線，只讀 RULES_JSON 指到的檔案。
 
-做法是 **JSON → 規則文字 → 原本那套解析**，不是「JSON 直接變資料結構」。繞這一圈
-是故意的：
 
-  * 那段文字就是送給 AI 的 prompt 本體。規則既要給 AI 看、又要給程式查樣板，
-    locked.py 的設計是「同一份文字兩邊共用」，拆成兩條路就會開始各自飄。
-  * 編號連續、條件與輸出配得起來、項目名稱不重複…… 這些檢查全都寫在那套解析裡，
-    而且是跑過的。走同一條路，Confluence 上的規則就享有同樣的把關。
-  * 來回一致可以驗：JSON 組出的文字解析回來，必須和 JSON 說的一模一樣。
+規則的處理方式
+--------------
 
-讀不到 JSON 時（檔案不存在、壞掉、空的）**退回這個檔裡的內建規則**，並在 stderr
-與 summary 裡大聲標明。理由：這支工具的使用者是測試人員，分析整個停擺的成本比
-用到舊規則高；真正要防的是「悄悄用了舊規則」，所以標明就夠了。要改成直接失敗把
-ON_MISSING_RULES 設成 "fail"。
+流程是「JSON → 規則文字 → 解析」，而不是「JSON 直接轉成資料結構」。多繞這一圈
+的原因有三個：
 
-JSON 的形狀（confluence_rules_parse_demo.py 的輸出）：
+  * 那段規則文字就是送給 AI 的 prompt 本體。規則既要給 AI 看、又要給程式查句子
+    樣板，兩邊共用同一份文字才不會各自飄移。
+  * 編號是否連續、條件與輸出是否配得起來、項目名稱是否重複，這些檢查都寫在解析
+    裡。走同一條路，Confluence 上的規則就享有同樣的把關。
+  * 來回一致可以驗證：JSON 組出的文字解析回來，必須和 JSON 說的一致。
+
+讀不到 JSON 時（檔案不存在、格式壞掉、沒有任何規則）會退回這個檔案裡的內建規則，
+並在 stderr 與報告裡標明。使用者是測試人員，分析整個停擺的成本比用到舊規則高；
+要防的是「無聲地用了舊規則」，標明即可。要改成直接失敗，把 ON_MISSING_RULES
+設成 "fail"。
+
+
+輸入的規則 JSON
+---------------
+
+collect_rules_from_confluence.py 的輸出：
 
     {
       "extracts": [{"id", "item", "how", "what", "multiple",
@@ -59,18 +68,22 @@ JSON 的形狀（confluence_rules_parse_demo.py 的輸出）：
       "notes":    [{"text", "source"}]
     }
 
-cases 的**順序就是優先順序**（SINGLE_VERDICT 開著時，好幾個案例都成立要挑先定義
-的那一個），所以 JSON 裡的順序會原樣保留。
+cases 的順序就是優先順序（SINGLE_VERDICT 開著時，好幾個案例都成立要挑先定義的
+那一個），所以 JSON 裡的順序會原樣保留。
 
-"jira" 這一段**這支不讀** —— 它是 Confluence 上「JIRA 連結」那一欄的值，收進 JSON
-只為了留紀錄，不進 prompt、不影響任何判定。認不得的鍵一律略過，所以收集腳本以後再
-加別的純紀錄欄（CASE_OPTIONAL_FIELDS），這支不用跟著改。
+"jira" 不會被讀取。它是 Confluence 上「JIRA 連結」那一欄的值，收進 JSON 只為了
+留紀錄，不進 prompt、不影響判定。認不得的鍵一律略過，因此收集腳本日後再增加純
+紀錄欄（CASE_OPTIONAL_FIELDS），本程式不必跟著改。
 
-"notes" 是 Confluence 上「測項說明」那一段（階層最後一層才寫），**會印在 summary 的
-[測項說明] 區塊**，但同樣不進 prompt、不參與判定。沒有這一段就整個區塊不出現。
+"notes" 是 Confluence 上「測項說明」那一段（只有階層最後一層會寫），會印在報告
+的 [測項說明] 區塊，但同樣不進 prompt、不參與判定。沒有這一段就整個區塊不出現。
 
-輸出：**stdout 只有給人看的那段報告**。要同時留一份檔案就給 -o（或把設定區的
-REPORT_JSON 填起來），寫出來的 JSON 長這樣：
+
+輸出
+----
+
+stdout 只有給人看的那段報告。要同時留一份檔案就給 -o（或填設定區的
+REPORT_JSON），寫出來的 JSON 形狀：
 
     {
       "title", "log", "rules_source",
@@ -81,11 +94,26 @@ REPORT_JSON 填起來），寫出來的 JSON 長這樣：
       "report":   "整段報告原文，和 stdout 印出來的逐字相同"
     }
 
-同一份東西放兩種形狀是故意的：人要整段排版好的字，程式要欄位，而兩者都出自同一次
-分析，不會對不起來。AI 回的 conds（它選了哪幾個編號）**不寫進去** —— 那是過程，
-不是報告的內容。寫檔失敗不讓整支失敗，只在 stderr 大聲講：報告已經印出來了。
+同時放兩種形狀是刻意的：人要整段排版好的文字，程式要欄位，而兩者出自同一次分析，
+不會對不起來。AI 回的 conds（它選了哪幾個編號）不寫進去 —— 那是過程，不是報告的
+內容。寫檔失敗不會讓整支失敗，只在 stderr 標明，因為報告已經印出來了。
 
-其餘的設計說明見 log_analyze_locked.py 的檔頭，兩支完全相同。
+
+AI 回覆的把關
+-------------
+
+能用程式決定的事就不交給 AI，共四層：
+
+  1. 值的來源檢查：AI 回的 value 必須真的出現在 log 裡，evidence 必須是 log 的
+     完整一行。憑空捏造的值當場擋下、觸發重問。
+  2. 案例欄位查表：case_name、root_cause、action 不由 AI 回，由程式拿 case_id
+     去案例清單查表填入。AI 只負責挑編號。
+  3. 筆數限制：SINGLE_VERDICT 開著時 verdict 只接受一筆，超過就擋下、觸發重問。
+  4. 句子組裝：extracts 的 text 不由 AI 回，AI 只回「哪幾條輸出條件成立」的編號，
+     程式拿編號去查該規則的句子樣板，自己把值填進去組出句子。
+
+剩下的風險只有一種：AI 選錯編號，於是得到一句格式完美但判斷不對的話。那本來就是
+要 AI 做的判斷，程式驗不了。
 """
 
 import argparse
@@ -95,7 +123,7 @@ import subprocess
 import sys
 
 # ===========================================================================
-# 設定區：以下都寫死，請改成你自己的值
+# 設定區：以下都寫死，部署前請改成實際的值
 # ===========================================================================
 
 AI_CONNECTION = "openai:https://ai.example.com/api/external/v1/chat:PUT_YOUR_SHARE_CODE_HERE"
@@ -109,7 +137,7 @@ LOG_FILENAME = "test.log"
 
 # 規則 JSON 寫在哪、從哪讀，相對於這個檔案所在的資料夾（tools/）。**寫死**。
 #
-# 預設值和 confluence_rules_parse_demo.py 的 OUTPUT_JSON 是同一個地方，所以
+# 預設值和 collect_rules_from_confluence.py 的 OUTPUT_JSON 是同一個地方，所以
 # 兩支接得上，不用各自改。
 #
 #   不給 --paths  →  直接讀這個檔（規則是上一次收下來的）
@@ -122,7 +150,7 @@ RULES_JSON = "rules.json"
 #
 # 寫死的相對路徑是相對於這個檔案所在的資料夾（tools/），和 RULES_JSON 一致 ——
 # 寫死的設定要「從哪裡跑都一樣」，不然換個目錄跑就多出一個檔，兩個看起來都成功。
-# 命令列的 -o 優先，而且照一般習慣相對於你下指令的位置。
+# 命令列的 -o 優先，而且照一般習慣相對於執行時的工作目錄。
 #
 # 檔案裡同時放兩份東西（見 build_report_json）：
 #   "report"   給人看的報告原文，和 stdout 印出來的逐字相同
@@ -139,7 +167,7 @@ REPORT_JSON = ""
 # SPACE_KEY、PATH_DEPTH、STRICT_PATHS 一整組，在這裡再放一份，兩邊遲早會不一樣，
 # 而「規則少收了一頁」是不會報錯的 —— 分析照跑，只是答案悄悄變了。要寫死路徑就
 # 寫在那一支的 PATHS 裡，這裡不給 --paths 的時候也就不會去連線。
-COLLECTOR = "confluence_rules_parse_demo.py"
+COLLECTOR = "collect_rules_from_confluence.py"
 
 # 讀不到 JSON（不存在、壞掉、空的、沒有任何規則）時怎麼辦。
 #   "fallback"  退回這個檔裡的 FALLBACK_EXTRACTS／FALLBACK_CASES，並大聲標明
@@ -159,7 +187,7 @@ STRICT_KEYS = True
 # 設成 False 會回到「符合幾個案例就回幾筆」，prompt 與檢查都會跟著換。
 SINGLE_VERDICT = True
 
-# --- 第 1 招 ---------------------------------------------------------------
+# --- 值的來源檢查 ---------------------------------------------------------
 
 CHECK_VALUE_IN_LOG = True
 CHECK_EVIDENCE_IS_LINE = True
@@ -167,7 +195,7 @@ CHECK_EVIDENCE_IS_LINE = True
 # 比對時把連續空白視為一個空白。log 裡打了兩個空白、AI 回一個，不該算幻覺。
 COLLAPSE_WHITESPACE_WHEN_CHECKING = True
 
-# --- 第 2 招 ---------------------------------------------------------------
+# --- 案例欄位查表 ---------------------------------------------------------
 
 CHECK_ITEM_NAME = True
 
@@ -221,7 +249,7 @@ VALUE_PLACEHOLDER = "<取到的內容>"
 VALUE_PLACEHOLDER_INDEXED = "<取到的內容%d>"
 
 # value 回陣列時，最終輸出的 value 用這個把各段接起來 —— 輸出的 JSON 形狀不變
-# （value 永遠是字串）。第 1 招的比對則是各段分開拿去跟 log 對，不是對接好的字串。
+# （value 永遠是字串）。來源檢查則是各段分開拿去跟 log 對，不是對接好的字串。
 MULTI_VALUE_JOIN = "、"
 
 # ===========================================================================
@@ -245,7 +273,7 @@ MULTI_VALUE_JOIN = "、"
 #
 # 編號 0 是保留給「所有條件都不成立」的，所以輸出清單一定要有 0，輸出條件裡則
 # 不可以出現 0。好處是一條規則可能講出來的每一句話都排在同一個區塊裡，照編號
-# 一眼看完 —— 在這一支裡這些句子就是最終輸出，看得清楚比什麼都重要。
+# 一眼看完 —— 這些句子就是最終輸出，看得清楚比什麼都重要。
 # 代價是編號要自己維護：中間插一條、刪一條都要把兩份清單一起改。所以載入時會
 # 檢查編號配不配得起來（缺號、重號、跳號、多一句沒有條件的都會擋下），但**編號
 # 擺錯位置（該配 1 卻寫成 2）程式驗不出來** —— 那是語意，只有人看得出來。
@@ -311,7 +339,7 @@ FALLBACK_EXTRACTS = """
 
 # ===========================================================================
 # 案例說明。「案例名稱」、「根本原因」、「處理方式」三欄會被解析進 CASE_TABLE，
-# 最終輸出直接用這裡的原文，AI 不經手（第 2 招）。
+# 最終輸出直接用這裡的原文，AI 不經手。
 #
 # SINGLE_VERDICT 開著時，**這份清單的順序就是優先順序** —— 一份 log 同時踩到
 # 好幾個案例（例如既有 Test Case Fail 又有 timed out）時，AI 要挑先定義的那一個。
@@ -431,7 +459,7 @@ OUTPUT_EXAMPLE = """{
 #
 # 要改版面、改措辭、改要顯示哪些欄位，**只改下面這幾個字串就好**，
 # render_summary() 不用動。大括號 {xxx} 是佔位字串，會被換成實際內容；
-# 要印出大括號本身請寫成 {{ 與 }}。打錯佔位字串不會壞掉，會直接告訴你
+# 要印出大括號本身請寫成 {{ 與 }}。打錯佔位字串不會壞掉，錯誤訊息會指出
 # 哪個樣板錯、可用的有哪些。
 #
 # 每個樣板可以用的佔位字串：
@@ -675,8 +703,8 @@ def _parse_case_table():
 # ---------------------------------------------------------------------------
 # JSON → 規則文字
 #
-# 組出來的文字就是 locked.py 的 EXTRACTS／CASES 格式，所以下面那套解析、檢查與
-# 樣板查找一個字都不用改。欄位對照見檔頭。
+# 組出來的文字就是本檔案內建規則（EXTRACTS／CASES）用的同一種格式，因此解析、
+# 檢查與樣板查找都共用同一套程式碼。欄位對照見檔頭。
 # ---------------------------------------------------------------------------
 
 # JSON 的鍵 → 規則文字的欄位名稱。順序就是寫出來的順序。
@@ -811,8 +839,8 @@ NOTES = []                 # Confluence 上「測項說明」那一段，只印�
 def apply_rules(extracts_text, cases_text, source, notes=None):
     """把一組規則文字設成現行規則，並重算所有衍生的東西。
 
-    解析失敗就原樣往外拋，呼叫端決定要退回內建還是整個失敗 —— 這一支不做那個
-    決定，所以同一份程式兩種策略都走得通。
+    解析失敗就原樣往外拋，由呼叫端決定要退回內建規則還是整個失敗 —— 這個函式
+    不做那個決定，所以兩種策略都走得通。
     """
     global EXTRACTS, CASES, EXTRACT_RULES, RULE_BY_ITEM, ITEM_NAMES
     global CASE_TABLE, RULES_SOURCE, NOTES
@@ -870,7 +898,7 @@ def collect_rules(paths, demo=False):
       * 它的回傳值已經分三級（0 正常／1 有格式問題但照產／2 什麼都沒產），
         正好是這裡要的判斷依據。
 
-    stdout／stderr 都直接繼承，所以收集過程你是即時看到的，和單獨跑那一支一樣。
+    stdout／stderr 都直接繼承，所以收集過程會即時顯示，和單獨執行收集腳本一樣。
     """
     script = os.path.join(_HERE, COLLECTOR)
     if not os.path.isfile(script):
@@ -1031,7 +1059,7 @@ def _check_objects(rows, keys, key):
 
 
 # ---------------------------------------------------------------------------
-# 第 1 招：值必須出自 log
+# 值的來源檢查：值必須出自 log
 # ---------------------------------------------------------------------------
 
 def _collapse(text):
@@ -1079,7 +1107,7 @@ def _check_values_come_from_log(data, log_text):
 
 
 # ---------------------------------------------------------------------------
-# 第 2 招：照抄的欄位改由程式查表填
+# 案例欄位：由程式查表填入，不由 AI 回
 # ---------------------------------------------------------------------------
 
 def _check_verdict_count(data):
@@ -1131,7 +1159,7 @@ def _fill_case(row):
 
 
 # ---------------------------------------------------------------------------
-# 第 4 招：句子由程式用樣板組
+# 句子組裝：由程式用樣板組，AI 只回編號
 # ---------------------------------------------------------------------------
 
 def _value_parts(value):
@@ -1251,7 +1279,7 @@ def render_notes():
 def render_summary(data, log_name=""):
     """把 parse 後的 data 組成給人看的 summary 字串。
 
-    這支只負責把資料塞進樣板，所有文字都在上面的 SUMMARY_* 常數裡。
+    這個函式只負責把資料塞進樣板，所有文字都在上面的 SUMMARY_* 常數裡。
     """
     lines = [
         _fill(SUMMARY_EXTRACT_LINE, "SUMMARY_EXTRACT_LINE",
@@ -1284,7 +1312,7 @@ def render_summary(data, log_name=""):
 def make_parser(log_text):
     """回一支 parse 給 ask() 用。包成閉包是因為檢查需要 log 原文。
 
-    所有檢查都必須在這支 parse 裡面，失敗才吃得到 ask() 的重問；
+    所有檢查都必須在這個 parse 裡面，失敗才吃得到 ask() 的重問；
     搬到 ask() 回來之後做，重問永遠觸發不到（見 ai_utils.as_json 的註解）。
     """
 
@@ -1298,20 +1326,20 @@ def make_parser(log_text):
         # 二、verdict 的筆數
         _check_verdict_count(data)
 
-        # 三、第 2 招的查表驗證
+        # 三、案例編號的查表驗證
         _check_names_are_defined(data)
 
-        # 四、第 1 招的來源驗證
+        # 四、值的來源驗證
         _check_values_come_from_log(data, log_text)
 
-        # 五、第 4 招：用樣板組句子（編號不合法會在這裡擋下）
+        # 五、用樣板組句子（編號不合法會在這裡擋下）
         #     一筆的 conds 有幾個編號就展開成幾筆。
         rendered = []
         for index, row in enumerate(data["extracts"]):
             rendered.extend(_render_rows(row, index))
         data["extracts"] = rendered
 
-        # 六、第 2 招的查表填值
+        # 六、案例欄位查表填入
         data["verdict"] = [_fill_case(row) for row in data["verdict"]]
         return data
 
@@ -1325,9 +1353,9 @@ def make_parser(log_text):
 def report_output_path(from_argv):
     """決定報告 JSON 寫到哪裡。回空字串表示不寫。
 
-    命令列的 -o 優先，而且照一般習慣相對於你下指令的位置（argparse 拿到的就是
+    命令列的 -o 優先，而且照一般習慣相對於執行時的工作目錄（argparse 拿到的就是
     原樣，不動它）。沒給 -o 才看設定區的 REPORT_JSON，而那個的相對路徑是相對於
-    這支腳本所在的資料夾 —— 和 RULES_JSON 同一個規則。
+    本腳本所在的資料夾 —— 和 RULES_JSON 同一個規則。
     """
     if from_argv:
         return from_argv
@@ -1402,7 +1430,7 @@ def main():
         description="讀 Confluence 收下來的規則 JSON，分析一份 log",
         epilog='例：%(prog)s --paths "v1.0, ssd, feat, p1" mylog.log')
     parser.add_argument("log", nargs="?", metavar="log 路徑",
-                        help="要分析的 log（相對於你下指令的位置）；"
+                        help="要分析的 log（相對於執行時的工作目錄）；"
                              "不給就用設定區的 LOG_FILENAME")
     parser.add_argument("--paths", action="append", metavar="路徑",
                         help="頁面階層的路徑，逗號分隔，例如 "
@@ -1413,7 +1441,7 @@ def main():
     parser.add_argument("--demo", action="store_true",
                         help="--paths 時用收集腳本的內建假樹，不連線")
     parser.add_argument("-o", "--out", metavar="JSON",
-                        help="把報告也寫成這個 JSON 檔（相對於你下指令的位置）；"
+                        help="把報告也寫成這個 JSON 檔（相對於執行時的工作目錄）；"
                              "不給就看設定區的 REPORT_JSON，那個也空的就只印在畫面上")
     args = parser.parse_args()
 
@@ -1444,7 +1472,7 @@ def main():
     else:
         load_rules(args.rules or RULES_JSON)
 
-    # log 的路徑照一般命令列習慣，相對於你下指令的位置；設定區的 LOG_FILENAME
+    # log 的路徑照一般命令列習慣，相對於執行時的工作目錄；設定區的 LOG_FILENAME
     # 則相對於 tools/，和 RULES_JSON 一致。
     if args.log:
         log_path = os.path.abspath(args.log)
@@ -1507,7 +1535,7 @@ def main():
         print("summary 樣板有問題：%s" % exc, file=sys.stderr)
         return 1
 
-    # 先印再寫。報告是這支的主產出，不能因為寫檔那一步出事就看不到。
+    # 先印再寫。報告是主產出，不能因為寫檔那一步出事就看不到。
     print(report)
 
     out_path = report_output_path(args.out)

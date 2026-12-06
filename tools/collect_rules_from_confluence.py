@@ -1,24 +1,24 @@
 #!/usr/bin/env python3
-"""把 Confluence 規則頁的表格收集成一份 JSON 的最小可執行範例。
+"""把 Confluence 規則頁上的表格收集成一份 JSON。
 
-它不分析 log、不問 AI，只做兩件事：照**頁面階層的路徑**找到起點、把那一支
-底下所有規則頁的表格收成一個大集合，然後寫出 JSON。
+本程式不分析 log、不呼叫 AI，只做兩件事：照頁面階層的路徑找到起點，把那一支
+底下所有規則頁的表格收成一個集合，然後寫出 JSON。
 
     # 從 ROOT_PAGE 一路往下收完，不挑 —— 不帶參數就是這個
-    python tools/confluence_rules_parse_demo.py            # 寫到 OUTPUT_JSON
-    python tools/confluence_rules_parse_demo.py -o out.json   # 改寫到別的檔
-    python tools/confluence_rules_parse_demo.py --demo --all
+    python tools/collect_rules_from_confluence.py            # 寫到 OUTPUT_JSON
+    python tools/collect_rules_from_confluence.py -o out.json   # 改寫到別的檔
+    python tools/collect_rules_from_confluence.py --demo --all
 
     # 只收某一支：用階層路徑（命令列優先於設定區的 PATHS）
-    python tools/confluence_rules_parse_demo.py "v1.0, ssd, feat, p1"
-    python tools/confluence_rules_parse_demo.py "v1.0, ssd, feat"      # p1 + p2
-    python tools/confluence_rules_parse_demo.py "v1.0"                 # 整個 v1.0
-    python tools/confluence_rules_parse_demo.py "v1.0, ssd" "v2.0, sd" # 兩支一起收
+    python tools/collect_rules_from_confluence.py "v1.0, ssd, feat, p1"
+    python tools/collect_rules_from_confluence.py "v1.0, ssd, feat"      # p1 + p2
+    python tools/collect_rules_from_confluence.py "v1.0"                 # 整個 v1.0
+    python tools/collect_rules_from_confluence.py "v1.0, ssd" "v2.0, sd" # 兩支一起收
 
-    python tools/confluence_rules_parse_demo.py --demo "v1.0"   # 內建假樹，不連線
-    python tools/confluence_rules_parse_demo.py --file page.xml  # 單頁，存下來的 storage
-    python tools/confluence_rules_parse_demo.py --page 123456    # 單頁，用 id
-    python tools/confluence_rules_parse_demo.py "v1.0" -o rules.json
+    python tools/collect_rules_from_confluence.py --demo "v1.0"   # 內建假樹，不連線
+    python tools/collect_rules_from_confluence.py --file page.xml  # 單頁，存下來的 storage
+    python tools/collect_rules_from_confluence.py --page 123456    # 單頁，用 id
+    python tools/collect_rules_from_confluence.py "v1.0" -o rules.json
 
 PATHS 有填就收那幾支，清空（或下 --all）就從 ROOT_PAGE 一路往下全收。
 
@@ -28,7 +28,7 @@ PATH_DEPTH 規定每一條路徑必須是幾層（預設 4，也就是 "v1.0, ss
 跑分析只會得到安靜的錯答案。
 
 JSON 寫到設定區的 OUTPUT_JSON（預設 tools/rules.json，正好是
-log_analyze_confluence.py 的 RULES_JSON 預設值）；命令列的 -o 優先，
+analyze_log.py 的 RULES_JSON 預設值）；命令列的 -o 優先，
 OUTPUT_JSON 清空就回到印在 stdout。
 
 回傳值：0 全部正常、1 有格式問題但 JSON 照產（或寫不進檔案、已改走
@@ -52,8 +52,8 @@ stdout）、2 路徑層數不對或走不到（什麼都沒產）。
 ⚠️ 一個節點一次請求：走路徑是一層一次，收子樹是一頁一次。整個 v1.0 收下來
 是幾十次請求，所以 MAX_PAGES 留了上限。
 
---demo 不需要 requests、不需要 PAT、不需要連得到 Confluence，所以可以先用它
-確認解析規則符合你的頁面長相，再換成真的頁面。
+--demo 使用內建的假頁面階層，不需要 requests、不需要 PAT、不需要連得到
+Confluence，可以先用它確認解析規則符合實際頁面的長相，再換成真的頁面。
 
 頁面長相（一頁，兩個區段，每個區段下面一張表）：
 
@@ -104,8 +104,8 @@ stdout）、2 路徑層數不對或走不到（什麼都沒產）。
 案例的順序就是優先順序，所以**收集的順序會影響判定結果** —— 路徑給的順序
 就是優先順序。
 
-解析完的 JSON 直接對應 log_analyze_locked.py 要的那幾樣東西，但這支**不會**
-去改那個腳本 —— 接線是下一步的事。
+輸出的 JSON 直接對應 analyze_log.py 需要的欄位，由該程式讀取；本程式只負責
+收集與寫檔，不碰分析那一端。
 """
 
 import argparse
@@ -117,7 +117,7 @@ from html.parser import HTMLParser
 from urllib.parse import unquote, urlparse
 
 # ===========================================================================
-# ⚠️ 設定區：以下都寫死，請改成你自己的值
+# ⚠️ 設定區：以下都寫死，部署前請改成實際的值
 # ===========================================================================
 
 # Confluence Server 的根網址。
@@ -136,7 +136,7 @@ ROOT_PAGE = ""
 SPACE_KEY = "ENG"
 
 # 命令列沒給路徑時要收的路徑，**寫死在這裡**，一條一個字串。
-# 這樣測試時直接 `python tools/confluence_rules_parse_demo.py` 就好，不必每次
+# 這樣測試時直接 `python tools/collect_rules_from_confluence.py` 就好，不必每次
 # 都把路徑打一遍；要臨時換別的就在命令列給，命令列優先。
 #
 #   PATHS = []                                  ROOT_PAGE 底下**全部**收（預設）
@@ -192,7 +192,7 @@ def subtree_levels():
     """實際要往下走幾層。None 就用 _DEPTH_LIMIT。"""
     return _DEPTH_LIMIT if SUBTREE_LEVELS is None else SUBTREE_LEVELS
 
-# 一次最多收幾頁，達到就停。一個節點一次請求，這道上限讓你不會等到天亮。
+# 一次最多收幾頁，達到就停。一個節點一次請求，這道上限用來避免過長的等待。
 MAX_PAGES = 300
 
 # 兩個區段的標題文字。腳本找的是「這段文字之後的第一張表」。
@@ -256,10 +256,10 @@ _NUMBERED = re.compile(r"^(\d+)\s*[.、)）]\s*(.+)$", re.S)
 
 # JSON 寫到哪個檔。命令列的 -o 優先；兩邊都沒給才印在 stdout。
 #
-# 相對路徑是**相對於這支腳本所在的資料夾**（也就是 tools/），不是你在哪裡下
-# 指令 —— 這樣從哪個目錄跑都會寫到同一個地方，而且和 log_analyze_confluence.py
+# 相對路徑是**相對於本腳本所在的資料夾**（也就是 tools/），不是執行時的工作
+# 指令 —— 這樣從哪個目錄跑都會寫到同一個地方，而且和 analyze_log.py
 # 的 RULES_JSON 預設值對得上，兩支不用各自改。命令列給的 -o 則照一般習慣，
-# 相對於你下指令的位置。
+# 相對於執行時的工作目錄。
 #
 # 設成 "" 或 None 就回到印在 stdout（還是可以自己接 > rules.json）。
 OUTPUT_JSON = "rules.json"
@@ -844,8 +844,8 @@ class ConfluencePages(object):
     def resolve_id(self, target, what):
         """把「使用者填的東西」變成數字 id：數字、帶 id 的網址、display 連結。
 
-        三種都收，和 tools/confluence_tree_demo.py 的 ROOT_PAGE 一致 —— 兩支
-        都是給人填的設定，收的東西不一樣只會讓人在兩邊踩不同的坑。
+        三種都收：從瀏覽器網址列貼過來的網址、帶 pageId 的網址、純數字 id。
+        設定與命令列都走這裡，所以不管從哪裡填，接受的寫法都一樣。
         """
         target = (target or "").strip()
         if target.isdigit():
@@ -1234,7 +1234,7 @@ SAMPLE_STORAGE = _rules_page([_R_MODE, _R_DEVICE, _R_VERSION],
 # 分類頁：只有說明，沒有表格 —— 收集時要被靜靜跳過。
 _CONTAINER = "<p>這一層只是分類，規則寫在底下的頁面。</p>"
 
-# 內建假樹，形狀照你的頁面階層：
+# 內建的假頁面階層，供 --demo 使用：
 #   v1.0 / ssd / feat / p1、p2        v1.0 / sd / feat / p3
 #   v2.0 / ssd、sd                    （v2.0 底下還沒寫規則）
 FAKE_TREE = {
@@ -1326,7 +1326,7 @@ def _check_url():
             raise SystemExit(
                 "CONFLUENCE_URL 不該包含 %s（%s）。\n目前是：%s\n請改成：%s"
                 % (bad, why, CONFLUENCE_URL,
-                   CONFLUENCE_URL.split(bad)[0] or "https://<你的站台>"))
+                   CONFLUENCE_URL.split(bad)[0] or "https://<站台根網址>"))
 
 
 def run_single(args, problems):
@@ -1419,9 +1419,9 @@ def run_paths(args, problems):
 def output_path(from_argv):
     """決定 JSON 寫到哪裡。回空字串表示印在 stdout。
 
-    命令列的 -o 優先，而且照一般習慣相對於你下指令的位置（argparse 拿到的
+    命令列的 -o 優先，而且照一般習慣相對於執行時的工作目錄（argparse 拿到的
     就是原樣，不動它）。沒給 -o 才看設定區的 OUTPUT_JSON，而那個的相對路徑
-    是相對於這支腳本所在的資料夾 —— 寫死的設定要「從哪裡跑都一樣」。
+    是相對於本腳本所在的資料夾 —— 寫死的設定要「從哪裡執行都一樣」。
     """
     if from_argv:
         return from_argv
@@ -1455,7 +1455,7 @@ def main():
     parser.add_argument("--file", help="單頁模式：解析存下來的 storage 檔")
     parser.add_argument("--page", help="單頁模式：頁面 id 或網址")
     parser.add_argument("-o", "--out",
-                        help="JSON 寫到這個檔（相對於你下指令的位置）；不給就用設定區的 OUTPUT_JSON")
+                        help="JSON 寫到這個檔（相對於執行時的工作目錄）；不給就用設定區的 OUTPUT_JSON")
     args = parser.parse_args()
 
     if (args.paths or args.all) and (args.file or args.page):
@@ -1492,7 +1492,7 @@ def main():
         code = getattr(exc, "code", type(exc).__name__)
         print("拿不到頁面內容（%s）：%s" % (code, exc), file=sys.stderr)
 
-        # 404 是這支最常見的失敗，而它的訊息看起來像「頁面不存在」，會讓人
+        # 404 是最常見的失敗，而它的訊息看起來像「頁面不存在」，會讓人
         # 往路徑的方向查 —— 實際上四種成因裡有三種和路徑無關。
         if str(code).endswith("404"):
             print("", file=sys.stderr)
@@ -1507,8 +1507,9 @@ def main():
             print("  4. PAT 是 Jira 的 —— 兩邊的 token 不能互用，"
                   "長度看起來一樣", file=sys.stderr)
             print("", file=sys.stderr)
-            print("同一個 id 用 tools/confluence_page_demo.py 跑一次：讀得到就"
-                  "是這支的設定問題，讀不到就是 1～4 其中一個。", file=sys.stderr)
+            print("同一個 id 用 --page 再跑一次（只讀那一頁、不走階層）："
+                  "讀得到就是路徑或起點設錯，讀不到就是上面 1～4 其中一個。",
+                  file=sys.stderr)
         return 1
 
     result = {

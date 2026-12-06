@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""把 log_analyze_confluence.py 產生的報告 JSON，讀成一段可以往別處貼的文字。
+"""把 analyze_log.py 產生的報告 JSON，讀成一段可以往別處貼的文字。
 
-輸入是那支的 -o 寫出來的檔案（見它的檔頭）。輸出是純文字，版面是：
+輸入是 analyze_log.py 以 -o 寫出來的那個檔案，輸出是純文字，版面如下：
 
     [Append Note]
     本測項是一個測試 device 是否正常運作的基本功能測試。
@@ -16,17 +16,17 @@
 
     開頭那一行（OPENING）  → 測項說明原文  →  關鍵訊息一條一行  →  判定案例
 
-怎麼跑：
+用法：
 
-    python tools/report_summary.py report.json
-    python tools/report_summary.py report.json -o summary.txt
-    python tools/report_summary.py            # 用設定區的 REPORT_JSON
+    python tools/format_report_note.py report.json
+    python tools/format_report_note.py report.json -o summary.txt
+    python tools/format_report_note.py            # 用設定區的 REPORT_JSON
 
 和報告 JSON 裡那個 "report" 欄位的差別：那是給人在終端機上看的，有 [關鍵訊息]
-這種標頭、有筆數；這一支組的是**往別處貼的那一份**，開頭是自己的標記、沒有筆數。
+這種標頭、有筆數；本程式組的是往別處貼的那一份，開頭是自己的標記、沒有筆數。
 兩者的資料來源同一份，所以不會對不起來。
 
-要調的只有下面設定區。**所有文字都在那裡**，這支的程式碼只負責把值塞進去、決定
+要調整的只有下面的設定區。所有文字都在那裡，程式碼只負責把值塞進去、決定
 哪幾行要出現 —— 想改一個字不必動邏輯。
 """
 
@@ -39,7 +39,7 @@ import sys
 # ===========================================================================
 # 設定區：版面與句子樣板
 #
-# {佔位字串} 會被換成值。打錯名字不會壞掉，會直接告訴你哪個樣板錯、可用的有哪些。
+# {佔位字串} 會被換成值。打錯名字不會壞掉，錯誤訊息會指出哪個樣板錯、可用的有哪些。
 # 不想要某一行，就把它設成空字串 "" —— 那一行整個不出現。
 #
 # 版面是「開頭 → 測項說明 → 關鍵訊息一條一行 → 判定案例」，每一區之間空一行。
@@ -108,14 +108,14 @@ PARAGRAPH_JOIN = "\n\n"
 # 要不要把值尾巴的標點去掉。
 #
 # **現在的樣板都以 {佔位字串} 結尾**，值後面沒有東西了，所以標點要照資料自己的 ——
-# 去掉反而把人家寫的句號吃掉。設成 True 只有在你把樣板改成
+# 去掉反而把原文的句號吃掉。只有在把樣板改成
 # 「根本原因是{root_cause}。」這種「值在中間、標點由樣板給」的寫法時才對，
 # 不然會變成兩個句號。
 STRIP_TAIL_MARKS = False
 TAIL_MARKS = "。．.，,、；;：: \t\u3000"
 
 # 沒給 JSON 路徑時讀哪一份。相對於這個檔案所在的資料夾（tools/），
-# 和 log_analyze_confluence.py 的 REPORT_JSON 一致。
+# 和 analyze_log.py 的 REPORT_JSON 一致。
 REPORT_JSON = "report.json"
 
 # ===========================================================================
@@ -259,7 +259,7 @@ def load_report(path):
     """讀報告 JSON。讀不到或形狀不對就講清楚是哪一種，不要只丟一個堆疊。"""
     if not os.path.isfile(path):
         raise SystemExit("找不到報告 JSON：%s\n"
-                         "（那是 log_analyze_confluence.py 加 -o 寫出來的檔案）"
+                         "（那是 analyze_log.py 加 -o 寫出來的檔案）"
                          % path)
     try:
         with open(path, "r", encoding="utf-8") as handle:
@@ -279,9 +279,9 @@ def load_report(path):
         if "cases" in report:
             raise SystemExit(
                 "%s 是 rules.json（規則），不是報告 JSON。\n"
-                "報告是 log_analyze_confluence.py 加 -o 寫出來的那一份。" % path)
+                "報告是 analyze_log.py 加 -o 寫出來的那一份。" % path)
         raise SystemExit(
-            "%s 看起來不是 log_analyze_confluence.py 的報告 JSON"
+            "%s 看起來不是 analyze_log.py 的報告 JSON"
             "（找不到 verdict 或 report 這兩個鍵）。" % path)
 
     # extracts／verdict 是空的就當「什麼都沒抓到」，那有話可說，不算錯。
@@ -289,7 +289,7 @@ def load_report(path):
 
 
 def input_path(from_argv):
-    """命令列給的相對於你下指令的位置；設定區的相對於 tools/。"""
+    """命令列給的相對於執行時的工作目錄；設定區的相對於 tools/。"""
     if from_argv:
         return from_argv
     configured = (REPORT_JSON or "").strip()
@@ -308,10 +308,10 @@ def main():
         pass
 
     parser = argparse.ArgumentParser(
-        description="把 log_analyze_confluence.py 的報告 JSON 讀成一段白話",
+        description="把 analyze_log.py 的報告 JSON 讀成一段白話",
         epilog="例：%(prog)s report.json -o summary.txt")
     parser.add_argument("report", nargs="?", metavar="報告 JSON",
-                        help="log_analyze_confluence.py 加 -o 寫出來的檔案；"
+                        help="analyze_log.py 加 -o 寫出來的檔案；"
                              "不給就用設定區的 REPORT_JSON")
     parser.add_argument("-o", "--out", metavar="檔案",
                         help="把這段話寫成純文字檔；不給就只印在畫面上")

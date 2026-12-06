@@ -1,69 +1,47 @@
-# tools/ —— 手動跑的腳本
+# tools/ —— Confluence 規則 log 分析工具
 
-> 這裡的腳本**都不是建置步驟**，也**都不在 Qt 那條呼叫管線上**。
-> 不跑它們，專案照樣建置得起來、功能照樣跑。
->
-> 它們是「在命令列上手動跑一次」的工具：確認憑證通不通、把 Confluence 上的規則
-> 收下來、分析一份 log、換掉應用程式圖示。
->
-> 功能腳本（Qt 會呼叫的那些）在 [`scripts/`](../scripts/)，和這裡是兩回事。
+這一組腳本在命令列上手動執行，**不是建置步驟**，也**不在 Qt 那條呼叫管線上**。
+不執行它們，專案照樣建置得起來、功能照樣跑。功能腳本（Qt 會呼叫的那些）在
+[`scripts/`](../scripts/)，和這裡是兩回事。
 
-這份文件講**怎麼用**。設計理由在各支腳本的檔頭，log 分析那一組的規格書是
-[`log_analyze_spec.md`](log_analyze_spec.md)。
+這份文件講怎麼用。設計理由寫在各支腳本的檔頭。
 
 ---
 
-## 1. 有哪些
+## 1. 三支腳本，一條流程
 
-### log 分析（主線）
+從 Confluence 上的規則表格，到一份可以貼進票裡的分析結果：
 
-從 Confluence 上的規則表格，到一份 log 的分析結果。
+| 腳本 | 做什麼 | 輸入 → 輸出 |
+|---|---|---|
+| [`collect_rules_from_confluence.py`](collect_rules_from_confluence.py) | 走頁面階層，把規則表格收下來 | Confluence → `rules.json` |
+| [`analyze_log.py`](analyze_log.py) | 依規則分析一份 log（呼叫 AI） | `rules.json` + log → 報告 |
+| [`format_report_note.py`](format_report_note.py) | 把報告排成一段可以往別處貼的文字 | 報告 JSON → 純文字 |
 
-| 腳本 | 做什麼 |
+```bash
+python tools/collect_rules_from_confluence.py "v1.0, ssd, feat, p1"
+python tools/analyze_log.py mylog.log -o report.json
+python tools/format_report_note.py report.json
+```
+
+第一步和第二步可以併成一次 —— `analyze_log.py` 給了 `--paths` 就會先去收規則：
+
+```bash
+python tools/analyze_log.py --paths "v1.0, ssd, feat, p1" mylog.log -o report.json
+```
+
+| 檔案 | 是什麼 |
 |---|---|
-| [`confluence_rules_parse_demo.py`](confluence_rules_parse_demo.py) | 走 Confluence 頁面階層，把規則表格收成 `rules.json` |
-| [`log_analyze_confluence.py`](log_analyze_confluence.py) | 讀 `rules.json`，分析一份 log ← **要用的就是這支** |
-| [`report_summary.py`](report_summary.py) | 把分析出來的報告 JSON 讀成一段可以往別處貼的文字（見 4.5） |
-
-### 查問題用的四支小腳本
-
-每一支只做一件事，壞掉的時候由內往外切（見第 5 節）。
-
-| 腳本 | 一句話 |
-|---|---|
-| [`confluence_page_demo.py`](confluence_page_demo.py) | 讀**一頁** Confluence 內容 |
-| [`confluence_tree_demo.py`](confluence_tree_demo.py) | 列出一頁底下的**子頁樹** |
-| [`ai_prompt_demo.py`](ai_prompt_demo.py) | 直接問 AI 一句話 |
-| [`confluence_rules_template.txt`](confluence_rules_template.txt) | Confluence 頁面的格式規範（可直接貼的 Wiki markup） |
-
-### log 分析的前三代
-
-**同一支的四個世代，不是四個功能。** 留著是為了對照「哪一招擋掉了哪一種錯」。
-
-| 腳本 | 和前一代的差別 |
-|---|---|
-| [`log_analyze.py`](log_analyze.py) | 第一版：log 丟給 AI，AI 回 JSON |
-| [`log_analyze_strict.py`](log_analyze_strict.py) | 把能用程式決定的事從 AI 手上拿回來（第 1～3 招） |
-| [`log_analyze_locked.py`](log_analyze_locked.py) | 再加第 4 招：句子也由程式組，AI 只回條件編號 |
-| [`log_analyze_confluence.py`](log_analyze_confluence.py) | 和 locked 唯一的差別：規則從 `rules.json` 來 |
-
-> **要用的是 `log_analyze_confluence.py`。** 前三代的規則都寫死在各自檔案裡，
-> 改了不會互相同步 —— 四個檔案四份規則，是最容易踩的坑。
-
-`log_analyze_spec.md` 寫的是前三代的規格；第四代只改了「規則從哪裡來」，其餘
-一模一樣，所以那份規格書仍然適用，差異記在 `log_analyze_confluence.py` 的檔頭。
-
-### 其他
-
-| 腳本 | 一句話 |
-|---|---|
-| [`make_app_icon.py`](make_app_icon.py) | 從來源圖產生圖示資產。**只有要換圖示時才跑** |
+| `rules.json` | 收下來的規則。產生物，**不進 git**（見第 7 節） |
+| `report.json` | 一次分析的結果（見 4.4）。只有給了 `-o` 才會產生 |
+| [`test.log`](test.log) | 範例 log，不給路徑時分析的就是它 |
 
 ---
 
 ## 2. 先裝 requests
 
-連 REST API 的那幾支都要。不裝的症狀是一句明確的錯誤，不是奇怪的行為：
+`collect_rules_from_confluence.py` 和 `analyze_log.py` 都要連 REST API。
+不裝的症狀是一句明確的錯誤，不是奇怪的行為：
 
 ```bash
 pip install requests
@@ -73,7 +51,8 @@ pip install requests
 AI 呼叫失敗（AI_ERROR）：缺少 requests 套件，無法呼叫 REST API。
 ```
 
-`make_app_icon.py` 要的是 `pillow`，和上面無關。
+`format_report_note.py` 只讀本機檔案，不需要 `requests`。
+`--demo`、`--file` 這兩種離線模式也不需要。
 
 ---
 
@@ -209,11 +188,6 @@ log 分析結果（test.log）
 `輸出` 的 `0.` 是預設句子（所有條件都不成立時用那句）；`輸出條件` 整格空白時，
 `輸出` 整格就是預設句子。
 
-> ⚠️ **[`confluence_rules_template.txt`](confluence_rules_template.txt) 已經過期，
-> 不要照它做。** 它寫的是更早的一版格式：三張表分三頁、用頁面標題認人、還有一個
-> 現在不存在的 `預設輸出` 欄，而且明講「不要把三張表塞進同一頁」—— 和現在的腳本
-> 正好相反。裡面可直接貼的 Wiki markup 仍可當排版參考，欄位請照上面這份。
-
 ### 階層
 
 路徑就是**頁面標題**，一層一個。規則可以散在各層：
@@ -241,7 +215,7 @@ v2.0
 
 ### 4.1 填四個值
 
-[`confluence_rules_parse_demo.py`](confluence_rules_parse_demo.py) 的設定區：
+[`collect_rules_from_confluence.py`](collect_rules_from_confluence.py) 的設定區：
 
 ```python
 CONFLUENCE_URL = "https://wiki.example.com"          # 不要帶 /display 或 /rest/api
@@ -258,7 +232,7 @@ ROOT_PAGE = ""        # 共同父頁面的 id／網址（有共同父頁就用�
 SPACE_KEY = "ENG"     # 沒有共同父頁時，用「空間 + 第一層標題」查
 ```
 
-[`log_analyze_confluence.py`](log_analyze_confluence.py) 的設定區：
+[`analyze_log.py`](analyze_log.py) 的設定區：
 
 ```python
 AI_CONNECTION = "openai:https://你的端點/api/external/v1/chat:你的shareCode"
@@ -276,27 +250,27 @@ AI_API_KEY = "PUT_YOUR_API_KEY_HERE"
 **最常用的一條** —— 收規則 + 分析，一次做完：
 
 ```bash
-python tools/log_analyze_confluence.py --paths "v1.0, ssd, feat, p1" mylog.log
+python tools/analyze_log.py --paths "v1.0, ssd, feat, p1" mylog.log
 ```
 
 規則沒變、只換 log（**完全不連線**，快）：
 
 ```bash
-python tools/log_analyze_confluence.py mylog.log
+python tools/analyze_log.py mylog.log
 ```
 
 只收規則，先看看收到什麼：
 
 ```bash
-python tools/confluence_rules_parse_demo.py "v1.0, ssd, feat, p1"
+python tools/collect_rules_from_confluence.py "v1.0, ssd, feat, p1"
 ```
 
 > **兩支的路徑參數寫法不一樣，這點容易記錯：**
 >
 > | | 怎麼給路徑 |
 > |---|---|
-> | `confluence_rules_parse_demo.py` | **位置參數**：`"v1.0, ssd, feat, p1" "v1.0, sd, feat, p3"` |
-> | `log_analyze_confluence.py` | **`--paths`**，要重複給：`--paths "..." --paths "..."` |
+> | `collect_rules_from_confluence.py` | **位置參數**：`"v1.0, ssd, feat, p1" "v1.0, sd, feat, p3"` |
+> | `analyze_log.py` | **`--paths`**，要重複給：`--paths "..." --paths "..."` |
 >
 > 分析腳本那邊是旗標，因為它的位置參數已經給 log 用了。
 
@@ -342,7 +316,7 @@ python tools/confluence_rules_parse_demo.py "v1.0, ssd, feat, p1"
 分析腳本的 stdout **只有給人看的那段報告**。要同時留一份檔案就給 `-o`：
 
 ```bash
-python tools/log_analyze_confluence.py -o report.json mylog.log
+python tools/analyze_log.py -o report.json mylog.log
 ```
 
 畫面上照樣印報告，`-o` 是「**也**寫一份」，不是「改成寫檔」。資料夾不存在會自己
@@ -377,12 +351,12 @@ AI 回的 `conds`（它選了哪幾個編號）**不寫進去**，那是過程�
 
 ### 4.5 把報告讀成一段往別處貼的文字
 
-[`report_summary.py`](report_summary.py) 吃的是 4.4 那個報告 JSON，吐的是純文字：
+[`format_report_note.py`](format_report_note.py) 吃的是 4.4 那個報告 JSON，吐的是純文字：
 
 ```bash
-python tools/log_analyze_confluence.py -o report.json mylog.log
-python tools/report_summary.py report.json
-python tools/report_summary.py report.json -o note.txt
+python tools/analyze_log.py -o report.json mylog.log
+python tools/format_report_note.py report.json
+python tools/format_report_note.py report.json -o note.txt
 ```
 
 ```
@@ -425,32 +399,48 @@ python tools/report_summary.py report.json -o note.txt
 
 ## 5. 壞掉的時候照這個順序切
 
-不要從最外層猜。每一段都有自己的最小測試：
+不要從最外層猜。由內往外，每一段都有自己的最小測試。
+
+**一、解析規則對不對** —— 不連線，用內建的假頁面階層：
 
 ```bash
-python tools/confluence_page_demo.py 你的頁面id
+python tools/collect_rules_from_confluence.py --demo --all
 ```
 
-讀得到內容 → 網址、PAT、權限都通。
+產出 JSON → 解析那一段是好的，問題在連線或頁面。
+
+**二、自己的頁面解析得動嗎** —— 在 Confluence 上用「檢視原始碼」把一頁的
+storage 格式存成檔案，然後離線餵進去：
 
 ```bash
-python tools/confluence_tree_demo.py 你的ROOT_PAGE
+python tools/collect_rules_from_confluence.py --file page.xml
 ```
 
-印得出樹 → 階層走得到。
+解析得動 → 頁面格式沒問題。報錯的話，訊息會指到**具體哪一欄**。
+
+**三、連線與權限通不通** —— 只讀一頁，不走階層：
 
 ```bash
-python tools/confluence_rules_parse_demo.py "v1.0, ssd, feat, p1"
+python tools/collect_rules_from_confluence.py --page 123456
 ```
 
-產出 `tools/rules.json` → 表格解析得動。這一步會把每個格式問題指到**具體哪一頁
-哪一欄**。
+讀得到 → 網址、PAT、權限都通。讀不到就是下面那四種成因之一。
+
+**四、階層走得到嗎** —— 這才開始走路徑：
 
 ```bash
-python tools/ai_prompt_demo.py
+python tools/collect_rules_from_confluence.py "v1.0, ssd, feat, p1"
 ```
 
-回得出東西 → AI 端點、shareCode、金鑰都通。
+走得到 → 收集這一段整個是好的，剩下的問題在 AI 那一端。
+
+**五、AI 端點通不通** —— 分析範例 log（不給路徑時用的就是 `tools/test.log`）：
+
+```bash
+python tools/analyze_log.py
+```
+
+回得出報告 → 端點、shareCode、金鑰都通。
 
 ### CONFLUENCE_404 的四種成因
 
@@ -462,8 +452,8 @@ python tools/ai_prompt_demo.py
 3. PAT 看不到那一頁 —— Confluence 對**沒有權限**的頁面回 404 不回 403
 4. PAT 是 Jira 的
 
-同一個 id 用 `confluence_page_demo.py` 跑一次：讀得到就是收集腳本的設定問題，
-讀不到就是上面 1～4 其中一個。
+同一個 id 用 `--page` 再跑一次（只讀那一頁、不走階層）：讀得到就是路徑或起點
+設錯，讀不到就是上面 1～4 其中一個。
 
 ---
 
@@ -487,7 +477,7 @@ python tools/ai_prompt_demo.py
 
 ### 讀不到 rules.json 會退回內建規則
 
-退回 `log_analyze_confluence.py` 裡的 `FALLBACK_EXTRACTS`／`FALLBACK_CASES`，
+退回 `analyze_log.py` 裡的 `FALLBACK_EXTRACTS`／`FALLBACK_CASES`，
 但會大聲標明：
 
 ```
@@ -511,5 +501,5 @@ python tools/ai_prompt_demo.py
 要帶著走就自己複製一份，或用 `-o` 寫到別的地方：
 
 ```bash
-python tools/confluence_rules_parse_demo.py --all -o ~/rules-backup.json
+python tools/collect_rules_from_confluence.py --all -o ~/rules-backup.json
 ```
