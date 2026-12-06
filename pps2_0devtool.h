@@ -19,6 +19,7 @@ namespace Ui { class PPS2_0DevTool; }
 QT_END_NAMESPACE
 
 class AIAnalysisGitLabMR;
+class LogInfo;
 class ProcessingDialog;
 class SingleBuilding;
 
@@ -232,6 +233,7 @@ private:
     QList<PythonRunner::PythonRunnerResult> m_flowResults;
 
     // --- 功能實例 ---
+    LogInfo            *m_logInfo;
     SingleBuilding     *m_singleBuilding;
     AIAnalysisGitLabMR *m_aiAnalysisGitLabMR;
 

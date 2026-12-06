@@ -21,6 +21,10 @@
       ]
     },
     "Function": {
+      "Log Info": {
+        "Visible": "true",
+        "Program": "python"
+      },
       "Single Building": {
         "Visible": "true",
         "Program": "python"

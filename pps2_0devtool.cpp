@@ -2,6 +2,7 @@
 #include "ui_pps2_0devtool.h"
 
 #include "AIAnalysisGitLabMR.h"
+#include "LogInfo.h"
 #include "ProcessingDialog.h"
 #include "SingleBuilding.h"
 #include "common.h"
@@ -37,6 +38,7 @@ PPS2_0DevTool::PPS2_0DevTool(const Config &config, QWidget *parent)
     , m_trayIcon(Q_NULLPTR)
     , m_flowActive(false)
     , m_flowCancelled(false)
+    , m_logInfo(Q_NULLPTR)
     , m_singleBuilding(Q_NULLPTR)
     , m_aiAnalysisGitLabMR(Q_NULLPTR)
 {
@@ -70,6 +72,7 @@ void PPS2_0DevTool::setupToolService()
     QTDebug(QString("%1 %2 啟動").arg(TOOL_NAME, TOOL_VERSION));
 
     // 功能實例在這裡建立。
+    m_logInfo = new LogInfo(this, this);
     m_singleBuilding = new SingleBuilding(this, this);
     m_aiAnalysisGitLabMR = new AIAnalysisGitLabMR(this, this);
 }
@@ -81,7 +84,9 @@ void PPS2_0DevTool::setupToolService()
 // 卻只有一個功能該理會的訊號單純。
 void PPS2_0DevTool::notifyFunctionEntered(const QString &functionName)
 {
-    if (m_singleBuilding && functionName == SingleBuilding::functionName())
+    if (m_logInfo && functionName == LogInfo::functionName())
+        m_logInfo->enterFunction();
+    else if (m_singleBuilding && functionName == SingleBuilding::functionName())
         m_singleBuilding->enterFunction();
     else if (m_aiAnalysisGitLabMR
              && functionName == AIAnalysisGitLabMR::functionName())
@@ -120,6 +125,9 @@ void PPS2_0DevTool::UI_Init()
         "}"));
 
     // 功能依 isFunctionVisible() 決定是否 removeTabByTitle()。
+    if (!isFunctionVisible(LogInfo::functionName()))
+        removeTabByTitle(LogInfo::functionName());
+
     if (!isFunctionVisible(SingleBuilding::functionName()))
         removeTabByTitle(SingleBuilding::functionName());
 
@@ -147,6 +155,37 @@ void PPS2_0DevTool::UI_SetupSignal()
             this, SLOT(onAbout()));
 
     // 功能的元件在這裡交給功能自己接。
+    if (m_logInfo) {
+        LogInfoWidgets widgets;
+        widgets.sourceView                = ui->liSourceListView;
+        widgets.exportJsonButton          = ui->liExportJsonButton;
+        widgets.exportJiraReportButton    = ui->liExportJiraReportButton;
+        widgets.patternAuthorEdit         = ui->liPatternAuthorLineEdit;
+        widgets.patternVersionEdit        = ui->liPatternVersionLineEdit;
+        widgets.logExecuteTimeEdit        = ui->liLogExecuteTimeLineEdit;
+        widgets.logResultEdit             = ui->liLogResultLineEdit;
+        widgets.deviceNameEdit            = ui->liDeviceNameLineEdit;
+        widgets.deviceCapacityEdit        = ui->liDeviceCapacityLineEdit;
+        widgets.deviceVersionEdit         = ui->liDeviceVersionLineEdit;
+        widgets.deviceModelNumberEdit     = ui->liDeviceModelNumberLineEdit;
+        widgets.deviceSerialNumberEdit    = ui->liDeviceSerialNumberLineEdit;
+        widgets.deviceChipIdEdit          = ui->liDeviceChipIdLineEdit;
+        widgets.gitTabWidget              = ui->liGitTabWidget;
+        widgets.gitPatternNameEdit        = ui->liGitPatternNameLineEdit;
+        widgets.gitPatternBranchEdit      = ui->liGitPatternBranchLineEdit;
+        widgets.gitPatternShaEdit         = ui->liGitPatternShaLineEdit;
+        widgets.gitCommonLibCNameEdit     = ui->liGitCommonLibCNameLineEdit;
+        widgets.gitCommonLibCBranchEdit   = ui->liGitCommonLibCBranchLineEdit;
+        widgets.gitCommonLibCShaEdit      = ui->liGitCommonLibCShaLineEdit;
+        widgets.gitCommonLibCppNameEdit   = ui->liGitCommonLibCppNameLineEdit;
+        widgets.gitCommonLibCppBranchEdit = ui->liGitCommonLibCppBranchLineEdit;
+        widgets.gitCommonLibCppShaEdit    = ui->liGitCommonLibCppShaLineEdit;
+        m_logInfo->attachWidgets(widgets);
+
+        connect(this, SIGNAL(sourcePathChanged(QString,QString)),
+                m_logInfo, SLOT(onSourcePathChanged(QString,QString)));
+    }
+
     if (m_singleBuilding) {
         SingleBuildingWidgets widgets;
         widgets.filterEdit          = ui->sbFilterLineEdit;

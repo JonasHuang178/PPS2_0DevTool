@@ -6,6 +6,7 @@ PPS 2.0 開發輔助工具。框架、腳本執行管線與兩個功能 tab 均�
 |---|---|---|
 | **Single Building** | 從來源樹挑 `.cpp` 寫進暫存設定檔 | 4 支 |
 | **AI Analysis GitLab MR** | 取 Merge Request、送 AI 分析、產出 markdown 報告 | 6 支，外加 device 機制 |
+| **Log Info** | 只有版面 —— 功能需求尚未定案，還沒有腳本 | — |
 
 兩個功能走同一條管線（請求／回應協定、處理中對話框、來源路徑掛勾），新增第三個功能
 不必動外殼 —— 做法見 [`docs/contributing.md`](docs/contributing.md)。兩個功能也都能
@@ -89,6 +90,7 @@ re-export。呼叫端一律寫 `from script_utils import <分組>`，兩種形�
 PPS2_0DevTool/
 ├── main.cpp                  啟動檢查、單一實例鎖、crash handler
 ├── pps2_0devtool.{h,cpp,ui}  應用程式外殼（含每個功能各自的來源路徑）
+├── LogInfo.{h,cpp}           功能：Log Info（目前只有版面，功能需求未定案）
 ├── SingleBuilding.{h,cpp}    功能：Single Building
 ├── AIAnalysisGitLabMR.{h,cpp}  功能：AI Analysis GitLab MR
 ├── json.{h,cpp}              設定檔讀取（只讀工具層級）
