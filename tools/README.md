@@ -373,7 +373,7 @@ python tools/format_report_note.py report.json -o note.txt
 * p1 的測試模式為 `debug mode`
 * 韌體版本是 1.4.2
 
-*案例*
+*額外分析*
 * 處理方式：先確認是不是量測誤差，再回報給 p1 的負責人。
 * 根本原因：p1 這一支的測項條件比通則嚴，實際值差一個 LSB 就算失敗。
 ```
@@ -388,7 +388,7 @@ python tools/format_report_note.py report.json -o note.txt
 | 要改的 | 樣板 |
 |---|---|
 | 最上面那一行 | `OPENING = "[Append Note]"` |
-| 三個小標 | `NOTE_LEAD = "*測項說明*"`、`EXTRACT_LEAD = "*額外資訊*"`、`VERDICT_LEAD = "*案例*"` |
+| 三個小標 | `NOTE_LEAD = "*測項說明*"`、`EXTRACT_LEAD = "*額外資訊*"`、`VERDICT_LEAD = "*額外分析*"` |
 | 說明的內文 | `NOTE_SENTENCE = "{note}"`（原文照用） |
 | 額外資訊每一條 | `EXTRACT_ITEM = "* {text}"`，想編號就 `"{index}. {text}"` |
 | 案例那幾行 | `VERDICT_ACTION = "* 處理方式：{action}"`、`VERDICT_CAUSE`、`VERDICT_NAME`、`VERDICT_EVIDENCE` |
