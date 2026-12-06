@@ -237,13 +237,13 @@
          <widget class="QGroupBox" name="liSourceGroupBox">
           <property name="minimumSize">
            <size>
-            <width>560</width>
+            <width>640</width>
             <height>0</height>
            </size>
           </property>
           <property name="maximumSize">
            <size>
-            <width>560</width>
+            <width>640</width>
             <height>16777215</height>
            </size>
           </property>
@@ -301,19 +301,6 @@
          </widget>
         </item>
         <item>
-         <spacer name="liMiddleSpacer">
-          <property name="orientation">
-           <enum>Qt::Horizontal</enum>
-          </property>
-          <property name="sizeHint" stdset="0">
-           <size>
-            <width>20</width>
-            <height>20</height>
-           </size>
-          </property>
-         </spacer>
-        </item>
-        <item>
          <widget class="QWidget" name="liInfoPanel" native="true">
           <property name="minimumSize">
            <size>
@@ -323,7 +310,7 @@
           </property>
           <property name="maximumSize">
            <size>
-            <width>500</width>
+            <width>16777215</width>
             <height>16777215</height>
            </size>
           </property>
