@@ -1,15 +1,15 @@
 # PPS 2.0 DevTool
 
-PPS 2.0 開發輔助工具。框架、腳本執行管線與兩個功能 tab 均已完成：
+PPS 2.0 開發輔助工具。框架與腳本執行管線已完成，底下三個功能 tab 之中前兩個已完成：
 
 | 功能 tab | 做什麼 | 腳本 |
 |---|---|---|
 | **Single Building** | 從來源樹挑 `.cpp` 寫進暫存設定檔 | 4 支 |
 | **AI Analysis GitLab MR** | 取 Merge Request、送 AI 分析、產出 markdown 報告 | 6 支，外加 device 機制 |
-| **Log Info** | 只有版面 —— 功能需求尚未定案，還沒有腳本 | — |
+| **Log Info** | 列出來源路徑該層的 `.log`（解析內容與匯出的需求未定案） | 1 支 |
 
-兩個功能走同一條管線（請求／回應協定、處理中對話框、來源路徑掛勾），新增第三個功能
-不必動外殼 —— 做法見 [`docs/contributing.md`](docs/contributing.md)。兩個功能也都能
+每個功能走同一條管線（請求／回應協定、處理中對話框、來源路徑掛勾），新增一個功能
+不必動外殼 —— 做法見 [`docs/contributing.md`](docs/contributing.md)。每個功能也都能
 脫離 Qt 在命令列或 CI 上跑，各自的 `cli.md` 有指令。
 
 框架已在 Windows（Qt Creator + MinGW）與 macOS 上建置並驗證，應用程式圖示已內嵌
@@ -90,7 +90,7 @@ re-export。呼叫端一律寫 `from script_utils import <分組>`，兩種形�
 PPS2_0DevTool/
 ├── main.cpp                  啟動檢查、單一實例鎖、crash handler
 ├── pps2_0devtool.{h,cpp,ui}  應用程式外殼（含每個功能各自的來源路徑）
-├── LogInfo.{h,cpp}           功能：Log Info（目前只有版面，功能需求未定案）
+├── LogInfo.{h,cpp}           功能：Log Info（解析內容與匯出的需求未定案）
 ├── SingleBuilding.{h,cpp}    功能：Single Building
 ├── AIAnalysisGitLabMR.{h,cpp}  功能：AI Analysis GitLab MR
 ├── json.{h,cpp}              設定檔讀取（只讀工具層級）
@@ -124,7 +124,12 @@ PPS2_0DevTool/
 │   ├── _function_template.py 功能腳本範本 ← 複製這個開始寫新腳本
 │   ├── script_io.py          請求與回應的處理
 │   │
-│   ├── single_building/      入口腳本依「功能」分組
+│   ├── log_info/             入口腳本依「功能」分組
+│   │   ├── __init__.py       功能專屬：功能名稱與版號、挑選的副檔名
+│   │   ├── README.md         FEATURE_VERSION 的變更記錄
+│   │   └── log_info_list_source.py              取得來源清單
+│   │
+│   ├── single_building/
 │   │   ├── __init__.py       功能專屬：設定檔名、挑選的副檔名
 │   │   ├── single_building_list_source.py       取得來源清單
 │   │   ├── single_building_list_target.py       讀取設定
@@ -178,6 +183,9 @@ PPS2_0DevTool/
     ├── contributing.md       給要動這個專案的人
     ├── _doc.css              圖解頁共用的樣式（底線開頭，不是文件）
     ├── index.html            文件首頁（GitHub Pages 的站台根目錄）
+    ├── log-info/
+    │   ├── README.md         功能細節
+    │   └── cli.md            不開 Qt 怎麼跑
     ├── single-building/
     │   ├── README.md         功能細節
     │   └── cli.{html,md}     不開 Qt 怎麼跑
@@ -246,10 +254,11 @@ qmake PPS2_0DevTool.pro && make
 
 這份 README 只講**整體架構**。細節依讀者分成三類，各自一份：
 
-### 兩個功能，各自一個資料夾
+### 每個功能，各自一個資料夾
 
 | 功能 | 資料夾 | 裡面有什麼 |
 |---|---|---|
+| **Log Info** | [`docs/log-info/`](docs/log-info/) | [`README.md`](docs/log-info/README.md) 畫面、來源清單、已知行為<br>[`cli.md`](docs/log-info/cli.md) 入口腳本的介面與跑一次的指令 |
 | **Single Building** | [`docs/single-building/`](docs/single-building/) | [`README.md`](docs/single-building/README.md) 資料流、哪個操作觸發哪支腳本、已知行為<br>[`cli.html`](docs/single-building/cli.html)｜[`cli.md`](docs/single-building/cli.md) 四支腳本的介面與跑一次的指令 |
 | **AI Analysis GitLab MR** | [`docs/ai-analysis-gitlab-mr/`](docs/ai-analysis-gitlab-mr/) | [`README.md`](docs/ai-analysis-gitlab-mr/README.md) 畫面、五步流程、報告版面、涵蓋範圍、憑證、已知行為<br>[`getting-started.html`](docs/ai-analysis-gitlab-mr/getting-started.html) **第一次接觸先看這份**<br>[`cli.html`](docs/ai-analysis-gitlab-mr/cli.html)｜[`cli.md`](docs/ai-analysis-gitlab-mr/cli.md) 在命令列或 CI 上跑五步流程<br>[`device-authoring.html`](docs/ai-analysis-gitlab-mr/device-authoring.html)｜[`device-authoring.md`](docs/ai-analysis-gitlab-mr/device-authoring.md) 讓一條產品線有自己的分析邏輯與報告版面 |
 

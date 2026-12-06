@@ -1,10 +1,14 @@
 #ifndef LOGINFO_H
 #define LOGINFO_H
 
+#include "PythonRunner.h"
+
+#include <QList>
 #include <QObject>
 #include <QString>
 
 QT_BEGIN_NAMESPACE
+class QStandardItemModel;
 class QLineEdit;
 class QListView;
 class QPushButton;
@@ -106,12 +110,28 @@ public slots:
                              const QString &functionName);
 
 private:
+    // 清單中的一筆。顯示 name，保存 path ——
+    // 完整路徑前綴完全相同又很長，顯示出來只會撐爆清單寬度。
+    struct FileEntry
+    {
+        QString name;
+        QString path;
+    };
+
+    // 重新掃描來源路徑該層的 .log，結果換掉清單的內容。
+    // 來源路徑為空時不呼叫腳本，直接清空 —— 那會是一次注定失敗的呼叫。
+    void reloadSource();
+    void setSourceEntries(const QList<FileEntry> &entries);
+    static QList<FileEntry> parseFiles(const QJsonObject &data);
+
     // 把右側所有顯示欄位清空。載入失敗、來源路徑變更、尚未選到任何一筆時
     // 都走這一條 —— 讓畫面上殘留前一筆的值會被當成這一筆的值讀。
     void clearInfoFields();
 
     PPS2_0DevTool *m_shell;
     LogInfoWidgets m_widgets;
+
+    QStandardItemModel *m_sourceModel;
 
     // 當前功能的來源路徑。外殼為每個功能各自保有一份，功能端收到
     // sourcePathChanged 時要先比對功能名稱才決定要不要處理。
