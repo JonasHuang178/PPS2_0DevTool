@@ -28,7 +28,7 @@ log 的結構
     ====（72 個）     ┘ ← 結束這一段
                       ┐
                       │ pre            每行有 timestamp
-    ----> Run Pattern ┘ ← 結束這一段
+    ----> Run Pattern....┘ ← 結束這一段
                       ┐
                       │ main           每行有 timestamp
     ----> Exit Test....┘ ← 結束這一段
@@ -98,7 +98,7 @@ SEPARATOR = "=" * 72
 
 # 區段的結束標記。**完全比對，區分大小寫** —— 少一個點或大小寫不同都不算，
 # 而比對不到的症狀是那一段把後面全部吃掉，不是報錯。
-MARKER_RUN_PATTERN = "----> Run Pattern"
+MARKER_RUN_PATTERN = "----> Run Pattern...."
 MARKER_EXIT_TEST   = "----> Exit Test...."
 
 # 一行 log 的結構：
@@ -156,11 +156,11 @@ def _marker(expected):
     """產生一個「message 完全等於 expected」的結束條件。
 
     比對 message 而不是整行：標記行帶 timestamp，而整行 substring 比對會在
-    log 印出「等一下會看到 ----> Run Pattern」這類訊息時提早切段。
+    log 印出「等一下會看到 ----> Run Pattern....」這類訊息時提早切段。
     """
     def matches(line):
         # strip 兩端而不是只去尾端：level 欄位後面補幾個空白是排版，不是內容。
-        # 只去尾端的話，`] [  MSG    ]   ----> Run Pattern` 這種多一個空白的
+        # 只去尾端的話，`] [  MSG    ]   ----> Run Pattern....` 這種多一個空白的
         # 寫法就比不到，而症狀是那一段把後面整個吃掉 —— 不會報錯。
         #
         # 這不違反「完全相符、區分大小寫」：被忽略的只有前後的空白，
