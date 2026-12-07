@@ -7,6 +7,7 @@
     python3 tools/pps_log.py test.log            切段摘要
     python3 tools/pps_log.py test.log --json     完整的 JSON
     python3 tools/pps_log.py test.log --lines    摘要 + 每段的前後幾行
+    python3 tools/pps_log.py test.log --markers  找出長得像邊界的每一行
 
 拿到一份新的 log、或懷疑邊界切錯時，第一件事就是跑這支看行號對不對。
 
@@ -67,6 +68,7 @@ def _print_summary(doc, path):
         print("  五段完整")
     else:
         print("  * log 在 %s 中斷（沒找到它的結束標記）" % doc["truncated_at"])
+        print("    → 用 --markers 看檔案裡長得像邊界的行差在哪裡")
 
     print("  找到 %d 個欄位" % doc["found"])
 
@@ -101,6 +103,73 @@ def _print_lines(doc, path, context):
                 print("  %5d  %s" % (number, lines[number - 1]))
 
 
+def _print_markers(doc, path):
+    """印出所有「長得像邊界」的行，並指出它與期望的字串差在哪裡。
+
+    某一段切不開時，原因幾乎都是標記字串與寫死的那一個不完全相同 ——
+    多一個空白、少一個點、大小寫不同、`=` 不是 72 個。這些差異肉眼看一行
+    log 是看不出來的，所以這裡印 repr（看得到空白與不可見字元）並直接比對。
+    """
+    with open(path, "r", encoding="utf-8-sig", errors="replace") as handle:
+        lines = handle.read().splitlines()
+
+    expected = {
+        pps_log_utils.MARKER_RUN_PATTERN: "pre 的結束標記",
+        pps_log_utils.MARKER_EXIT_TEST:   "main 的結束標記",
+    }
+
+    print("")
+    print("期望的邊界：")
+    for text, label in expected.items():
+        print("  %-18s %r" % (label, text))
+    print("  %-18s %d 個 '='" % ("分隔線", len(pps_log_utils.SEPARATOR)))
+
+    print("")
+    print("檔案裡長得像邊界的行：")
+
+    hits = 0
+    for number, line in enumerate(lines, 1):
+        entry = pps_log_utils.parse_entry(line)
+        message = entry["message"] if entry else line
+        stripped = message.strip()
+
+        is_arrow = "---->" in stripped or "--->" in stripped
+        is_equals = stripped and set(stripped) == set("=")
+        if not (is_arrow or is_equals):
+            continue
+
+        hits += 1
+
+        if is_equals:
+            verdict = ("相符" if stripped == pps_log_utils.SEPARATOR
+                       else "不符：%d 個 '='，期望 %d 個"
+                            % (len(stripped), len(pps_log_utils.SEPARATOR)))
+            shown = "%d 個 '='" % len(stripped)
+        elif stripped in expected:
+            verdict = "相符（%s）" % expected[stripped]
+            shown = repr(message)
+        else:
+            verdict = "不符：沒有任何一個期望的字串與它一字不差"
+            shown = repr(message)
+
+        print("  第 %d 行  %s" % (number, shown))
+        print("           → %s" % verdict)
+        if entry is None and line.lstrip().startswith("["):
+            # 看起來想當 entry（以 [ 開頭）卻沒被認出來：timestamp 的格式與
+            # ENTRY_RE 對不上，比對到的是「整行」而不是 message —— 那本身
+            # 就是切不開的原因，而且從輸出上看不出來，所以明講。
+            #
+            # 不以 [ 開頭的行不印這一句：front_info 裡的分隔線本來就沒有
+            # timestamp，對它說「沒被認成 entry」是雜訊。
+            print("           → 這一行以 [ 開頭卻沒被認成帶 timestamp 的"
+                  "格式，所以比對的是整行")
+            print("           → 整行：%r" % line)
+
+    if not hits:
+        print("  （一行都沒有：這份 log 裡沒有 '---->' 也沒有整行的 '='）")
+    print("")
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="把一份 PPS log 切段並印出來（開發與驗證用）")
@@ -109,6 +178,9 @@ def main():
                         help="印出完整的 JSON，而不是摘要")
     parser.add_argument("--lines", action="store_true",
                         help="摘要之後，再印出每一段的前後幾行，核對邊界")
+    parser.add_argument("--markers", action="store_true",
+                        help="找出長得像邊界的每一行，並指出差在哪裡"
+                             "（某一段切不開時跑這個）")
     parser.add_argument("--context", type=int, default=3,
                         help="搭配 --lines：每段頭尾各印幾行（預設 3）")
     args = parser.parse_args()
@@ -125,6 +197,9 @@ def main():
         return 0
 
     _print_summary(doc, args.log_path)
+
+    if args.markers:
+        _print_markers(doc, args.log_path)
 
     if args.lines:
         _print_lines(doc, args.log_path, args.context)

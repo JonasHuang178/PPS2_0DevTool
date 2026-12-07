@@ -149,7 +149,7 @@ def _is_separator(line):
     會把 back_info 整段吃掉；兩種都認的誤判風險則是「某一行剛好只有 72 個
     等號」，那在 log 裡不會無緣無故出現。
     """
-    return _message_of(line).rstrip() == SEPARATOR
+    return _message_of(line).strip() == SEPARATOR
 
 
 def _marker(expected):
@@ -159,7 +159,13 @@ def _marker(expected):
     log 印出「等一下會看到 ----> Run Pattern」這類訊息時提早切段。
     """
     def matches(line):
-        return _message_of(line).rstrip() == expected
+        # strip 兩端而不是只去尾端：level 欄位後面補幾個空白是排版，不是內容。
+        # 只去尾端的話，`] [  MSG    ]   ----> Run Pattern` 這種多一個空白的
+        # 寫法就比不到，而症狀是那一段把後面整個吃掉 —— 不會報錯。
+        #
+        # 這不違反「完全相符、區分大小寫」：被忽略的只有前後的空白，
+        # 字串本身的內容與大小寫仍然要一字不差。
+        return _message_of(line).strip() == expected
     return matches
 
 
