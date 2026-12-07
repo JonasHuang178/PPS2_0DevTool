@@ -181,6 +181,36 @@ SECTIONS = {
 
 ---
 
+## 用命令列看一份 log 切成什麼樣
+
+```bash
+python3 tools/pps_log.py <log>              # 切段摘要
+python3 tools/pps_log.py <log> --lines      # 再印出每段的前後幾行，核對邊界
+python3 tools/pps_log.py <log> --json       # 完整的 JSON
+```
+
+```
+scripts/log_info/samples/sample_truncated.log  43 行
+
+  section     present    lines               行數   entry
+  ------------------------------------------------------
+  front_info  yes        1 - 33              33       -
+  pre         yes        34 - 38              5       5
+  main        yes        39 - 43 *            5       5
+  post        -          -                    0       0
+  back_info   -          -                    0       -
+
+  * log 在 main 中斷（沒找到它的結束標記）
+  找到 19 個欄位
+```
+
+拿到一份新的 log、或懷疑邊界切錯時，第一件事就是跑這支看行號對不對；
+`--lines` 會把每一段的頭尾印出來，結束標記就落在每段的最後一行。
+
+這支住在 `tools/` 而不是 `scripts/`，因為兩條硬性規則：共用模組不准印
+stdout（AUTHORING 3.8），入口腳本不准有自訂的命令列參數（禁止清單）——
+後者加了之後，命令列與 Qt 兩條路徑的行為就分岔了。
+
 ## log 的五段結構
 
 `pps_log_utils` 認得的 log 由**五個區段組成，順序固定**：

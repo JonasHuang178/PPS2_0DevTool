@@ -112,8 +112,10 @@ PPS2_0DevTool/
 │   ├── app_icon_{16..256}.png          去背後的多尺寸圖（內嵌進執行檔）
 │   └── PPS2_0DevTool.ico               多尺寸 ICO（給 RC_ICONS 用）
 │
-├── tools/
-│   └── make_app_icon.py      圖示資產產生腳本（**不是**建置步驟）
+├── tools/                    開發用小工具（**不參與建置、不參與執行**）
+│   ├── make_app_icon.py      圖示資產產生腳本
+│   └── pps_log.py            把一份 log 切段印出來，核對邊界
+│                             （`python3 tools/pps_log.py <log>`）
 │
 ├── ci/
 │   └── pps-ai-analysis.gitlab-ci.yml  五步分析流程的 GitLab CI 範例
