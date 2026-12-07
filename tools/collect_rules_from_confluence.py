@@ -43,6 +43,8 @@ stdout）、2 路徑層數不對或走不到（什麼都沒產）。
             feat                               加上 p1、p2
                 p1          "v1.0"             收 p1、p2、p3
                 p2
+            Pre-process     階段頁，案例收到 phase_cases.pre
+            Post-process    階段頁，案例收到 phase_cases.post
         sd
             feat
                 p3
@@ -68,6 +70,18 @@ Confluence，可以先用它確認解析規則符合實際頁面的長相，再�
 
 「測項說明」後面接的是**文字不是表格**，只有階層最後一層（實際測項那一頁）會
 寫它。它不參與分析，收下來只為了印在最後的報告上。
+
+log 框架跑的是 pre-process() / main-process() / post-process()，前後兩個階段各
+有一份案例清單，寫在**獨立的頁面**上（PHASE_PAGES，實際是掛在 ssd 那一層的
+Pre-process 與 Post-process）。那種頁面只有「案例清單」一個區段，沒有額外資訊
+也沒有測項說明，而且它的案例**不併進主流程那一份**，另外放在：
+
+    "phase_cases": {"pre": [...], "post": [...]}
+
+路徑不必為它們改 —— 照樣指到測項頁（"v1.0, ssd, feat, p1"）。走路徑的時候每一
+層的子頁本來就列過一遍了（而且帶著內文），階段頁就是從那份清單裡挑出來的，所以
+這件事不會多發任何請求。認的是**頁面標題**而不是層數（不分大小寫），因此掛在哪
+一層都找得到；同一條路徑上有好幾份時深的覆蓋淺的，和規則同一個規則。
 
 區段標題只認 SECTION_EXTRACTS／SECTION_CASES 這兩個字串，**沒有別名**，但用什麼
 標記都行（項目符號、標題、單純一行字）—— 腳本找的是「這段文字之後的第一張表」。
@@ -215,6 +229,30 @@ SECTION_CASES = "案例清單"
 # 只有階層最後一層（p1、p2、p3 這種實際測項的頁面）會寫它；中間層沒寫不算錯，就
 # 只是沒有。一條路徑上有好幾頁都寫了的話，**深的那一頁贏**（和規則同一個道理）。
 SECTION_NOTE = "測項說明"
+
+# 階段頁：log 框架跑的是 pre-process() / main-process() / post-process()，前後
+# 兩個階段各有一份案例清單，寫在**獨立的頁面**上，標題就是下面這兩個。
+#
+# 這種頁面和規則頁有三個不同：
+#
+#   * 它**只有「案例清單」**，沒有「額外資訊」也沒有「測項說明」。所以不去找那
+#     兩個區段，少了不算錯 —— 照常找的話每一頁都會多記一條「找不到區段標題」，
+#     回傳值變成 1，真正的格式錯就混在噪音裡了。反過來，階段頁上真的寫了「額外
+#     資訊」才是寫錯地方，那個會記進 problems。
+#   * 它的案例**不併進主流程那一份**，各自放在 JSON 的 phase_cases 底下。攪在
+#     一起的話，判主流程的失敗時會把前置階段的案例一起考慮，而那種錯答案是看不
+#     出異常的。
+#   * 它不必在路徑上。路徑照樣指到測項頁（"v1.0, ssd, feat, p1"），階段頁放在
+#     路徑上**任何一層的子頁**都找得到 —— 實際的擺法是掛在 ssd 這一層。
+#
+# 標題比對不分大小寫（"Pre-process" 和 "pre-process" 都算），其餘字元要完全
+# 相同，連字號與空白都算。鍵是頁面標題，值是階段代號（會變成 JSON 的鍵）。
+#
+# 同一條路徑上有好幾份時**深的覆蓋淺的**，和規則同一個規則（依案例編號）。
+PHASE_PAGES = {
+    "Pre-process": "pre",
+    "Post-process": "post",
+}
 
 # 表格的欄位名稱。頁面上欄位的**順序可以不一樣**、也可以多出沒用到的欄
 # （備註之類），腳本是照標頭的名稱對欄的。
@@ -738,11 +776,15 @@ def build_cases(rows, problems):
     return cases
 
 
-def parse_rules(storage, allow_container=False):
+def parse_rules(storage, allow_container=False, cases_only=False):
     """storage → {"extracts": [...], "cases": [...], "note": "...", "problems": [...]}。
 
     allow_container 開著時，**整頁一張表都沒有就回 None** —— 階層裡的 v1.0、
     ssd 這種只拿來分類的頁面就是這樣，它們不是寫錯，不該報錯。
+
+    cases_only 是階段頁（PHASE_PAGES）用的：那種頁面只有「案例清單」，所以不去
+    找另外兩個區段。頁面上真的寫了「額外資訊」就記一條 problem —— 階段頁只負責
+    案例，額外資訊寫在那裡不會被讀到，而「寫了卻沒生效」是最難發現的那種錯。
     """
     problems = []
     tables, texts, spans = read_page(storage)
@@ -756,11 +798,18 @@ def parse_rules(storage, allow_container=False):
 
     extracts, cases = [], []
 
-    table = table_after(tables, texts, SECTION_EXTRACTS, problems)
-    if table is not None:
-        extracts = build_extracts(
-            rows_as_dicts(table, EXTRACT_FIELDS, SECTION_EXTRACTS, problems),
-            problems)
+    if cases_only:
+        if any(text.strip(" -*·•\t") == SECTION_EXTRACTS for _, text in texts):
+            problems.append("階段頁上寫了「%s」—— 階段頁只收「%s」，額外資訊"
+                            "要寫在測項頁上才讀得到"
+                            % (SECTION_EXTRACTS, SECTION_CASES))
+    else:
+        table = table_after(tables, texts, SECTION_EXTRACTS, problems)
+        if table is not None:
+            extracts = build_extracts(
+                rows_as_dicts(table, EXTRACT_FIELDS, SECTION_EXTRACTS,
+                              problems),
+                problems)
 
     table = table_after(tables, texts, SECTION_CASES, problems)
     if table is not None:
@@ -770,13 +819,52 @@ def parse_rules(storage, allow_container=False):
             problems)
 
     return {"extracts": extracts, "cases": cases, "problems": problems,
-            "note": text_after(texts, tables, SECTION_NOTE),
+            "note": "" if cases_only else text_after(texts, tables,
+                                                     SECTION_NOTE),
             "tables_found": len(tables)}
 
 
 # ---------------------------------------------------------------------------
 # 五、照階層路徑走，把一整支收起來
 # ---------------------------------------------------------------------------
+
+def phase_keys():
+    """階段代號，照 PHASE_PAGES 的書寫順序，去掉重複的。
+
+    順序固定下來，JSON 裡的 phase_cases 與 stderr 的統計才每次都一樣 ——
+    兩次收集的輸出要能直接 diff。
+    """
+    out = []
+    for phase in PHASE_PAGES.values():
+        if phase not in out:
+            out.append(phase)
+    return out
+
+
+def phase_title(phase):
+    """階段代號 → PHASE_PAGES 裡的頁面標題。訊息要講頁面上真正的標題。"""
+    for page_title, one in PHASE_PAGES.items():
+        if one == phase:
+            return page_title
+    return phase
+
+
+def phase_of(title):
+    """頁面標題 → 階段代號。不是階段頁就回空字串。
+
+    不分大小寫：頁面標題是人打的，"Pre-process" 和 "pre-process" 指的是同一頁。
+    區段標題那邊是完全比對，這裡放寬不衝突 —— 區段認錯會讓整張表套上另一組
+    欄位（看起來像別的毛病），頁面標題認錯只會讓這一頁走錯桶，而桶是空的就
+    一眼看得出來。
+    """
+    name = (title or "").strip().casefold()
+    if not name:
+        return ""
+    for page_title, phase in PHASE_PAGES.items():
+        if page_title.strip().casefold() == name:
+            return phase
+    return ""
+
 
 class PathNotFound(Exception):
     """有路徑走不到，而且 STRICT_PATHS 開著 —— 整個收集作廢。"""
@@ -933,21 +1021,26 @@ class ConfluencePages(object):
 
 
 def walk_path(pages, path, problems):
-    """照標題一層一層往下走，回**整條鏈**（路徑上每一頁，由淺到深）。
+    """照標題一層一層往下走，回 (整條鏈, 每一層的子頁)。
 
-    回的是清單而不是只有終點：規則是分散在各層的 —— v1.0 放通則、ssd 放這類
-    裝置共用的、p1 放最專屬的 —— 所以路徑上每一頁都要收。
+    鏈是路徑上每一頁，由淺到深 —— 規則是分散在各層的（v1.0 放通則、ssd 放這
+    類裝置共用的、p1 放最專屬的），所以路徑上每一頁都要收。
 
-    走不到回 None，並**把那一層有哪些頁面列出來** —— 路徑寫錯時那是唯一有用
-    的資訊，沒有它只能去瀏覽器上一層一層對。
+    第二個回傳值是**走路徑時順手拿到的子頁清單**，kids[i] 對應 chain[i]：往下
+    一層的時候本來就得列出子頁才找得到下一頁，而 children() 是帶 body.storage
+    的，內容早就在手上。階段頁就是從這裡挖出來的，所以那一段不會多發任何請求。
+    終點那一層沒列過（kids 最後一個是 None）—— 它底下的頁面由子樹那一趟走到。
+
+    走不到回 (None, None)，並**把那一層有哪些頁面列出來** —— 路徑寫錯時那是
+    唯一有用的資訊，沒有它只能去瀏覽器上一層一層對。
     """
     if not path:
         # 空路徑 = 不挑，從 ROOT_PAGE 本身開始收。
         node = pages.root()
         if node is None:
             problems.append("拿不到 ROOT_PAGE 那一頁")
-            return None
-        return [node]
+            return None, None
+        return [node], [None]
 
     node = pages.top(path[0])
     if node is None:
@@ -955,11 +1048,13 @@ def walk_path(pages, path, problems):
                         % (path[0],
                            "請確認它在 ROOT_PAGE 底下" if ROOT_PAGE
                            else "請確認它在空間 %s 裡" % SPACE_KEY))
-        return None
+        return None, None
 
     chain = [node]
+    kids = []
     for title in path[1:]:
         children = pages.children(node["id"])
+        kids.append(children)
         found = _match_title(children, title)
         if found is None:
             problems.append(
@@ -967,20 +1062,31 @@ def walk_path(pages, path, problems):
                 % (" / ".join(path), node.get("title"), title,
                    "、".join(one.get("title") or "?" for one in children)
                    or "（一頁都沒有）"))
-            return None
+            return None, None
         node = found
         chain.append(node)
 
-    return chain
+    kids.append(None)
+    return chain, kids
 
 
 def collect(pages, paths, problems):
     """走每一條路徑，把路徑上每一頁與終點底下的子樹收成一份大集合。
 
-    回 {"extracts", "cases", "notes", "pages", "overrides"}。
+    回 {"extracts", "cases", "phase_cases", "notes", "pages", "overrides",
+        "phase_missing"}。
 
     **路徑上每一頁都收**（由淺到深），因為規則是分散在各層的：v1.0 放通則、
     ssd 放這類裝置共用的、feat 放這個功能的、p1 放最專屬的。
+
+    階段頁（PHASE_PAGES，實際是掛在 ssd 那一層的 Pre-process 與 Post-process）
+    另外處理：路徑上每一層的子頁都看一遍，標題命中的就收它的案例，但放進
+    phase_cases 自己那一桶，不併進主流程的 cases。路徑不必為它們改 —— 照樣
+    指到測項頁就好。
+
+    一條路徑上找不到某個階段頁，就記一句話進 phase_missing。**不進 problems、
+    不影響回傳值** —— 那一層還沒寫就是還沒寫，不是格式錯；但它會讓那個階段的
+    案例清單是空的，所以得看得見。
 
     撞名時誰贏看 ON_CONFLICT：
       "override"  後收到的取代先收到的 —— 路徑由淺到深收，所以**深的覆蓋
@@ -992,6 +1098,13 @@ def collect(pages, paths, problems):
     notes = []                       # [{"text", "source"}]，一個測項一份
     by_item, by_case = {}, {}        # 名稱 → (放在清單的第幾個, 來自哪一頁)
     visited = set()
+
+    # 階段代號 → 案例清單。桶先開好（就算一頁都沒收到也有這個鍵），這樣讀 JSON
+    # 的人分得出「這個階段沒有案例」和「這份 JSON 是舊版、還沒有這個欄位」。
+    phase_cases = dict((phase, []) for phase in phase_keys())
+    by_phase = dict((phase, {}) for phase in phase_keys())
+    phase_found = []                 # [(階段, 哪一頁)]，一條路徑算完就看一次
+    phase_missing = []               # 給人看的提醒，不進 problems
 
     def put(bucket, index_by_key, key, row, where, what):
         """把一筆規則／案例放進 bucket，處理撞名。回 True 表示這一頁多了一筆。"""
@@ -1015,15 +1128,25 @@ def collect(pages, paths, problems):
     def take(page, where):
         """解析一頁，把它的規則併進大集合。"""
         page_id = page.get("id") or "?"
+
+        # 「這一頁是階段頁」要記在 visited 檢查**之前**：兩條路徑共用同一個
+        # ssd 時，第二條走到的是同一頁，收是不必再收，但那條路徑確實有這個
+        # 階段頁 —— 記在後面的話第二條會被誤報成缺頁。
+        phase = phase_of(page.get("title"))
+        if phase:
+            phase_found.append((phase, where))
+
         if page_id in visited:
             return                      # 兩條路徑重疊的話不要收兩次
         visited.add(page_id)
 
-        result = parse_rules(storage_of(page), allow_container=True)
+        result = parse_rules(storage_of(page), allow_container=True,
+                             cases_only=bool(phase))
         if result is None:
             seen_pages.append({"id": page_id, "title": page.get("title"),
                                "path": where, "container": True,
-                               "extracts": 0, "cases": 0, "note": False})
+                               "extracts": 0, "cases": 0, "note": False,
+                               "phase": phase})
             return
 
         source = {"id": page_id, "title": page.get("title"), "path": where}
@@ -1034,9 +1157,16 @@ def collect(pages, paths, problems):
             if put(extracts, by_item, rule["item"], rule, where, "關鍵訊息"):
                 kept_rules += 1
 
+        # 階段頁的案例進它自己那一桶。這個分流放在 take() 裡面，所以不管這一頁
+        # 是從路徑、路徑上的子頁還是終點底下的子樹被發現的，結果都一樣。
+        bucket, index_by_key, what = cases, by_case, "案例"
+        if phase:
+            bucket, index_by_key = phase_cases[phase], by_phase[phase]
+            what = "%s 階段的案例" % phase
+
         for case in result["cases"]:
             case["source"] = source
-            if put(cases, by_case, case["id"], case, where, "案例"):
+            if put(bucket, index_by_key, case["id"], case, where, what):
                 kept_cases += 1
 
         # 測項說明：**同一支上深的覆蓋淺的，不同支各留一份**。
@@ -1059,10 +1189,11 @@ def collect(pages, paths, problems):
         seen_pages.append({"id": page_id, "title": page.get("title"),
                            "path": where, "container": False,
                            "extracts": kept_rules, "cases": kept_cases,
-                           "note": bool(result["note"])})
+                           "note": bool(result["note"]), "phase": phase})
 
     for path in paths:
-        chain = walk_path(pages, path, problems)
+        mark = len(phase_found)         # 這一條路徑開始之前的位置
+        chain, kids = walk_path(pages, path, problems)
         if chain is None:
             if STRICT_PATHS:
                 raise PathNotFound(" / ".join(path) or "ROOT_PAGE")
@@ -1074,6 +1205,18 @@ def collect(pages, paths, problems):
                 continue
             where = " / ".join(path[:depth]) or (node.get("title") or "root")
             take(node, where)
+
+        # 階段頁：路徑上每一層的子頁裡，標題命中 PHASE_PAGES 的那些。
+        #
+        # kids 是 walk_path 走路徑時順手拿到的，而且帶著內文，所以這一圈**不發
+        # 任何請求**。由淺到深走，所以同一條路徑上有好幾份時深的覆蓋淺的。
+        for depth, children in enumerate(kids, start=1):
+            parent = (" / ".join(path[:depth])
+                      or (chain[depth - 1].get("title") or "root"))
+            for child in children or ():
+                if not phase_of(child.get("title")):
+                    continue
+                take(child, "%s / %s" % (parent, child.get("title") or "?"))
 
         # 終點底下的子樹：get_descendant_pages 是深度優先，parent_id 讓我們
         # 接得出路徑。路徑指到葉頁時這裡什麼都不會多收。
@@ -1087,13 +1230,25 @@ def collect(pages, paths, problems):
             titles[child["id"]] = child_where
             take(child, child_where)
 
+        # 這一條路徑上找到了哪幾個階段。少的那些提醒一句 —— 頁面找到了但一個
+        # 案例都沒收到是另一回事（那會進 problems），這裡只講「找不到那一頁」。
+        got = set(one for one, _ in phase_found[mark:])
+        label = " / ".join(path) or "ROOT_PAGE 底下全部"
+        for phase in phase_keys():
+            if phase in got:
+                continue
+            phase_missing.append(
+                "找不到「%s」這一頁（%s）—— phase_cases.%s 會是空的"
+                % (phase_title(phase), label, phase))
+
         if MAX_PAGES is not None and len(visited) >= MAX_PAGES:
             problems.append("收到 %d 頁就停了（MAX_PAGES）—— 可能還沒收完"
                             % MAX_PAGES)
             break
 
-    return {"extracts": extracts, "cases": cases, "notes": notes,
-            "pages": seen_pages, "overrides": overrides}
+    return {"extracts": extracts, "cases": cases, "phase_cases": phase_cases,
+            "notes": notes, "pages": seen_pages, "overrides": overrides,
+            "phase_missing": phase_missing}
 
 
 # ---------------------------------------------------------------------------
@@ -1200,6 +1355,25 @@ _C_TIMEOUT = ["CASE-003", "連線逾時", 'log 裡出現 "Timeout" 或 "timed ou
               "PPS-5678"]
 
 
+# 階段頁上的案例。編號前綴刻意和主流程的 CASE-xxx 不一樣，但**就算一樣也不會
+# 互相覆蓋** —— 它們在不同的桶裡。
+_C_PRE_MOUNT = ["PRE-001", "掛載失敗", 'log 裡出現 "mount failed"。',
+                "測試開始前 device 沒有被掛起來，後面的測項一個都不會跑。",
+                "確認 device 有沒有被別的程序佔住，重新掛載後再跑一次。",
+                "PPS-2001"]
+_C_PRE_FW = ["PRE-002", "韌體版本不符",
+             'log 裡出現 "firmware mismatch"。',
+             "燒進去的韌體不是這一輪要測的版本，前置檢查就擋下來了。",
+             "重新燒錄這一輪指定的版本，再從頭跑一次。"]
+_C_POST_UNMOUNT = ["POST-001", "卸載逾時", 'log 裡出現 "unmount timeout"。',
+                   "收尾時 device 還在忙，卸載等不到回應。",
+                   "確認背景還有沒有沒結束的寫入，調長等待秒數後重跑收尾。"]
+_C_POST_COLLECT = ["POST-002", "log 收集失敗",
+                   'log 裡出現 "collect log failed"。',
+                   "收尾要把 device 上的 log 撈回來，但路徑不存在或權限不足。",
+                   "檢查收集路徑與權限，手動撈一次確認撈得到。"]
+
+
 # CASE-001 的 p1 專屬版本：編號一樣，所以會覆蓋 v1.0 的那一份。
 _C_FAIL_P1 = ["CASE-001", "測試案例失敗（p1）",
               'log 裡出現 "Test Case Fail" 這個字串。',
@@ -1227,6 +1401,18 @@ def _rules_page(erows, crows, note=""):
             + _table(_C_HEAD_JIRA if wide else _C_HEAD, crows))
 
 
+def _cases_page(crows):
+    """組一頁**階段頁**的 storage：只有案例清單，沒有另外兩個區段。
+
+    有任何一列帶了純紀錄欄就用加長版的標頭，短的那幾列補空格 —— 真的表格是
+    長方形的，某一列少一格會被當成合併儲存格，那是這個假樹不該製造的雜訊。
+    """
+    head = _C_HEAD_JIRA if any(len(row) > len(_C_HEAD) for row in crows) else _C_HEAD
+    rows = [list(row) + [""] * (len(head) - len(row)) for row in crows]
+    return ("<ul><li><p>%s</p></li></ul>" % SECTION_CASES
+            + _table(head, rows))
+
+
 # --file 以外的單頁範例：三條規則、兩個案例，全在一頁。
 SAMPLE_STORAGE = _rules_page([_R_MODE, _R_DEVICE, _R_VERSION],
                              [_C_FAIL, _C_TIMEOUT])
@@ -1236,6 +1422,7 @@ _CONTAINER = "<p>這一層只是分類，規則寫在底下的頁面。</p>"
 
 # 內建的假頁面階層，供 --demo 使用：
 #   v1.0 / ssd / feat / p1、p2        v1.0 / sd / feat / p3
+#   v1.0 / ssd / Pre-process、Post-process      （階段頁，只有案例清單）
 #   v2.0 / ssd、sd                    （v2.0 底下還沒寫規則）
 FAKE_TREE = {
     # "0" 就是 ROOT_PAGE 那一頁：版本頁的共同父頁面。
@@ -1253,6 +1440,12 @@ FAKE_TREE = {
             "storage": _rules_page([_R_MODE_P1], [_C_FAIL_P1],
                                    note="本測項是一個測試 device 是否正常運作"
                                         "的基本功能測試。")},
+    # 階段頁：掛在 ssd 這一層，是 feat 的兄弟。路徑指到 p1 時它們既不在路徑上、
+    # 也不在 p1 的子樹裡 —— 靠 PHASE_PAGES 認標題才收得到。
+    "115": {"title": "Pre-process", "parent": "110",
+            "storage": _cases_page([_C_PRE_MOUNT, _C_PRE_FW])},
+    "116": {"title": "Post-process", "parent": "110",
+            "storage": _cases_page([_C_POST_UNMOUNT, _C_POST_COLLECT])},
     "113": {"title": "p2", "parent": "111",
             "storage": _rules_page([_R_FAILED_ITEM], [],
                                    note="本測項逐一跑完全部測項並收集失敗清單。"
@@ -1354,7 +1547,11 @@ def run_single(args, problems):
 
     print("storage  : %d 字元" % len(storage), file=sys.stderr)
 
-    result = parse_rules(storage)
+    # --page 指到階段頁時照階段頁解析（404 排查的流程就是「同一個 id 用 --page
+    # 再跑一次」，那時候不該多報一條「找不到額外資訊」）。--file 認不出來 ——
+    # 存下來的 storage 檔裡沒有頁面標題，所以那條路照規則頁解析。
+    phase = phase_of(page.get("title"))
+    result = parse_rules(storage, cases_only=bool(phase))
     source = {"id": page.get("id"), "title": page.get("title"), "path": where}
     for rule in result["extracts"]:
         rule["source"] = source
@@ -1366,13 +1563,19 @@ def run_single(args, problems):
     if result["note"]:
         notes.append({"text": result["note"], "source": source})
 
-    return {"extracts": result["extracts"], "cases": result["cases"],
+    phase_cases = dict((one, []) for one in phase_keys())
+    if phase:
+        phase_cases[phase] = result["cases"]
+
+    return {"extracts": result["extracts"],
+            "cases": [] if phase else result["cases"],
+            "phase_cases": phase_cases,
             "notes": notes, "overrides": [],
             "pages": [{"id": page.get("id"), "title": page.get("title"),
                        "path": where, "container": False,
                        "extracts": len(result["extracts"]),
                        "cases": len(result["cases"]),
-                       "note": bool(result["note"])}]}
+                       "note": bool(result["note"]), "phase": phase}]}
 
 
 def run_paths(args, problems):
@@ -1515,6 +1718,9 @@ def main():
     result = {
         "extracts": collected["extracts"],
         "cases": collected["cases"],
+        "phase_cases": collected.get("phase_cases")
+                       or dict((one, []) for one in phase_keys()),
+        "phase_missing": collected.get("phase_missing") or [],
         "notes": collected.get("notes") or [],
         "pages": collected["pages"],
         "overrides": collected.get("overrides") or [],
@@ -1530,12 +1736,17 @@ def main():
              sum(len(one["conds"]) for one in result["extracts"])),
           file=sys.stderr)
     print("案例     : %d 個" % len(result["cases"]), file=sys.stderr)
+    print("階段案例 : %s"
+          % "、".join("%s %d 個" % (one, len(result["phase_cases"][one]))
+                      for one in phase_keys()), file=sys.stderr)
     print("測項說明 : %d 份" % len(result["notes"]), file=sys.stderr)
 
     for one in rules_pages:
         print("  %-28s 關鍵訊息 %d、案例 %d%s"
               % (one["path"], one["extracts"], one["cases"],
-                 "、測項說明" if one.get("note") else ""), file=sys.stderr)
+                 ("、%s 階段" % one["phase"]) if one.get("phase")
+                 else ("、測項說明" if one.get("note") else "")),
+              file=sys.stderr)
 
     for one in result["notes"]:
         # 說明可能是好幾段，摘要只印第一行 —— 完整的在 JSON 裡。
@@ -1549,6 +1760,14 @@ def main():
         print("-" * 60, file=sys.stderr)
         for one in result["overrides"]:
             print("↑ %s" % one, file=sys.stderr)
+
+    # 缺階段頁：印在 problems **前面**，而且自己講清楚回傳值不會變 —— 兩種訊息
+    # 都用 ⚠️ 開頭，不說的話看起來像同一類。
+    if result["phase_missing"]:
+        print("-" * 60, file=sys.stderr)
+        for one in result["phase_missing"]:
+            print("⚠️ %s" % one, file=sys.stderr)
+        print("（還沒寫那一頁不算格式錯，回傳值不變）", file=sys.stderr)
 
     if problems:
         print("-" * 60, file=sys.stderr)
