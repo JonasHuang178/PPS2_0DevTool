@@ -122,12 +122,14 @@ def _print_markers(doc, path):
     print("期望的邊界：")
     for text, label in expected.items():
         print("  %-18s %r" % (label, text))
-    print("  %-18s %d 個 '='" % ("分隔線", len(pps_log_utils.SEPARATOR)))
+    print("  %-18s %d 個 '='；第 3 條結束 front_info，第 4 條結束 post"
+          % ("分隔線", len(pps_log_utils.SEPARATOR)))
 
     print("")
     print("檔案裡長得像邊界的行：")
 
     hits = 0
+    separators = 0
     for number, line in enumerate(lines, 1):
         entry = pps_log_utils.parse_entry(line)
         message = entry["message"] if entry else line
@@ -141,9 +143,16 @@ def _print_markers(doc, path):
         hits += 1
 
         if is_equals:
-            verdict = ("相符" if stripped == pps_log_utils.SEPARATOR
-                       else "不符：%d 個 '='，期望 %d 個"
-                            % (len(stripped), len(pps_log_utils.SEPARATOR)))
+            if stripped == pps_log_utils.SEPARATOR:
+                separators += 1
+                # 分隔線要數第幾條，因為 front_info 自己內含兩條。只說
+                # 「相符」的話，看不出來它是不是**該**結束某一段的那一條。
+                role = {3: "（結束 front_info）", 4: "（結束 post）"}.get(
+                    separators, "")
+                verdict = "相符：第 %d 條%s" % (separators, role)
+            else:
+                verdict = ("不符：%d 個 '='，期望 %d 個"
+                           % (len(stripped), len(pps_log_utils.SEPARATOR)))
             shown = "%d 個 '='" % len(stripped)
         elif stripped in expected:
             verdict = "相符（%s）" % expected[stripped]
@@ -167,6 +176,11 @@ def _print_markers(doc, path):
 
     if not hits:
         print("  （一行都沒有：這份 log 裡沒有 '---->' 也沒有整行的 '='）")
+    elif separators < 4:
+        print("")
+        print("  只有 %d 條符合的分隔線；完整的 log 應該有 4 條"
+              "（front_info 內含 2 條、第 3 條結束它、第 4 條結束 post）"
+              % separators)
     print("")
 
 

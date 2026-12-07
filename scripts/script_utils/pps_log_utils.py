@@ -24,8 +24,11 @@ log 的結構
 五個區段，順序固定：
 
     行 1              ┐
+    ====（72 個）     │ ← 第 1 條，屬於這一段
                       │ front_info     無 timestamp
-    ====（72 個）     ┘ ← 結束這一段
+    ====（72 個）     │ ← 第 2 條，屬於這一段
+                      │
+    ====（72 個）     ┘ ← 第 3 條才是結尾
                       ┐
                       │ pre            每行有 timestamp
     ----> Run Pattern....┘ ← 結束這一段
@@ -41,9 +44,13 @@ log 的結構
 
 **結束那一行屬於它結束的那一段**，下一段從它的下一行開始。
 
-切段是**循序走一遍**，不是「找標頭」。72 個 `=` 出現兩次，但狀態機第一次遇到
-是結束 front_info、第二次是結束 post，不會混淆 —— 這也表示整份檔案掃一遍
-就夠，不需要回頭找。
+`front_info` 自己內含兩條分隔線，**第 3 條**才是它的結尾；`post` 則是遇到
+下一條（整份檔案的第 4 條）就結束。所以結束條件除了「長什麼樣」還要有
+「第幾次」，兩者都寫在 SECTION_RULES 裡。
+
+切段是**循序走一遍**，不是「找標頭」。分隔線在檔案裡出現四次，但狀態機是
+依序推進的：前三條都在 front_info 的計數裡，第四條時它已經走到 post 了 ——
+不需要回頭找，整份檔案掃一遍就夠。
 
 ---------------------------------------------------------------------------
 尚未實作的部分
@@ -173,15 +180,21 @@ def _marker(expected):
 #
 # **這張表是唯一描述「區段怎麼切」的地方。** 邊界規則改了只改這裡，底下的
 # 狀態機不動，輸出的形狀也不動。
+#
+# 每一列是 (區段名稱, 這一行是不是結束標記, 第幾次出現才算結束)。
+#
+# 「第幾次」是必要的，不是過度設計：front_info 自己內含兩條分隔線，第 3 條
+# 才是它的結尾。少了這個次數，front_info 會在第 1 條就被切斷，而後面四段
+# 全部跟著錯位 —— 那種錯位不會報錯，只會讓每一段的行號都不對。
 SECTION_RULES = (
-    ("front_info", _is_separator),
-    ("pre",        _marker(MARKER_RUN_PATTERN)),
-    ("main",       _marker(MARKER_EXIT_TEST)),
-    ("post",       _is_separator),
-    ("back_info",  None),          # 沒有結束條件：一路到檔案結尾
+    ("front_info", _is_separator,                3),
+    ("pre",        _marker(MARKER_RUN_PATTERN),  1),
+    ("main",       _marker(MARKER_EXIT_TEST),    1),
+    ("post",       _is_separator,                1),
+    ("back_info",  None,                         0),  # 一路到檔案結尾
 )
 
-SECTION_ORDER = tuple(name for name, _rule in SECTION_RULES)
+SECTION_ORDER = tuple(name for name, _rule, _n in SECTION_RULES)
 
 # 哪幾段的每一行帶 timestamp。只有這幾段會去數 entry。
 TIMESTAMPED_SECTIONS = frozenset(["pre", "main", "post"])
@@ -250,6 +263,9 @@ def split_sections(text):
     檔案在中途結束時（跑到一半掛掉的 log），當下那一段 complete 為 False、
     後面的段落 present 為 False。這**不是錯誤**：那正是「這次執行沒跑完」
     這個事實的表現方式，呼叫端要自己決定怎麼呈現。
+
+    「結束標記出現第幾次才算結束」由 SECTION_RULES 指定；次數不足也算沒找到
+    （front_info 只有兩條分隔線時，complete 為 False）。
     """
     lines = text.splitlines()
     total = len(lines)
@@ -257,7 +273,7 @@ def split_sections(text):
     sections = collections.OrderedDict()
     pos = 0
 
-    for name, terminator in SECTION_RULES:
+    for name, terminator, occurrence in SECTION_RULES:
         if pos >= total:
             sections[name] = Section(name, present=False)
             continue
@@ -270,8 +286,15 @@ def split_sections(text):
             complete = True
             pos = total
         else:
+            # 數到第 occurrence 次才算結束。計數從這一段的開頭重新起算，
+            # 不是整份檔案累計 —— 每一段只管自己看到幾次。
             index = pos
-            while index < total and not terminator(lines[index]):
+            seen = 0
+            while index < total:
+                if terminator(lines[index]):
+                    seen += 1
+                    if seen >= occurrence:
+                        break
                 index += 1
 
             if index < total:
