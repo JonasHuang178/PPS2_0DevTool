@@ -50,6 +50,11 @@ def _print_summary(doc, path):
         if not section["present"]:
             state = "-"
             lines = "-"
+        elif section["lines"] is None:
+            # 有這一段，但一行都沒有：結束標記就落在它的第一行，而那一行
+            # 屬於下一段（EXCLUSIVE）。
+            state = "yes"
+            lines = "（空）"
         elif section["complete"]:
             state = "yes"
             lines = "%d - %d" % tuple(section["lines"])
@@ -87,6 +92,10 @@ def _print_lines(doc, path, context):
             print("  （不存在）")
             continue
 
+        if section["lines"] is None:
+            print("  （空：結束標記就在它的第一行，而那一行屬於下一段）")
+            continue
+
         start, end = section["lines"]
         numbers = list(range(start, end + 1))
 
@@ -114,8 +123,8 @@ def _print_markers(doc, path):
         lines = handle.read().splitlines()
 
     expected = {
-        pps_log_utils.MARKER_RUN_PATTERN: "pre 的結束標記",
-        pps_log_utils.MARKER_EXIT_TEST:   "main 的結束標記",
+        pps_log_utils.MARKER_RUN_PATTERN: "main 的第一行",
+        pps_log_utils.MARKER_EXIT_TEST:   "main 的最後一行",
     }
 
     print("")

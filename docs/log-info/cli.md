@@ -224,10 +224,10 @@ stdout（AUTHORING 3.8），入口腳本不准有自訂的命令列參數（禁�
 ====（72 個）       ┘ ← 第 3 條才是結尾
                     ┐
                     │ pre                 每行有 timestamp
-----> Run Pattern....┘ ← 結束這一段
-                    ┐
+                    ┘ ← 在標記的前一行結束
+----> Run Pattern....┐ ← 這一行屬於 main
                     │ main                每行有 timestamp
-----> Exit Test.... ┘ ← 結束這一段
+----> Exit Test.... ┘ ← 這一行屬於 main，結束這一段
                     ┐
                     │ post                每行有 timestamp
 ====（72 個）       ┘ ← 結束這一段
@@ -236,21 +236,26 @@ stdout（AUTHORING 3.8），入口腳本不准有自訂的命令列參數（禁�
 EOF                 ┘
 ```
 
-**結束那一行屬於它結束的那一段**，下一段從它的下一行開始。
+結束那一行**屬於哪一段要逐段看**：分隔線與 `----> Exit Test....` 屬於它們
+結束的那一段，而 `----> Run Pattern....` 屬於**下一段**（`main` 的第一行）
+—— `pre` 在它的前一行就結束了。
 
 `front_info` 自己內含兩條分隔線，**第 3 條**才是它的結尾；`post` 遇到下一條
 （整份檔案的第 4 條）就結束。所以結束條件除了「長什麼樣」還有「第幾次」，
 兩者都寫在 `SECTION_RULES` 裡：
 
 ```python
+#   (區段名稱, 這一行是不是結束標記, 第幾次出現才算結束, 那一行算不算這一段)
 SECTION_RULES = (
-    ("front_info", _is_separator,                3),
-    ("pre",        _marker(MARKER_RUN_PATTERN),  1),
-    ("main",       _marker(MARKER_EXIT_TEST),    1),
-    ("post",       _is_separator,                1),
-    ("back_info",  None,                         0),  # 一路到檔案結尾
+    ("front_info", _is_separator,                3, INCLUSIVE),
+    ("pre",        _marker(MARKER_RUN_PATTERN),  1, EXCLUSIVE),
+    ("main",       _marker(MARKER_EXIT_TEST),    1, INCLUSIVE),
+    ("post",       _is_separator,                1, INCLUSIVE),
+    ("back_info",  None,                         0, INCLUSIVE),  # 到檔案結尾
 )
 ```
+
+`EXCLUSIVE` 表示結束那一行屬於**下一段**。
 
 計數是**從每一段的開頭重新起算**，不是整份檔案累計 —— 每一段只管自己看到
 幾次。少了這個次數，`front_info` 會在第 1 條就被切斷，而後面四段全部跟著
@@ -263,7 +268,7 @@ SECTION_RULES = (
 | | 規則 |
 |---|---|
 | `====` | 精確 **72** 個 `=`；帶不帶 timestamp 都認。整份 log 共 4 條：前 2 條在 `front_info` 裡面，第 3 條結束 `front_info`，第 4 條結束 `post` |
-| `----> Run Pattern....` | **完全相符，區分大小寫**（**四個點**）；比對的是 message 部分，不是整行 |
+| `----> Run Pattern....` | **完全相符，區分大小寫**（**四個點**）；比對的是 message 部分，不是整行。這一行是 `main` 的第一行，不屬於 `pre` |
 | `----> Exit Test....` | 同上 |
 
 比對 message 而不是整行，是為了讓「log 裡印出一句提到這個標記的訊息」不會

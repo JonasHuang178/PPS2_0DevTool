@@ -31,10 +31,10 @@ log 的結構
     ====（72 個）     ┘ ← 第 3 條才是結尾
                       ┐
                       │ pre            每行有 timestamp
-    ----> Run Pattern....┘ ← 結束這一段
-                      ┐
+                      ┘ ← 在標記的前一行結束
+    ----> Run Pattern....┐ ← 這一行屬於 main
                       │ main           每行有 timestamp
-    ----> Exit Test....┘ ← 結束這一段
+    ----> Exit Test....┘ ← 這一行屬於 main，結束這一段
                       ┐
                       │ post           每行有 timestamp
     ====（72 個）     ┘ ← 結束這一段
@@ -42,7 +42,9 @@ log 的結構
                       │ back_info      無 timestamp
     EOF               ┘
 
-**結束那一行屬於它結束的那一段**，下一段從它的下一行開始。
+結束那一行**屬於哪一段要逐段看**：分隔線與 `----> Exit Test....` 屬於它們
+結束的那一段，而 `----> Run Pattern....` 屬於**下一段**（main）—— pre 在它
+的前一行就結束了。這寫在 SECTION_RULES 的第四欄。
 
 `front_info` 自己內含兩條分隔線，**第 3 條**才是它的結尾；`post` 則是遇到
 下一條（整份檔案的第 4 條）就結束。所以結束條件除了「長什麼樣」還要有
@@ -181,20 +183,32 @@ def _marker(expected):
 # **這張表是唯一描述「區段怎麼切」的地方。** 邊界規則改了只改這裡，底下的
 # 狀態機不動，輸出的形狀也不動。
 #
-# 每一列是 (區段名稱, 這一行是不是結束標記, 第幾次出現才算結束)。
+# 每一列是：
+#
+#   (區段名稱, 這一行是不是結束標記, 第幾次出現才算結束, 那一行算不算這一段)
 #
 # 「第幾次」是必要的，不是過度設計：front_info 自己內含兩條分隔線，第 3 條
 # 才是它的結尾。少了這個次數，front_info 會在第 1 條就被切斷，而後面四段
 # 全部跟著錯位 —— 那種錯位不會報錯，只會讓每一段的行號都不對。
+#
+# 「算不算這一段」逐段不同，所以是一欄而不是一條通則：
+#
+#   INCLUSIVE  結束那一行屬於這一段，下一段從下一行開始
+#   EXCLUSIVE  結束那一行屬於**下一段**，這一段在它的前一行就結束
+#
+# ----> Run Pattern.... 是 main 的第一行（EXCLUSIVE），其餘都是 INCLUSIVE。
+INCLUSIVE = True
+EXCLUSIVE = False
+
 SECTION_RULES = (
-    ("front_info", _is_separator,                3),
-    ("pre",        _marker(MARKER_RUN_PATTERN),  1),
-    ("main",       _marker(MARKER_EXIT_TEST),    1),
-    ("post",       _is_separator,                1),
-    ("back_info",  None,                         0),  # 一路到檔案結尾
+    ("front_info", _is_separator,                3, INCLUSIVE),
+    ("pre",        _marker(MARKER_RUN_PATTERN),  1, EXCLUSIVE),
+    ("main",       _marker(MARKER_EXIT_TEST),    1, INCLUSIVE),
+    ("post",       _is_separator,                1, INCLUSIVE),
+    ("back_info",  None,                         0, INCLUSIVE),  # 到檔案結尾
 )
 
-SECTION_ORDER = tuple(name for name, _rule, _n in SECTION_RULES)
+SECTION_ORDER = tuple(name for name, _rule, _n, _incl in SECTION_RULES)
 
 # 哪幾段的每一行帶 timestamp。只有這幾段會去數 entry。
 TIMESTAMPED_SECTIONS = frozenset(["pre", "main", "post"])
@@ -234,9 +248,10 @@ class Section(object):
             "complete": self.complete,
         }
 
-        if not self.present:
-            # 不存在的段落不給行號 —— 給 0 或 -1 的話，呼叫端照著去取行會
-            # 拿到別的東西，而那比缺一個鍵難查。
+        if not self.present or not self.lines:
+            # 不存在、或存在但一行都沒有（結束標記就在這一段的第一行，而那
+            # 一行屬於下一段）的段落不給行號 —— 給 0 或 -1 的話，呼叫端照著
+            # 去取行會拿到別的東西，而那比缺一個鍵難查。
             data["lines"] = None
             data["line_count"] = 0
         else:
@@ -264,8 +279,9 @@ def split_sections(text):
     後面的段落 present 為 False。這**不是錯誤**：那正是「這次執行沒跑完」
     這個事實的表現方式，呼叫端要自己決定怎麼呈現。
 
-    「結束標記出現第幾次才算結束」由 SECTION_RULES 指定；次數不足也算沒找到
-    （front_info 只有兩條分隔線時，complete 為 False）。
+    「結束標記出現第幾次才算結束」與「那一行算哪一段」都由 SECTION_RULES
+    指定；次數不足也算沒找到（front_info 只有兩條分隔線時，complete 為
+    False）。
     """
     lines = text.splitlines()
     total = len(lines)
@@ -273,7 +289,7 @@ def split_sections(text):
     sections = collections.OrderedDict()
     pos = 0
 
-    for name, terminator, occurrence in SECTION_RULES:
+    for name, terminator, occurrence, inclusive in SECTION_RULES:
         if pos >= total:
             sections[name] = Section(name, present=False)
             continue
@@ -298,10 +314,16 @@ def split_sections(text):
                 index += 1
 
             if index < total:
-                # 結束那一行屬於這一段，下一段從下一行開始。
-                end = index
+                if inclusive:
+                    # 結束那一行屬於這一段，下一段從下一行開始。
+                    end = index
+                    pos = index + 1
+                else:
+                    # 結束那一行屬於下一段：這一段在前一行結束，而下一段
+                    # 就從標記那一行開始。
+                    end = index - 1
+                    pos = index
                 complete = True
-                pos = index + 1
             else:
                 # 找不到結束標記：檔案在這一段中途結束。
                 end = total - 1
