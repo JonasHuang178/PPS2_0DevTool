@@ -56,13 +56,19 @@ def main():
     # 共用模組以例外回報錯誤（它不能結束行程），由入口腳本決定怎麼呈現。
     # 依**型別**分支，不是比對訊息字串 —— 訊息會改，型別不會。
     try:
-        info, found = pps_log_utils.parse_file(log_path)
+        doc = pps_log_utils.parse_file(log_path)
     except pps_log_utils.PpsLogNotFound as exc:
         script_io.reply_fail("log 檔案不存在：%s" % log_path,
                              detail=str(exc),
                              code="LOG_FILE_NOT_FOUND")
 
-    logger.info("找到 %d 個欄位", found)
+    found = doc["found"]
+
+    logger.info("%d 行，%s，找到 %d 個欄位",
+                doc["source"]["line_count"],
+                ("五段完整" if doc["truncated_at"] is None
+                 else "在 %s 中斷" % doc["truncated_at"]),
+                found)
 
     # 一個欄位都沒找到仍然是 PASS，不是 FAIL。
     #
@@ -71,14 +77,19 @@ def main():
     # 畫面上一整排空欄位已經把事實說清楚了，message 再補一句。
     message = ("找到 %d 個欄位" % found) if found else "這份 log 沒有可辨識的欄位"
 
+    # log 在中途斷掉是**事實陳述，不是錯誤**：那代表那次執行沒跑完，而使用者
+    # 要看的正是「跑到哪裡斷的」。附在 message 後面，呼叫端不必自己判讀
+    # truncated_at 也看得到。
+    if doc["truncated_at"] is not None:
+        message += "；log 在 %s 中斷" % doc["truncated_at"]
+
+    # 整份文件原樣回傳：sections（五段的行號範圍與完整與否）、truncated_at、
+    # info（畫面上那些欄位）都在裡面。入口腳本不重組結構 —— 多一層重組就多
+    # 一個會與共用模組不一致的地方。
     script_io.reply(
         message=message,
         detail="log：%s" % log_path,
-        data={
-            "schema_version": pps_log_utils.SCHEMA_VERSION,
-            "found": found,
-            "info": info,
-        },
+        data=doc,
     )
 
 

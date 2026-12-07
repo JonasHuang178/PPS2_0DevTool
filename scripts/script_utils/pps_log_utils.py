@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
 """PPS log 檔案的讀取與解析。
 
-這個模組認得**這個工具約定的 log 版面**：段落標頭加上「鍵 : 值」。它不屬於
-任何一個功能 —— 任何需要從 PPS log 取值的腳本、CI、或別的 Python 呼叫端都
-可以用：
+這個模組認得 PPS 工具鏈產生的 log。它不屬於任何一個功能 —— 任何需要從 log
+取值的腳本、CI、或別的 Python 呼叫端都可以用：
 
     from script_utils import pps_log_utils
 
-    info, found = pps_log_utils.parse_file(path)
-    print(info["device"]["name"])
+    doc = pps_log_utils.parse_file(path)          # 可直接序列化成 JSON
+    sections = pps_log_utils.split_sections(text) # 要原始行時用這個
 
 命名刻意不是 `log_utils` —— 這個模組**讀** log 檔案，而 `logger` 是**寫**診斷
 輸出的地方。兩個名字只差一個字而做的是相反的事，遲早有人 import 錯一個，而
@@ -17,38 +16,303 @@
 遵守共用模組的四條規則（見 AUTHORING 3.8）：不印 stdout、不結束行程、
 不讀設定檔或環境變數、回傳資料結構而不是 JSON 字串。錯誤以**可區分的例外
 型別**拋出，入口腳本才能依型別給出不同的訊息。
+
+---------------------------------------------------------------------------
+log 的結構
+---------------------------------------------------------------------------
+
+五個區段，順序固定：
+
+    行 1              ┐
+                      │ front_info     無 timestamp
+    ====（72 個）     ┘ ← 結束這一段
+                      ┐
+                      │ pre            每行有 timestamp
+    ----> Run Pattern ┘ ← 結束這一段
+                      ┐
+                      │ main           每行有 timestamp
+    ----> Exit Test....┘ ← 結束這一段
+                      ┐
+                      │ post           每行有 timestamp
+    ====（72 個）     ┘ ← 結束這一段
+                      ┐
+                      │ back_info      無 timestamp
+    EOF               ┘
+
+**結束那一行屬於它結束的那一段**，下一段從它的下一行開始。
+
+切段是**循序走一遍**，不是「找標頭」。72 個 `=` 出現兩次，但狀態機第一次遇到
+是結束 front_info、第二次是結束 post，不會混淆 —— 這也表示整份檔案掃一遍
+就夠，不需要回頭找。
+
+---------------------------------------------------------------------------
+尚未實作的部分
+---------------------------------------------------------------------------
+
+front_info / back_info 裡的欄位（畫面上那 19 格）要怎麼對應，規則尚未定案。
+目前的 SECTIONS 是**暫定**的，而且是對**整份檔案**取值，還沒有綁到 front_info
+與 back_info 上 —— 規則定了之後，取值會縮到那兩段裡，這張表也會跟著改。
+
+各段的 PASS / FAIL 判定規則也尚未定案，所以這一版不產生任何 result 欄位。
 """
 
+import collections
 import os
 import re
 
 from script_utils import logger
 
-__all__ = ["SCHEMA_VERSION", "SECTIONS", "FIELD_PATHS",
+__all__ = ["SCHEMA_VERSION", "SECTION_ORDER", "SECTIONS", "FIELD_PATHS",
            "PpsLogError", "PpsLogNotFound",
-           "empty_info", "parse_text", "parse_file"]
+           "Section", "split_sections", "parse_entry",
+           "empty_info", "parse_fields", "parse_text", "parse_file"]
 
-# 解析結果的結構版號。欄位增刪或改名時累加。
+# 輸出結構的版號。欄位增刪或改名時累加。
 #
-# 回傳的 info 形狀是所有呼叫端共同依賴的契約，而「形狀改了」從欄位值上看不
-# 出來 —— 呼叫端只會看到某個欄位永遠是空的。
-SCHEMA_VERSION = 1
+# 回傳的形狀是所有呼叫端共同依賴的契約，而「形狀改了」從欄位值上看不出來 ——
+# 呼叫端只會看到某個欄位永遠是空的。
+#
+#   1  只有 info（鍵 : 值 的扁平結果）
+#   2  加上 sections（五段切割）與 truncated_at
+SCHEMA_VERSION = 2
+
 
 # ---------------------------------------------------------------------------
-# 格式定義
+# 例外
+# ---------------------------------------------------------------------------
+
+class PpsLogError(Exception):
+    """這個模組拋出的所有錯誤的基底。"""
+
+
+class PpsLogNotFound(PpsLogError):
+    """指定的 log 檔案不存在或不是一個檔案。"""
+
+
+# ---------------------------------------------------------------------------
+# 區段的邊界
+# ---------------------------------------------------------------------------
+
+# 分隔線：精確 72 個 `=`。
+SEPARATOR = "=" * 72
+
+# 區段的結束標記。**完全比對，區分大小寫** —— 少一個點或大小寫不同都不算，
+# 而比對不到的症狀是那一段把後面全部吃掉，不是報錯。
+MARKER_RUN_PATTERN = "----> Run Pattern"
+MARKER_EXIT_TEST   = "----> Exit Test...."
+
+# 一行 log 的結構：
+#
+#   [2026/11/19 19:37:18:161411(0000:00:00:000001)] [  MSG    ] LOG MESSAGE
+#    └──────── time ──────────┘ └── elapsed ──┘     └ level ┘   └ message ┘
+#
+# level 是補空白到固定寬度的，取出之後去掉前後空白。
+# elapsed **原樣保留字串、不轉成數值** —— 單位還沒確認，猜錯的話會得到一個
+# 看起來正常但是錯的數字，而那種錯誤沒有症狀。
+ENTRY_RE = re.compile(
+    r"^\[(?P<time>[^\]()]+)\((?P<elapsed>[^\]()]*)\)\]"
+    r"\s*\[(?P<level>[^\]]*)\]"
+    r" ?(?P<message>.*)$")
+
+
+def parse_entry(line):
+    """把一行帶 timestamp 的 log 拆成 dict，不是那個形狀就回傳 None。
+
+    回傳 {"time", "elapsed", "level", "message"}；level 已去空白。
+    """
+    match = ENTRY_RE.match(line)
+    if not match:
+        return None
+
+    return {
+        "time":    match.group("time").strip(),
+        "elapsed": match.group("elapsed").strip(),
+        "level":   match.group("level").strip(),
+        "message": match.group("message"),
+    }
+
+
+def _message_of(line):
+    """取一行的 message 部分；沒有 timestamp 的行就是整行。"""
+    entry = parse_entry(line)
+    return entry["message"] if entry else line
+
+
+def _is_separator(line):
+    """這一行是不是那條 72 個 `=` 的分隔線。
+
+    front_info 那一段整段沒有 timestamp，所以結束它的分隔線一定是光禿禿的
+    一行；結束 post 的那一條**有沒有 timestamp 尚未確認**，所以兩種都認：
+    比對的是 message 部分，而沒有 timestamp 的行，message 就是整行。
+
+    兩種都認而不是挑一種，是因為猜錯的代價不對稱：猜錯而只認一種時，post
+    會把 back_info 整段吃掉；兩種都認的誤判風險則是「某一行剛好只有 72 個
+    等號」，那在 log 裡不會無緣無故出現。
+    """
+    return _message_of(line).rstrip() == SEPARATOR
+
+
+def _marker(expected):
+    """產生一個「message 完全等於 expected」的結束條件。
+
+    比對 message 而不是整行：標記行帶 timestamp，而整行 substring 比對會在
+    log 印出「等一下會看到 ----> Run Pattern」這類訊息時提早切段。
+    """
+    def matches(line):
+        return _message_of(line).rstrip() == expected
+    return matches
+
+
+# 區段的順序與各自的結束條件。
+#
+# **這張表是唯一描述「區段怎麼切」的地方。** 邊界規則改了只改這裡，底下的
+# 狀態機不動，輸出的形狀也不動。
+SECTION_RULES = (
+    ("front_info", _is_separator),
+    ("pre",        _marker(MARKER_RUN_PATTERN)),
+    ("main",       _marker(MARKER_EXIT_TEST)),
+    ("post",       _is_separator),
+    ("back_info",  None),          # 沒有結束條件：一路到檔案結尾
+)
+
+SECTION_ORDER = tuple(name for name, _rule in SECTION_RULES)
+
+# 哪幾段的每一行帶 timestamp。只有這幾段會去數 entry。
+TIMESTAMPED_SECTIONS = frozenset(["pre", "main", "post"])
+
+
+class Section(object):
+    """一個區段。
+
+    行號都是**從 1 開始**的閉區間，與編輯器和 grep -n 對得起來 —— 回報
+    「第 58 行」時，使用者打開檔案跳到第 58 行看到的就是那一行。
+    """
+
+    def __init__(self, name, present=False, start_line=0, end_line=0,
+                 complete=False, lines=None):
+        self.name = name
+        self.present = present
+        self.start_line = start_line
+        self.end_line = end_line
+        self.complete = complete
+        self.lines = lines if lines is not None else []
+
+    def entries(self):
+        """逐行回傳解析後的 entry，略過不是那個形狀的行。"""
+        for line in self.lines:
+            entry = parse_entry(line)
+            if entry is not None:
+                yield entry
+
+    def to_dict(self, include_lines=False):
+        """轉成可序列化的 dict。
+
+        預設**不含原始行**：main 動輒上千行，塞進回應 JSON 之後那份 JSON
+        會比 log 本身還大，而呼叫端要的通常只是「有沒有、在哪幾行」。
+        """
+        data = {
+            "present":  self.present,
+            "complete": self.complete,
+        }
+
+        if not self.present:
+            # 不存在的段落不給行號 —— 給 0 或 -1 的話，呼叫端照著去取行會
+            # 拿到別的東西，而那比缺一個鍵難查。
+            data["lines"] = None
+            data["line_count"] = 0
+        else:
+            data["lines"] = [self.start_line, self.end_line]
+            data["line_count"] = len(self.lines)
+
+        if self.name in TIMESTAMPED_SECTIONS:
+            # 這一段每一行都該帶 timestamp。兩個數字相減就是「有幾行不是
+            # 那個形狀」—— 格式悄悄改了的時候，那個差值是唯一的徵兆。
+            data["entry_count"] = sum(1 for _ in self.entries())
+
+        if include_lines:
+            data["text"] = list(self.lines)
+
+        return data
+
+
+def split_sections(text):
+    """把 log 切成五段，回傳 OrderedDict：區段名稱 → Section。
+
+    五個鍵一定都在，沒出現的段落 present 為 False —— 用「鍵在不在」表達
+    有沒有的話，每個呼叫端都要自己記得判斷，而漏掉的那次是靜默的。
+
+    檔案在中途結束時（跑到一半掛掉的 log），當下那一段 complete 為 False、
+    後面的段落 present 為 False。這**不是錯誤**：那正是「這次執行沒跑完」
+    這個事實的表現方式，呼叫端要自己決定怎麼呈現。
+    """
+    lines = text.splitlines()
+    total = len(lines)
+
+    sections = collections.OrderedDict()
+    pos = 0
+
+    for name, terminator in SECTION_RULES:
+        if pos >= total:
+            sections[name] = Section(name, present=False)
+            continue
+
+        start = pos
+
+        if terminator is None:
+            # 最後一段：一路到檔案結尾，沒有「找不到結束標記」這回事。
+            end = total - 1
+            complete = True
+            pos = total
+        else:
+            index = pos
+            while index < total and not terminator(lines[index]):
+                index += 1
+
+            if index < total:
+                # 結束那一行屬於這一段，下一段從下一行開始。
+                end = index
+                complete = True
+                pos = index + 1
+            else:
+                # 找不到結束標記：檔案在這一段中途結束。
+                end = total - 1
+                complete = False
+                pos = total
+
+        sections[name] = Section(name,
+                                 present=True,
+                                 start_line=start + 1,
+                                 end_line=end + 1,
+                                 complete=complete,
+                                 lines=lines[start:end + 1])
+
+    return sections
+
+
+def truncated_at(sections):
+    """回傳檔案在哪一段斷掉；五段都完整時回傳 None。
+
+    沒有這個函式的話，呼叫端得自己比對五個 present 與 complete 才知道發生
+    什麼事 —— 那個判斷每個呼叫端都會重寫一次，而寫錯一次就靜默。
+    """
+    for name in SECTION_ORDER:
+        section = sections[name]
+        if not section.present or not section.complete:
+            return name
+    return None
+
+
+# ---------------------------------------------------------------------------
+# 欄位（暫定）
 # ---------------------------------------------------------------------------
 #
-# 這張表是**唯一**描述 log 版面的地方。換成另一份版面時改這裡，底下的解析
-# 程式碼不動，呼叫端也不動。
+# ⚠ 這張表與底下的 parse_fields() 是**暫定**的：欄位怎麼對應到 front_info 與
+#   back_info 的規則尚未定案，目前是對整份檔案取值。規則定了之後，取值會縮到
+#   那兩段裡（呼叫 parse_fields(sections["front_info"] 的文字)），這張表也會
+#   跟著拆成「哪一段有哪些欄位」。
 #
 # 形狀：log 的段落名稱 → (結果中的群組鍵, {log 的鍵: 結果中的欄位鍵})
-#
-# 段落名稱與鍵名的比對都不分大小寫、忽略前後與中間多餘的空白。
-#
-# ⚠ 目前這份版面是**暫定**的：它是為了讓畫面先跑起來而設計的，不是哪一支
-#   真實工具的輸出。確認真實格式之後，改這張表即可；若真實格式不是「段落 +
-#   鍵 : 值」（例如 JSON、XML、或值散在執行紀錄中間），那就要換掉底下的
-#   parse_text()，但 parse_file() / parse_text() 的介面與 info 的形狀不變。
+
 SECTIONS = {
     "pattern info": ("pattern", {
         "author":  "author",
@@ -83,6 +347,12 @@ SECTIONS = {
     }),
 }
 
+# 子段落標頭：整行只有 [ ... ]。
+_SUBSECTION_RE = re.compile(r"^\s*\[([^\]]+)\]\s*$")
+
+# 鍵值行：鍵 : 值。值可以是空的，也可以含冒號（只切第一個）。
+_FIELD_RE = re.compile(r"^\s*([^:]+?)\s*:\s*(.*?)\s*$")
+
 
 def FIELD_PATHS():
     """回傳結果結構中所有欄位的 (群組鍵, 欄位鍵)，供呼叫端逐欄走訪。
@@ -97,29 +367,6 @@ def FIELD_PATHS():
     return paths
 
 
-# ---------------------------------------------------------------------------
-# 例外
-# ---------------------------------------------------------------------------
-
-class PpsLogError(Exception):
-    """這個模組拋出的所有錯誤的基底。"""
-
-
-class PpsLogNotFound(PpsLogError):
-    """指定的 log 檔案不存在或不是一個檔案。"""
-
-
-# ---------------------------------------------------------------------------
-# 解析
-# ---------------------------------------------------------------------------
-
-# 段落標頭：整行只有 [ ... ]。
-_SECTION_RE = re.compile(r"^\s*\[([^\]]+)\]\s*$")
-
-# 鍵值行：鍵 : 值。值可以是空的，也可以含冒號（只切第一個）。
-_FIELD_RE = re.compile(r"^\s*([^:]+?)\s*:\s*(.*?)\s*$")
-
-
 def _normalize(text):
     """比對用的正規化：轉小寫、前後去空白、中間連續空白壓成一個。
 
@@ -131,10 +378,10 @@ def _normalize(text):
 def empty_info():
     """回傳所有欄位都是空字串的結果結構。
 
-    解析結果一律是**完整**的結構，缺的欄位是空字串而不是鍵不存在 ——
-    呼叫端因此不需要為每一個欄位寫「有沒有這個鍵」的判斷，而漏寫那個判斷
-    的症狀（KeyError，或畫面上顯示 undefined）只會在剛好缺那一欄的 log 上
-    出現，不會在測試用的那幾份上出現。
+    結果一律是**完整**的結構，缺的欄位是空字串而不是鍵不存在 —— 呼叫端因此
+    不需要為每一個欄位寫「有沒有這個鍵」的判斷，而漏寫那個判斷的症狀
+    （KeyError，或畫面上顯示 undefined）只會在剛好缺那一欄的 log 上出現，
+    不會在測試用的那幾份上出現。
     """
     info = {}
     for group, fields in SECTIONS.values():
@@ -142,21 +389,17 @@ def empty_info():
     return info
 
 
-def parse_text(text):
-    """解析 log 的內容，回傳 (結果結構, 找到的欄位數)。
+def parse_fields(text):
+    """從文字裡取出 SECTIONS 宣告的欄位，回傳 (結果結構, 找到的欄位數)。
 
-    規則刻意寬鬆，因為 log 是別的程式產生的，格式隨時會多一段少一段：
+    規則刻意寬鬆，因為 log 是別的程式產生的：
 
-    - 不認得的段落與鍵**略過**，不是錯誤
-    - 認得的段落裡缺的鍵留空字串
-    - 段落名稱與鍵名比對時不分大小寫、忽略前後與中間多餘的空白
-    - 同一個鍵出現多次時**後者覆蓋前者**（log 通常是追加寫入的，
-      後面那一次才是這一輪的值）
-    - 段落外的鍵值行一律略過 —— 執行紀錄那幾百行裡的 `[14:32:07.118]`
-      不會被當成段落，`Total elapsed 00:00:12.399` 也不會被當成欄位
-
-    「找到的欄位數」讓呼叫端分得出「這份 log 沒有這些欄位」與「這份 log
-    有欄位但都是空的」—— 兩者的結果結構長得一模一樣。
+    - 不認得的子段落與鍵**略過**，不是錯誤
+    - 認得的子段落裡缺的鍵留空字串
+    - 比對時不分大小寫、忽略前後與中間多餘的空白
+    - 同一個鍵出現多次時**後者覆蓋前者**
+    - 子段落外的鍵值行一律略過 —— 執行紀錄那幾百行裡的 `[14:32:07.118]`
+      不會被當成子段落，`Total elapsed 00:00:12.399` 也不會被當成欄位
     """
     info = empty_info()
     found = 0
@@ -165,13 +408,12 @@ def parse_text(text):
     fields = None
 
     for line in text.splitlines():
-        section = _SECTION_RE.match(line)
-        if section:
-            name = _normalize(section.group(1))
+        subsection = _SUBSECTION_RE.match(line)
+        if subsection:
+            name = _normalize(subsection.group(1))
             if name in SECTIONS:
                 group, fields = SECTIONS[name]
             else:
-                # 不認得的段落：離開目前段落，裡面的鍵值行不會被誤收。
                 group, fields = None, None
             continue
 
@@ -192,22 +434,62 @@ def parse_text(text):
     return info, found
 
 
-def parse_file(path):
-    """讀取並解析一份 log，回傳 (結果結構, 找到的欄位數)。
+# ---------------------------------------------------------------------------
+# 對外的入口
+# ---------------------------------------------------------------------------
+
+def parse_text(text, path="", include_lines=False):
+    """解析 log 的內容，回傳可直接序列化成 JSON 的 dict。"""
+    sections = split_sections(text)
+
+    # 欄位目前對整份檔案取值（規則未定案，見檔案頂端）。
+    info, found = parse_fields(text)
+
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "source": {
+            "path":       path,
+            "line_count": len(text.splitlines()),
+        },
+        "sections": collections.OrderedDict(
+            (name, sections[name].to_dict(include_lines=include_lines))
+            for name in SECTION_ORDER),
+        "truncated_at": truncated_at(sections),
+        "found": found,
+        "info": info,
+    }
+
+
+def parse_file(path, include_lines=False):
+    """讀取並解析一份 log，回傳可直接序列化成 JSON 的 dict。
 
     檔案不存在時拋出 PpsLogNotFound —— 共用模組不呼叫 sys.exit()，
     當函式庫用時那會把整個行程拖走（AUTHORING 3.8 第 2 條）。
 
-    以 utf-8 讀取，無法解碼的位元組以替代字元取代而不是中止：log 常混進
-    裝置吐出來的原始位元組，為了那幾個位元組讓整份 log 讀不到，使用者看到
-    的會是「這份 log 壞了」，而他要的那幾個欄位其實好端端地在前三十行。
+    以 utf-8-sig 讀取：log 由 Windows 上的工具產生，而 Windows 的編輯器與
+    部分 API 會在檔頭寫一個 BOM。用 utf-8 讀的話那三個位元組會變成第一行
+    開頭的一個看不見的字元，症狀是「第一行的鍵就是比對不到」，而肉眼看
+    那一行完全正常。utf-8-sig 在沒有 BOM 時行為與 utf-8 相同。
+
+    無法解碼的位元組以替代字元取代而不是中止：log 常混進裝置吐出來的原始
+    位元組，為了那幾個位元組讓整份 log 讀不到，使用者看到的會是「這份 log
+    壞了」，而他要的那幾個欄位其實好端端地在前三十行。
+
+    換行一律交給 Python 的 universal newlines 處理，所以 Windows 的 CRLF
+    與 Unix 的 LF 都不必特別處理。
     """
     if not os.path.isfile(path):
         raise PpsLogNotFound("檔案不存在：%s" % path)
 
-    with open(path, "r", encoding="utf-8", errors="replace") as handle:
+    with open(path, "r", encoding="utf-8-sig", errors="replace") as handle:
         text = handle.read()
 
-    info, found = parse_text(text)
-    logger.debug("解析 %s：找到 %d 個欄位", path, found)
-    return info, found
+    doc = parse_text(text, path=path, include_lines=include_lines)
+
+    logger.debug("解析 %s：%d 行，%s，找到 %d 個欄位",
+                 path, doc["source"]["line_count"],
+                 ("完整" if doc["truncated_at"] is None
+                  else "在 %s 中斷" % doc["truncated_at"]),
+                 doc["found"])
+
+    return doc

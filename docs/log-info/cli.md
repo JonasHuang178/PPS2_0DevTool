@@ -178,3 +178,95 @@ SECTIONS = {
 若真實格式根本不是「段落 + 鍵 : 值」（例如 JSON、XML，或值散在執行紀錄
 中間），那要換掉 `parse_text()` 的實作，但 `parse_file()` / `parse_text()`
 的介面與 `info` 的形狀不變 —— 入口腳本與 Qt 端一樣不必動。
+
+---
+
+## log 的五段結構
+
+`pps_log_utils` 認得的 log 由**五個區段組成，順序固定**：
+
+```
+行 1                ┐
+                    │ front_info          無 timestamp
+====（72 個）       ┘ ← 結束這一段
+                    ┐
+                    │ pre                 每行有 timestamp
+----> Run Pattern   ┘ ← 結束這一段
+                    ┐
+                    │ main                每行有 timestamp
+----> Exit Test.... ┘ ← 結束這一段
+                    ┐
+                    │ post                每行有 timestamp
+====（72 個）       ┘ ← 結束這一段
+                    ┐
+                    │ back_info           無 timestamp
+EOF                 ┘
+```
+
+**結束那一行屬於它結束的那一段**，下一段從它的下一行開始。
+
+切段是**循序走一遍**，不是「找標頭」。72 個 `=` 出現兩次，但狀態機第一次遇到
+是結束 `front_info`、第二次是結束 `post`，不會混淆。整份檔案掃一遍就夠。
+
+### 邊界的比對規則
+
+| | 規則 |
+|---|---|
+| `====` | 精確 **72** 個 `=`；帶不帶 timestamp 都認 |
+| `----> Run Pattern` | **完全相符，區分大小寫**；比對的是 message 部分，不是整行 |
+| `----> Exit Test....` | 同上（**四個點**） |
+
+比對 message 而不是整行，是為了讓「log 裡印出一句提到這個標記的訊息」不會
+提早切段。兩個標記在一份 log 裡各只出現一次，狀態機取第一次。
+
+### 一行 log 的結構
+
+```
+[2026/11/19 19:37:18:161411(0000:00:00:000001)] [  MSG    ] LOG MESSAGE
+ └──────── time ──────────┘ └── elapsed ──┘     └ level ┘   └ message ┘
+```
+
+`parse_entry(line)` 把它拆成 `{time, elapsed, level, message}`，不是這個形狀
+就回傳 `None`。`level` 已去掉補齊用的空白；**`elapsed` 原樣保留字串、不轉成
+數值** —— 單位尚未確認，猜錯會得到一個看起來正常但是錯的數字。
+
+### `sections` 與 `truncated_at`
+
+```json
+"sections": {
+  "front_info": { "present": true, "complete": true,  "lines": [1, 33],  "line_count": 33 },
+  "pre":        { "present": true, "complete": true,  "lines": [34, 38], "line_count": 5, "entry_count": 5 },
+  "main":       { "present": true, "complete": false, "lines": [39, 43], "line_count": 5, "entry_count": 5 },
+  "post":       { "present": false, "complete": false, "lines": null, "line_count": 0, "entry_count": 0 },
+  "back_info":  { "present": false, "complete": false, "lines": null, "line_count": 0 }
+},
+"truncated_at": "main"
+```
+
+| 鍵 | 意思 |
+|---|---|
+| `present` | 這一段有沒有出現 |
+| `complete` | 有沒有找到它的結束標記 |
+| `lines` | `[起, 迄]`，**從 1 開始的閉區間**，與編輯器和 `grep -n` 對得起來；不存在時是 `null` |
+| `entry_count` | 帶 timestamp 的行數，只有 `pre` / `main` / `post` 有 |
+| `truncated_at` | 檔案在哪一段斷掉；五段都完整時是 `null` |
+
+**五個鍵一定都在**，沒出現的段落 `present` 是 `false`。用「鍵在不在」表達有沒有
+的話，每個呼叫端都要自己記得判斷，而漏掉的那次是靜默的。
+
+`line_count` 與 `entry_count` 的差值是「有幾行不是 entry 的形狀」—— 例如
+`post` 的最後一行是那條 `=`，它沒有 timestamp，所以 3 行只有 2 個 entry。
+格式哪天悄悄改了，這個差值是唯一的徵兆。
+
+**log 在中途斷掉不是錯誤**，回應仍然是 `PASS`：那代表那次執行沒跑完，而那正是
+使用者要看的資訊。`message` 會附上「log 在 main 中斷」。
+
+### 編碼
+
+以 `utf-8-sig` 讀取：log 由 Windows 上的工具產生，而 Windows 的編輯器會在檔頭
+寫一個 BOM。用 `utf-8` 讀的話那三個位元組會變成第一行開頭一個看不見的字元，
+症狀是「第一行的鍵就是比對不到」，而肉眼看那一行完全正常。沒有 BOM 時
+`utf-8-sig` 的行為與 `utf-8` 相同。
+
+換行交給 Python 的 universal newlines，CRLF 與 LF 都不必特別處理。
+無法解碼的位元組以替代字元取代而不中止。

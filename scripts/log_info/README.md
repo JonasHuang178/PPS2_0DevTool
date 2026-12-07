@@ -7,16 +7,19 @@
 | `__init__.py` | 功能名稱與版號、挑選的副檔名 |
 | `log_info_list_source.py` | 列出來源路徑該層的 `.log` |
 | `log_info_parse.py` | 解析一份 log，取出四組資訊 |
-| `samples/` | 寫死內容的測試用 log（`sample_pass.log` / `sample_fail.log`） |
+| `samples/` | 寫死內容的測試用 log（`sample_pass` / `sample_fail` / `sample_truncated`） |
 
 **log 的版面與解析不在這個目錄裡**，在
 [`script_utils/pps_log_utils.py`](../script_utils/pps_log_utils.py)：
 「讀 PPS log」是一種技術能力，不是這個分頁的私有邏輯，CI 與別的腳本都會
 想要同一個東西。這個目錄裡的入口腳本只是把它接到請求／回應上。
 
-> **`samples/` 裡的版面是暫定的。** 它是為了讓畫面先跑起來而設計的，不是
-> 哪一支真實工具的輸出。換成真實格式時**只改 `pps_log_utils.py` 的
-> `SECTIONS`**，解析的程式碼與 Qt 端都不必動。
+`samples/` 三份的**五段結構（front_info / pre / main / post / back_info）
+是照真實規格寫的**；`sample_truncated.log` 刻意在 main 中途結束，用來驗證
+不完整的 log 不會讓解析爆掉。
+
+> **各段裡的欄位版面仍是暫定的** —— 欄位怎麼對應到 front_info 與 back_info
+> 的規則尚未定案。改的時候只改 `pps_log_utils.py` 的 `SECTIONS`。
 
 兩個匯出動作（Export JSON / Export Jira Report）的需求尚未定案。
 
@@ -33,3 +36,4 @@
 | `v2.0.0` | 2026-12-06 | 首次發版：列出來源路徑該層的 `.log` 檔案 |
 | `v2.1.0` | 2026-12-06 | 加上 log 解析（`log_info_parse.py`、`SECTION_FIELDS`）與測試用的 sample log |
 | `v2.2.0` | 2026-12-06 | 解析移到 `script_utils/pps_log_utils.py`，本功能只留功能專屬定義 |
+| `v2.3.0` | 2026-12-07 | 五段切割（sections / truncated_at）；sample log 改成真實的五段結構，新增 `sample_truncated.log` |

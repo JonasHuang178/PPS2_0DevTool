@@ -1,13 +1,11 @@
-================================================================
- PPS 2.0 Pattern Execute Log
-================================================================
+PPS 2.0 Pattern Execute Log
 
 [Pattern Info]
 Author          : Jonas Huang
 Version         : v1.4.2
 
 [Log Info]
-Execute Time    : 2026-12-05 14:32:07
+Execute Time    : 2026/11/19 19:37:18
 Result          : PASS
 
 [Device Info]
@@ -32,13 +30,22 @@ SHA             : a1b2c3d4e5f60718293a4b5c6d7e8f9012345678
 Name            : pps_common_lib_cpp
 Branch          : develop
 SHA             : 9876543210fedcba9876543210fedcba98765432
+========================================================================
+[2026/11/19 19:37:18:161411(0000:00:00:000001)] [ MSG    ] Open device \\.\PhysicalDrive2
+[2026/11/19 19:37:18:204880(0000:00:00:000043)] [ MSG    ] Identify device
+[2026/11/19 19:37:18:613250(0000:00:00:000451)] [ MSG    ] Load pattern configuration
+[2026/11/19 19:37:19:001977(0000:00:00:000840)] [ WRN    ] Config key Retry_Limit not set, use default 3
+[2026/11/19 19:37:19:004213(0000:00:00:001102)] [ MSG    ] ----> Run Pattern
+[2026/11/19 19:37:19:118003(0000:00:00:001186)] [ MSG    ] Step 1/4  Initialize device
+[2026/11/19 19:37:41:402551(0000:00:00:023470)] [ MSG    ] Step 2/4  Write pattern 0x55AA
+[2026/11/19 19:38:14:871902(0000:00:00:056939)] [ MSG    ] Step 3/4  Read back and compare
+[2026/11/19 19:38:18:233410(0000:00:01:000301)] [ WRN    ] Retry count = 1 on block 0x0A3F
+[2026/11/19 19:39:01:006882(0000:00:01:422874)] [ MSG    ] Step 4/4  Power cycle verification
+[2026/11/19 19:39:02:771004(0000:00:01:449693)] [ MSG    ] ----> Exit Test....
+[2026/11/19 19:39:02:880115(0000:00:01:449804)] [ MSG    ] Collect device SMART
+[2026/11/19 19:39:03:115662(0000:00:01:450040)] [ MSG    ] Close device
+========================================================================
+[Summary]
+Result          : PASS
+Total Elapsed   : 00:00:01:450040
 
-----------------------------------------------------------------
- Execute
-----------------------------------------------------------------
-[14:32:07.118] [INFO ] Step 1/4  Initialize device          ... PASS
-[14:32:09.402] [INFO ] Step 2/4  Write pattern 0x55AA       ... PASS
-[14:32:14.871] [INFO ] Step 3/4  Read back and compare      ... PASS
-[14:32:18.233] [WARN ] Retry count = 1 on block 0x0A3F
-[14:32:19.006] [INFO ] Step 4/4  Power cycle verification   ... PASS
-[14:32:19.517] [INFO ] Total elapsed 00:00:12.399
