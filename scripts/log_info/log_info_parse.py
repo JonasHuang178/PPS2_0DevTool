@@ -83,6 +83,15 @@ def main():
     if doc["truncated_at"] is not None:
         message += "；log 在 %s 中斷" % doc["truncated_at"]
 
+    # 判定與執行時間也附在 message 後面：那是看一份 log 時最先想知道的兩件
+    # 事，而 data 要展開才看得到。找不到結果區塊時什麼都不加 —— 這在 log
+    # 中斷時是正常的，而 truncated_at 已經說過一次了。
+    result = doc["test_result"]
+    if result["verdict_text"]:
+        message += "；%s" % result["verdict_text"]
+        if result["duration"]:
+            message += "，執行 %s" % result["duration"]
+
     # 整份文件原樣回傳：sections（五段的行號範圍與完整與否）、truncated_at、
     # info（畫面上那些欄位）都在裡面。入口腳本不重組結構 —— 多一層重組就多
     # 一個會與共用模組不一致的地方。

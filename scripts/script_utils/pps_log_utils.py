@@ -37,7 +37,10 @@ log 的結構
     ----> Exit Test....┘ ← 這一行屬於 main，結束這一段
                       ┐
                       │ post           每行有 timestamp
-    ====（72 個）     ┘ ← 結束這一段
+    ====（72 個）     │ ← 結果區塊的開頭
+                      │   [Test Pass ] / [Test Fail ]
+                      │   Time : 開始 -> 結束
+    ====（72 個）     ┘ ← 結果區塊的結尾，也是這一段的最後一行
                       ┐
                       │ back_info      無 timestamp
     EOF               ┘
@@ -66,6 +69,7 @@ front_info / back_info 裡的欄位（畫面上那 19 格）要怎麼對應，�
 """
 
 import collections
+import datetime
 import os
 import re
 
@@ -74,6 +78,7 @@ from script_utils import logger
 __all__ = ["SCHEMA_VERSION", "SECTION_ORDER", "SECTIONS", "FIELD_PATHS",
            "PpsLogError", "PpsLogNotFound",
            "Section", "split_sections", "parse_entry",
+           "find_result_block", "parse_test_result", "empty_test_result",
            "empty_info", "parse_fields", "parse_text", "parse_file"]
 
 # 輸出結構的版號。欄位增刪或改名時累加。
@@ -83,7 +88,8 @@ __all__ = ["SCHEMA_VERSION", "SECTION_ORDER", "SECTIONS", "FIELD_PATHS",
 #
 #   1  只有 info（鍵 : 值 的扁平結果）
 #   2  加上 sections（五段切割）與 truncated_at
-SCHEMA_VERSION = 2
+#   3  加上 test_result（post 末尾結果區塊的判定與執行時間）
+SCHEMA_VERSION = 3
 
 
 # ---------------------------------------------------------------------------
@@ -204,7 +210,7 @@ SECTION_RULES = (
     ("front_info", _is_separator,                3, INCLUSIVE),
     ("pre",        _marker(MARKER_RUN_PATTERN),  1, EXCLUSIVE),
     ("main",       _marker(MARKER_EXIT_TEST),    1, INCLUSIVE),
-    ("post",       _is_separator,                1, INCLUSIVE),
+    ("post",       _is_separator,                2, INCLUSIVE),
     ("back_info",  None,                         0, INCLUSIVE),  # 到檔案結尾
 )
 
@@ -351,6 +357,154 @@ def truncated_at(sections):
         if not section.present or not section.complete:
             return name
     return None
+
+
+# ---------------------------------------------------------------------------
+# 測試結果（post 末尾的結果區塊）
+# ---------------------------------------------------------------------------
+#
+# post 的最後一行是一條分隔線；從那一行往上找到上一條分隔線，兩條之間就是
+# 這次測試的結果區塊：
+#
+#     ========================================================================
+#                                  [Test Pass ]
+#     Time : 2026/12/03 17:34:07 -> 2026/12/03 18:30:00
+#     ========================================================================
+#
+# 往上找而不是往下找，是因為區塊的**結尾**位置是確定的（post 的最後一行），
+# 開頭不是 —— post 裡可能有任意多行訊息，而其中沒有別的分隔線。
+
+# 判定：[Test Pass ] / [Test Fail ]。
+#
+# 方括號裡的前後空白是排版，不是內容，所以容許；Pass / Fail 這兩個字本身
+# **區分大小寫**。其他字（例如 Abort）也收，原樣放進 verdict_text ——
+# 認得的只有 Pass 與 Fail，但「出現了一個沒看過的判定」這件事比「找不到
+# 判定」有用得多。
+VERDICT_RE = re.compile(r"\[\s*Test\s+(?P<verdict>[A-Za-z]+)\s*\]")
+
+# 時間：Time : 開始 -> 結束
+TIME_RE = re.compile(
+    r"^\s*Time\s*:\s*(?P<start>.+?)\s*->\s*(?P<end>.+?)\s*$")
+
+# 上面那兩個時間的格式。
+TIME_FORMAT = "%Y/%m/%d %H:%M:%S"
+
+
+def _format_duration(seconds):
+    """把秒數格式化成 HH:MM:SS，小時不進位成天。
+
+    不寫成「1 天 2 小時」：測試跑超過一天時，26:03:04 一眼就能和別的執行
+    比長短，而「1 day, 2:03:04」要先換算。負值（結束早於開始）保留負號 ——
+    那是資料本身的問題，吞掉只會讓它更難發現。
+    """
+    sign = "-" if seconds < 0 else ""
+    total = int(abs(seconds))
+    return "%s%02d:%02d:%02d" % (sign, total // 3600,
+                                 (total % 3600) // 60, total % 60)
+
+
+def empty_test_result():
+    """所有欄位都是空的結果結構。
+
+    與 empty_info() 同一個理由：結構一律完整，缺的欄位是空字串或 None，
+    呼叫端不必為每一欄寫存在性判斷。
+    """
+    return {
+        "present":          False,
+        "lines":            None,
+        "verdict":          "",      # PASS / FAIL（大寫）
+        "verdict_text":     "",      # log 裡的原文，例如 "Test Pass"
+        "start_time":       "",
+        "end_time":         "",
+        "duration_seconds": None,
+        "duration":         "",
+    }
+
+
+def find_result_block(section):
+    """在 post 區段裡找出結果區塊，回傳 (起, 迄) 的行號；找不到回傳 None。
+
+    行號是**檔案裡從 1 開始**的絕對行號，且是兩條分隔線**之間**的範圍
+    （不含分隔線本身）—— 要的是「這兩個 = 內的資訊」。
+
+    找不到的情況都回傳 None 而不是拋例外：這一段可能根本沒跑到（log 中斷）、
+    或這份 log 不是這個版面，兩者都不是程式的錯誤。
+    """
+    if section is None or not section.present or not section.lines:
+        return None
+
+    # 最後一行必須是分隔線。不是的話代表 post 沒有正常結束，往上找只會
+    # 找到不相干的東西。
+    if not _is_separator(section.lines[-1]):
+        return None
+
+    # 從倒數第二行往上找上一條分隔線。
+    for offset in range(len(section.lines) - 2, -1, -1):
+        if _is_separator(section.lines[offset]):
+            inner_start = section.start_line + offset + 1
+            inner_end = section.end_line - 1
+            if inner_start > inner_end:
+                return None          # 兩條分隔線相鄰，中間沒有東西
+            return (inner_start, inner_end)
+
+    return None
+
+
+def parse_test_result(sections):
+    """從 post 的結果區塊取出判定與執行時間。
+
+    回傳 empty_test_result() 的形狀；找不到區塊時 present 為 False。
+
+    執行時間是「結束 - 開始」。兩個時間任一個解析不出來時，duration 留空
+    而**原文仍然保留在 start_time / end_time** —— 格式哪天改了，看得到原文
+    才查得出來，只回傳一個空白的 duration 是查不出任何東西的。
+    """
+    result = empty_test_result()
+
+    post = sections.get("post")
+    block = find_result_block(post)
+    if block is None:
+        return result
+
+    inner_start, inner_end = block
+    # 把絕對行號換算回 post.lines 裡的位置。
+    offset = inner_start - post.start_line
+    count = inner_end - inner_start + 1
+    lines = post.lines[offset:offset + count]
+
+    result["present"] = True
+    result["lines"] = [inner_start, inner_end]
+
+    for line in lines:
+        message = _message_of(line)
+
+        verdict = VERDICT_RE.search(message)
+        if verdict and not result["verdict"]:
+            word = verdict.group("verdict")
+            result["verdict_text"] = "Test %s" % word
+            result["verdict"] = word.upper()
+
+        times = TIME_RE.match(message)
+        if times and not result["start_time"]:
+            result["start_time"] = times.group("start")
+            result["end_time"] = times.group("end")
+
+    if result["start_time"] and result["end_time"]:
+        try:
+            start = datetime.datetime.strptime(result["start_time"],
+                                               TIME_FORMAT)
+            end = datetime.datetime.strptime(result["end_time"], TIME_FORMAT)
+        except ValueError:
+            # 時間格式與 TIME_FORMAT 對不上。原文留著，算不出來就不算 ——
+            # 猜一個格式去解析，解析成功但解析錯的那種結果沒有症狀。
+            logger.debug("時間格式無法解析：%r -> %r",
+                         result["start_time"], result["end_time"])
+        else:
+            seconds = (end - start).total_seconds()
+            result["duration_seconds"] = seconds
+            result["duration"] = _format_duration(seconds)
+
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -506,6 +660,7 @@ def parse_text(text, path="", include_lines=False):
             (name, sections[name].to_dict(include_lines=include_lines))
             for name in SECTION_ORDER),
         "truncated_at": truncated_at(sections),
+        "test_result": parse_test_result(sections),
         "found": found,
         "info": info,
     }

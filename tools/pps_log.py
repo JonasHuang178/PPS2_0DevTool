@@ -77,6 +77,35 @@ def _print_summary(doc, path):
 
     print("  找到 %d 個欄位" % doc["found"])
 
+    print("")
+    _print_test_result(doc["test_result"])
+
+
+def _print_test_result(result):
+    """印出 post 末尾結果區塊裡的判定與執行時間。"""
+    print("  測試結果")
+    if not result["present"]:
+        print("    （找不到結果區塊：post 的最後一行不是分隔線，"
+              "或它上面沒有另一條）")
+        return
+
+    print("    行號     : %d - %d" % tuple(result["lines"]))
+    print("    判定     : %s" % (result["verdict_text"] or "（找不到）"))
+
+    if result["start_time"]:
+        print("    開始     : %s" % result["start_time"])
+        print("    結束     : %s" % result["end_time"])
+    else:
+        print("    時間     : （找不到 Time : 開始 -> 結束 這一行）")
+
+    if result["duration"]:
+        print("    執行時間 : %s（%g 秒）"
+              % (result["duration"], result["duration_seconds"]))
+    elif result["start_time"]:
+        # 有原文卻算不出來 —— 時間格式和 TIME_FORMAT 對不上。
+        print("    執行時間 : （算不出來，時間格式應為 %s）"
+              % pps_log_utils.TIME_FORMAT)
+
 
 def _print_lines(doc, path, context):
     """印出每一段的前後幾行，用來核對邊界切在哪一行。"""
@@ -131,7 +160,8 @@ def _print_markers(doc, path):
     print("期望的邊界：")
     for text, label in expected.items():
         print("  %-18s %r" % (label, text))
-    print("  %-18s %d 個 '='；第 3 條結束 front_info，第 4 條結束 post"
+    print("  %-18s %d 個 '='；第 3 條結束 front_info，"
+          "第 4 條開啟結果區塊，第 5 條結束 post"
           % ("分隔線", len(pps_log_utils.SEPARATOR)))
 
     print("")
@@ -156,7 +186,9 @@ def _print_markers(doc, path):
                 separators += 1
                 # 分隔線要數第幾條，因為 front_info 自己內含兩條。只說
                 # 「相符」的話，看不出來它是不是**該**結束某一段的那一條。
-                role = {3: "（結束 front_info）", 4: "（結束 post）"}.get(
+                role = {3: "（結束 front_info）",
+                        4: "（結果區塊的開頭）",
+                        5: "（結束 post，也是結果區塊的結尾）"}.get(
                     separators, "")
                 verdict = "相符：第 %d 條%s" % (separators, role)
             else:
@@ -185,10 +217,11 @@ def _print_markers(doc, path):
 
     if not hits:
         print("  （一行都沒有：這份 log 裡沒有 '---->' 也沒有整行的 '='）")
-    elif separators < 4:
+    elif separators < 5:
         print("")
-        print("  只有 %d 條符合的分隔線；完整的 log 應該有 4 條"
-              "（front_info 內含 2 條、第 3 條結束它、第 4 條結束 post）"
+        print("  只有 %d 條符合的分隔線；完整的 log 應該有 5 條"
+              "（front_info 內含 2 條、第 3 條結束它、"
+              "第 4、5 條夾住 post 末尾的結果區塊）"
               % separators)
     print("")
 

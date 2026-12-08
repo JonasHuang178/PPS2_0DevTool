@@ -101,8 +101,18 @@ echo '{"request_version":"2.0.0","action":"parse_log","source_path":"",
   "message": "找到 19 個欄位",
   "detail": "log：…/sample_pass.log",
   "data": {
-    "schema_version": 1,
+    "schema_version": 3,
     "found": 19,
+    "test_result": {
+      "present":          true,
+      "lines":            [49, 50],
+      "verdict":          "FAIL",
+      "verdict_text":     "Test Fail",
+      "start_time":       "2026/11/19 19:37:18",
+      "end_time":         "2026/11/19 19:39:03",
+      "duration_seconds": 105.0,
+      "duration":         "00:01:45"
+    },
     "info": {
       "pattern":            {"author": "…", "version": "…"},
       "log":                {"execute_time": "…", "result": "…"},
@@ -121,8 +131,15 @@ echo '{"request_version":"2.0.0","action":"parse_log","source_path":"",
 不需要為每一個欄位寫存在性判斷，而漏寫那個判斷的症狀只會在剛好缺那一欄的
 log 上出現。
 
-`schema_version`（`LOG_SCHEMA_VERSION`，宣告在 `scripts/log_info/__init__.py`）
-是 `info` 這個結構的版號，欄位增刪或改名時累加。
+`schema_version`（`SCHEMA_VERSION`，宣告在
+`scripts/script_utils/pps_log_utils.py`）是**整個 `data` 結構**的版號，鍵增刪
+或改名時累加：
+
+| 版 | 變動 |
+|---|---|
+| 1 | 只有 `info` |
+| 2 | 加上 `sections` 與 `truncated_at` |
+| 3 | 加上 `test_result` |
 
 **找到 0 個欄位是 `PASS` 而不是 `FAIL`** —— 那代表「這份 log 不是這個版面」，
 而腳本分不出它與「這份 log 壞了」的差別。回 FAIL 會讓使用者在前者看到一個
@@ -230,7 +247,10 @@ stdout（AUTHORING 3.8），入口腳本不准有自訂的命令列參數（禁�
 ----> Exit Test.... ┘ ← 這一行屬於 main，結束這一段
                     ┐
                     │ post                每行有 timestamp
-====（72 個）       ┘ ← 結束這一段
+====（72 個）       │ ← 結果區塊的開頭
+    [Test Pass ]    │
+    Time : 開始 -> 結束
+====（72 個）       ┘ ← 結果區塊的結尾，也是這一段的最後一行
                     ┐
                     │ back_info           無 timestamp
 EOF                 ┘
@@ -240,8 +260,8 @@ EOF                 ┘
 結束的那一段，而 `----> Run Pattern....` 屬於**下一段**（`main` 的第一行）
 —— `pre` 在它的前一行就結束了。
 
-`front_info` 自己內含兩條分隔線，**第 3 條**才是它的結尾；`post` 遇到下一條
-（整份檔案的第 4 條）就結束。所以結束條件除了「長什麼樣」還有「第幾次」，
+`front_info` 自己內含兩條分隔線，**第 3 條**才是它的結尾；`post` 自己也內含
+兩條（結果區塊的前後各一條），**第 2 條**（整份檔案的第 5 條）才是它的結尾。所以結束條件除了「長什麼樣」還有「第幾次」，
 兩者都寫在 `SECTION_RULES` 裡：
 
 ```python
@@ -315,6 +335,49 @@ SECTION_RULES = (
 
 **log 在中途斷掉不是錯誤**，回應仍然是 `PASS`：那代表那次執行沒跑完，而那正是
 使用者要看的資訊。`message` 會附上「log 在 main 中斷」。
+
+### `test_result`
+
+判定與執行時間在 `post` **末尾的結果區塊**裡 —— 也就是 `post` 最後那條分隔線
+與它上面那條之間的幾行：
+
+```
+========================================================================
+                              [Test Pass ]
+Time : 2026/12/03 17:34:07 -> 2026/12/03 18:30:00
+========================================================================
+```
+
+找的方向是**從 post 的最後一行往上**。那是因為區塊的**結尾**位置是確定的
+（`post` 的最後一行一定是分隔線），開頭不是 —— `post` 裡可以有任意多行訊息。
+往下找就得先猜「哪一條分隔線是開頭」。
+
+| 鍵 | 意思 |
+|---|---|
+| `present` | 有沒有找到結果區塊 |
+| `lines` | 兩條分隔線**之間**的 `[起, 迄]`，不含分隔線本身 |
+| `verdict` | `PASS` / `FAIL`（大寫，給程式比對用） |
+| `verdict_text` | log 裡的原文，例如 `Test Pass` |
+| `start_time` / `end_time` | `Time :` 那一行的兩個時間，**原文** |
+| `duration_seconds` | `end - start`，秒（浮點數） |
+| `duration` | 同一個值的 `HH:MM:SS` 字串 |
+
+判定的比對規則：方括號裡的前後空白是排版，所以容許（`[Test Pass ]` 與
+`[Test Pass]` 都收），但 `Test` / `Pass` / `Fail` 這幾個字本身**區分大小寫**。
+`Pass` 與 `Fail` 之外的字（例如 `Test Abort`）也會收下，`verdict` 是它的大寫
+形式 —— 認得的只有這兩個，但「出現了一個沒看過的判定」比「找不到判定」有用
+得多。
+
+`duration` 不進位成天：跑超過一天會顯示 `26:03:04`，這樣與別次執行比長短不用
+先換算。結束早於開始時保留負號（`-00:01:45`）—— 那是資料本身的問題，吞掉只會
+讓它更難發現。
+
+時間以 `%Y/%m/%d %H:%M:%S` 解析。解析不出來時 `duration` 留空，但
+**`start_time` / `end_time` 的原文仍然保留** —— 格式哪天改了，看得到原文才查得
+出來。猜一個格式去硬解會得到一個看起來正常但是錯的數字。
+
+找不到結果區塊（`present` 是 `false`）在 log 中斷時是正常的：那一段根本沒跑到。
+這不是錯誤，回應仍然是 `PASS`。
 
 ### 編碼
 
