@@ -89,7 +89,7 @@ __all__ = ["SCHEMA_VERSION", "SECTION_ORDER", "SECTIONS", "FIELD_PATHS",
 #   1  只有 info（鍵 : 值 的扁平結果）
 #   2  加上 sections（五段切割）與 truncated_at
 #   3  加上 test_result（post 末尾結果區塊的判定與執行時間）
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 
 
 # ---------------------------------------------------------------------------
@@ -588,13 +588,14 @@ GIT_VERSION_RE = re.compile(
 def git_version_fields(message):
     """從版本字串取出 Git 的欄位，回傳 {(群組, 欄位): 值}；不是這一行回傳 None。
 
-    畫面上的 **Name 放的是 category**（`Binary(…)` 與 `Pattern(…)` 括號裡那個，
-    兩處應該相同），不是 `Version :` 後面那個字 —— 那個字是定值，每一份 log
-    都一樣，放在畫面上等於一個寫死的常數，佔一欄卻不帶任何資訊。那個定值仍然
-    記在 component 裡（不顯示），格式哪天改了才看得出來是從什麼變成什麼。
+    **這一條不填畫面上的 Name**：它的來源改從別處取，規則還沒給。所以這一行
+    取到的 category 與 component 都只記錄不顯示，Name 會是空白 —— 空白代表
+    「規則還沒給」，而硬塞一個這一行裡的值進去，看起來像已經接好了。
 
-    build_date 也是取了不顯示。這一行就這些資訊，而「之後想顯示才回來改
-    regex」會變成第二次解讀同一行 —— 兩次解讀遲早會不一致。
+    只記錄不顯示的：category（`Binary(…)` 與 `Pattern(…)` 括號裡那個，兩處
+    應該相同）、component（`Version :` 後面那個定值）、build_date。這一行就
+    這些資訊，而「之後想顯示才回來改 regex」會變成第二次解讀同一行 —— 兩次
+    解讀遲早會不一致。
 
     sha 只放十六進位本體；sha_text 另外放 log 裡的原樣（可能帶 -dirty）。
     畫面顯示 sha_text：`-dirty` 代表那次建置有未提交的改動，而問「這是哪一個
@@ -616,20 +617,26 @@ def git_version_fields(message):
     sha = hit.group("sha")
 
     return {
-        ("git_pattern", "name"):       category,
         ("git_pattern", "branch"):     hit.group("branch"),
         ("git_pattern", "sha"):        sha + ("-dirty" if dirty else ""),
+        ("git_pattern", "category"):   category,
         ("git_pattern", "component"):  hit.group("component"),
         ("git_pattern", "build_date"): hit.group("build_date"),
     }
 
 
+# 畫面上有、但還沒有取值規則的欄位。給了規則就從這裡搬到對應的表。
+FIELDS_WITHOUT_RULE = (
+    ("git_pattern", "name"),      # 來源改從別處取，規則待給
+)
+
+
 LINE_RULES = (
     # (區段, 這一條會填哪些欄位, matcher)
     ("post",
-     (("git_pattern", "name"),
-      ("git_pattern", "branch"),
+     (("git_pattern", "branch"),
       ("git_pattern", "sha"),
+      ("git_pattern", "category"),
       ("git_pattern", "component"),
       ("git_pattern", "build_date")),
      git_version_fields),
@@ -786,6 +793,13 @@ def FIELD_PATHS():
     """
     paths = []
     seen = set()
+    # 還沒有來源的欄位：結構裡要有，畫面上那一格才存在，值是空白。
+    # 空白代表「規則還沒給」—— 把鍵也拿掉的話，Qt 端讀到的是「沒有這個鍵」，
+    # 和「這份 log 沒有這一欄」分不出來。
+    for path in FIELDS_WITHOUT_RULE:
+        seen.add(path)
+        paths.append(path)
+
     # Log Info 兩欄由 test_result 推導，不在任何一張表裡。
     for field, _source in LOG_FIELDS_FROM_TEST_RESULT:
         seen.add(("log", field))

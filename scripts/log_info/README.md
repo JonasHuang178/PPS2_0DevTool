@@ -43,3 +43,4 @@
 | `v2.7.0` | 2026-12-08 | Log Info 兩欄改由 post 結果區塊推導：Result 吃判定，Execute Time 吃相減的時長 |
 | `v2.8.0` | 2026-12-08 | Git Info 三欄改從 `post` 的 `Binary(…) Version : …` 那一行取值（`LINE_RULES`，一條規則一次填多欄），並取出 category 與 build_date |
 | `v2.8.1` | 2026-12-08 | Git Info 的 Name 改成顯示 category；`Version :` 後面那個定值移到 `component`（只記錄） |
+| `v2.9.0` | 2026-12-08 | Git Info 的 Name 不再取版本字串的 category（來源待定，畫面留空）；category 與 component 都只記錄 |

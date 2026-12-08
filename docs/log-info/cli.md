@@ -119,8 +119,9 @@ echo '{"request_version":"2.0.0","action":"parse_log","source_path":"",
       "device":             {"name": "…", "capacity": "…", "version": "…",
                              "minor": "…", "model_number": "…",
                              "serial_number": "…", "chip_id": "…"},
-      "git_pattern":        {"name": "…", "branch": "…", "sha": "…",
-                             "component": "…", "build_date": "…"}
+      "git_pattern":        {"name": "", "branch": "…", "sha": "…",
+                             "category": "…", "component": "…",
+                             "build_date": "…"}
     }
   }
 }
@@ -144,6 +145,7 @@ log 上出現。
 | 6 | `info.log` 改由 `test_result` 推導；`execute_time` 的語意從**時間點**變成**時長** |
 | 7 | `info.git_pattern` 改從 `post` 的版本字串取值，並加上 `category` 與 `build_date` |
 | 8 | `git_pattern.name` 改成放 category；原本的定值移到 `component` |
+| 9 | `git_pattern.name` 不再由版本字串填值（來源待定）；`category` 鍵回來，與 `component` 並存 |
 
 **找到 0 個欄位是 `PASS` 而不是 `FAIL`** —— 那代表「這份 log 不是這個版面」，
 而腳本分不出它與「這份 log 壞了」的差別。回 FAIL 會讓使用者在前者看到一個
@@ -396,11 +398,16 @@ Binary(E27T) Version : Pattern(E27T) -g3f9a1c7d-dirty Branch : develop (Dec 03 2
 
 | 取到的 | 來自 | 顯示在畫面上 |
 |---|---|---|
-| `name` | 兩個括號裡那個 category（`E27T`） | ✅ Name |
 | `branch` | `Branch :` 後面到左括號之前（`develop`） | ✅ Branch |
-| `sha` | `-g` 後面的十六進位，帶著 `-dirty`（`3f9a1c7d-dirty`） | ✅ SHA |
+| `sha` | `-g` 後面的十六進位，有 `-dirty` 才帶（`3f9a1c7d-dirty`） | ✅ SHA |
+| `category` | 兩個括號裡那個（`E27T`） | ❌ 只記錄 |
 | `component` | `Version :` 後面括號前那個字（`Pattern`，**定值**） | ❌ 只記錄 |
 | `build_date` | 最後那個括號裡的建置時間 | ❌ 只記錄 |
+
+**Name 這一欄這一條不填** —— 它的來源改從別處取，規則還沒給，所以畫面上是
+空白。空白代表「規則還沒給」；硬塞一個這一行裡的值進去，看起來會像已經接好了。
+這類欄位列在 `FIELDS_WITHOUT_RULE`，鍵仍然在結構裡（不然 Qt 端讀到的是「沒有
+這個鍵」，和「這份 log 沒有這一欄」分不出來）。
 
 **一條規則一次填五欄**，不是五條規則各自去掃同一行（`LINE_RULES`，與
 `FIELD_RULES` 分開）。五條的話同一個版面要寫五次 regex，哪天版面改了而只改到
@@ -413,11 +420,10 @@ Binary(E27T) Version : Pattern(E27T) -g3f9a1c7d-dirty Branch : develop (Dec 03 2
 category 在 `Binary(…)` 與 `Pattern(…)` 兩處各出現一次，**應該相同**。不同時
 取前面那一個並留一筆 debug —— 不一樣就是這一行的格式變了，而那值得留線索。
 
-**畫面上的 Name 放的是 category**，不是 `Version :` 後面那個字。那個字是定值，
-每一份 log 都一樣，放在畫面上等於一個寫死的常數：佔一欄卻不帶任何資訊。它仍然
-記在 `component` 裡，格式哪天改了才看得出來是從什麼變成什麼。
+`-dirty` 是**選用的**：沒有它時 `sha` 就是純十六進位（`3f9a1c7d`）。兩種都有
+sample 蓋到 —— `sample_pass.log` 沒有 dirty，`sample_fail.log` 有。
 
-`component` 與 `build_date` 取了但**不顯示**。這一行就這些資訊，而「之後想顯示
+`category`、`component` 與 `build_date` 取了但**不顯示**。這一行就這些資訊，而「之後想顯示
 才回來改 regex」會變成第二次解讀同一行，兩次解讀遲早會不一致。
 
 #### Log Info 那兩欄：由 `test_result` 推導
