@@ -44,7 +44,7 @@ Chip ID         : 98 3C 98 B3 76 D7 08 04
 | 欄位 | 現況 |
 |---|---|
 | Pattern Info 的 Author / Version | 已知**不在** `front_info`，區段待確認 |
-| Log Info 的 Execute Time / Result | 區段與取值方式待確認 |
+| Log Info 的 Execute Time / Result | **已定案**：Result 吃 post 結果區塊的 `[Test Pass ]` / `[Test Fail ]`，Execute Time 是 `Time : 開始 -> 結束` 相減的時長 |
 | Git Info 的 3 欄 | 區段與取值方式待確認 |
 
 這 12 欄暫時沿用舊的「`[子段落]` 標頭 + `鍵 : 值`」猜測表，對整份檔案取值 ——

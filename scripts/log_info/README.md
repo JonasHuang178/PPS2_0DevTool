@@ -40,3 +40,4 @@
 | `v2.4.0` | 2026-12-08 | 測試結果：從 `post` 末尾結果區塊取出判定與 `Time : 開始 -> 結束`，並算出執行時間（`test_result`） |
 | `v2.5.0` | 2026-12-08 | Device Info 7 欄改用 `FIELD_RULES`（限定在 `front_info`、行首鍵 + 冒號）；畫面新增 Minor 欄 |
 | `v2.6.0` | 2026-12-08 | 移除 Git Info 的 Common lib C / Common lib CPP 兩個分頁（新版 log 沒有這兩組） |
+| `v2.7.0` | 2026-12-08 | Log Info 兩欄改由 post 結果區塊推導：Result 吃判定，Execute Time 吃相減的時長 |

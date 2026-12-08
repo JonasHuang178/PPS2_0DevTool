@@ -89,7 +89,7 @@ __all__ = ["SCHEMA_VERSION", "SECTION_ORDER", "SECTIONS", "FIELD_PATHS",
 #   1  只有 info（鍵 : 值 的扁平結果）
 #   2  加上 sections（五段切割）與 truncated_at
 #   3  加上 test_result（post 末尾結果區塊的判定與執行時間）
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 
 # ---------------------------------------------------------------------------
@@ -570,6 +570,44 @@ FIELD_RULES = (
 )
 
 
+# 畫面上 Log Info 那兩欄不是從某一行取字串，而是**由 test_result 推導**：
+#
+#   Result        → post 結果區塊裡的 [Test Pass ] / [Test Fail ]
+#   Execute Time  → 同一個區塊裡 Time : 開始 -> 結束 相減的結果
+#
+# 所以它們不進 FIELD_RULES（那張表的每一條都是「在某一段找某一行」），而是
+# 單獨一個函式。硬要塞進 FIELD_RULES 的話，matcher 就得看得到別的欄位算出來
+# 的結果，那張表的每一條就不再是獨立的了。
+#
+# 兩欄共用一個來源，而來源只解析一次：判定與時長在 test_result 與 info 裡
+# 一定一致。各算一次的話，哪天規則改了而只改到一邊，畫面與 JSON 會對不上，
+# 而那種不一致沒有症狀。
+
+LOG_FIELDS_FROM_TEST_RESULT = (
+    # (欄位鍵, test_result 的哪一個鍵)
+    ("result",       "verdict"),
+    ("execute_time", "duration"),
+)
+
+
+def log_fields_from_result(result):
+    """把 test_result 的判定與時長轉成 info["log"]，回傳 (欄位, 找到的數量)。
+
+    Execute Time 放的是**時長**（`00:01:45`），不是開始的時間點 —— 畫面上要
+    看的是「這次跑了多久」。算不出來時留空白而不是退回去顯示原文的時間點：
+    同一個欄位有時是時長有時是時間點，看的人無從分辨哪一種。原文仍然在
+    test_result 的 start_time / end_time 裡。
+    """
+    fields = {}
+    found = 0
+    for field, source in LOG_FIELDS_FROM_TEST_RESULT:
+        value = result.get(source, "")
+        fields[field] = value
+        if value:
+            found += 1
+    return fields, found
+
+
 def parse_rule_fields(sections):
     """照 FIELD_RULES 取值，回傳 (部分的結果結構, 找到的欄位數)。
 
@@ -623,10 +661,6 @@ SECTIONS = {
         "author":  "author",
         "version": "version",
     }),
-    "log info": ("log", {
-        "execute time": "execute_time",
-        "result":       "result",
-    }),
     "git info - pattern": ("git_pattern", {
         "name":   "name",
         "branch": "branch",
@@ -649,6 +683,10 @@ def FIELD_PATHS():
     """
     paths = []
     seen = set()
+    # Log Info 兩欄由 test_result 推導，不在任何一張表裡。
+    for field, _source in LOG_FIELDS_FROM_TEST_RESULT:
+        seen.add(("log", field))
+        paths.append(("log", field))
     # 兩張表都走：device 已經在 FIELD_RULES，其餘欄位還在 SECTIONS。
     for section_name, group, field, _matcher in FIELD_RULES:
         if (group, field) not in seen:
@@ -750,6 +788,11 @@ def parse_text(text, path="", include_lines=False):
         info.setdefault(group, {}).update(fields)
     found += rule_found
 
+    test_result = parse_test_result(sections)
+    log_fields, log_found = log_fields_from_result(test_result)
+    info.setdefault("log", {}).update(log_fields)
+    found += log_found
+
     return {
         "schema_version": SCHEMA_VERSION,
         "source": {
@@ -760,7 +803,7 @@ def parse_text(text, path="", include_lines=False):
             (name, sections[name].to_dict(include_lines=include_lines))
             for name in SECTION_ORDER),
         "truncated_at": truncated_at(sections),
-        "test_result": parse_test_result(sections),
+        "test_result": test_result,
         "found": found,
         "info": info,
     }

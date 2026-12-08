@@ -140,6 +140,7 @@ log 上出現。
 | 3 | 加上 `test_result` |
 | 4 | `info.device` 加上 `minor` |
 | 5 | 移除 `info.git_common_lib_c` 與 `info.git_common_lib_cpp`（新版 log 沒有這兩組） |
+| 6 | `info.log` 改由 `test_result` 推導；`execute_time` 的語意從**時間點**變成**時長** |
 
 **找到 0 個欄位是 `PASS` 而不是 `FAIL`** —— 那代表「這份 log 不是這個版面」，
 而腳本分不出它與「這份 log 壞了」的差別。回 FAIL 會讓使用者在前者看到一個
@@ -381,6 +382,27 @@ SECTION_RULES = (
 
 兩條路並存而不是等規則湊齊再一次換掉：中途全換掉的話畫面會只剩幾個有值的
 欄位，看不出哪一欄是「規則還沒給」、哪一欄是「規則給錯了」。
+
+#### Log Info 那兩欄：由 `test_result` 推導
+
+畫面上 Log Info 的兩欄不是從某一行取字串，而是來自 `post` 末尾的結果區塊：
+
+| 欄位 | 來源 |
+|---|---|
+| Result | `test_result.verdict`（`[Test Pass ]` / `[Test Fail ]`） |
+| Execute Time | `test_result.duration`（`Time : 開始 -> 結束` 相減） |
+
+所以它們不在 `FIELD_RULES` 裡 —— 那張表的每一條都是「在某一段找某一行」，
+而這兩欄是別的欄位算出來的結果。硬塞進去的話，matcher 就得看得到其他欄位的
+結果，那張表的每一條就不再是獨立的了。
+
+**`Execute Time` 放的是時長（`00:01:45`），不是開始的時間點。**算不出來時留
+空白，而不是退回去顯示原文的時間點 —— 同一個欄位有時是時長、有時是時間點，
+看的人無從分辨是哪一種。原文仍然在 `test_result.start_time` / `end_time`。
+
+兩欄共用一個來源，而來源只解析一次：判定與時長在 `test_result` 與 `info` 裡
+一定一致。各算一次的話，哪天規則改了而只改到一邊，畫面與 JSON 會對不上，而
+那種不一致沒有症狀。
 
 ### `test_result`
 
