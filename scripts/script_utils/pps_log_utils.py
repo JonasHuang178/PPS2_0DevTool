@@ -89,7 +89,7 @@ __all__ = ["SCHEMA_VERSION", "SECTION_ORDER", "SECTIONS", "FIELD_PATHS",
 #   1  只有 info（鍵 : 值 的扁平結果）
 #   2  加上 sections（五段切割）與 truncated_at
 #   3  加上 test_result（post 末尾結果區塊的判定與執行時間）
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 
 # ---------------------------------------------------------------------------
@@ -576,7 +576,7 @@ def prefix_value(key):
 GIT_VERSION_RE = re.compile(
     r"^\s*Binary\s*\(\s*(?P<category>[^)]*?)\s*\)"          # Binary(E27T)
     r"\s*Version\s*" + _SEPARATOR_CLASS + r"\s*"
-    r"(?P<name>[^\s(]+)\s*"                                   # Pattern
+    r"(?P<component>[^\s(]+)\s*"                              # Pattern（定值）
     r"\(\s*(?P<category2>[^)]*?)\s*\)"                        # (E27T)
     r"\s*-g(?P<sha>[0-9a-fA-F]+)(?P<dirty>-dirty)?"            # -g3f9a1c7d-dirty
     r"\s*Branch\s*" + _SEPARATOR_CLASS + r"\s*"
@@ -588,10 +588,13 @@ GIT_VERSION_RE = re.compile(
 def git_version_fields(message):
     """從版本字串取出 Git 的欄位，回傳 {(群組, 欄位): 值}；不是這一行回傳 None。
 
-    取到的東西比畫面上那三欄多：category（`Binary(…)` 與 `Pattern(…)` 括號裡
-    那個，兩處應該相同）、build_date、dirty。多取不顯示，是因為這一行就這些
-    資訊，而「之後想顯示才回來改 regex」會變成第二次解讀同一行 —— 兩次解讀
-    遲早會不一致。
+    畫面上的 **Name 放的是 category**（`Binary(…)` 與 `Pattern(…)` 括號裡那個，
+    兩處應該相同），不是 `Version :` 後面那個字 —— 那個字是定值，每一份 log
+    都一樣，放在畫面上等於一個寫死的常數，佔一欄卻不帶任何資訊。那個定值仍然
+    記在 component 裡（不顯示），格式哪天改了才看得出來是從什麼變成什麼。
+
+    build_date 也是取了不顯示。這一行就這些資訊，而「之後想顯示才回來改
+    regex」會變成第二次解讀同一行 —— 兩次解讀遲早會不一致。
 
     sha 只放十六進位本體；sha_text 另外放 log 裡的原樣（可能帶 -dirty）。
     畫面顯示 sha_text：`-dirty` 代表那次建置有未提交的改動，而問「這是哪一個
@@ -613,10 +616,10 @@ def git_version_fields(message):
     sha = hit.group("sha")
 
     return {
-        ("git_pattern", "name"):       hit.group("name"),
+        ("git_pattern", "name"):       category,
         ("git_pattern", "branch"):     hit.group("branch"),
         ("git_pattern", "sha"):        sha + ("-dirty" if dirty else ""),
-        ("git_pattern", "category"):   category,
+        ("git_pattern", "component"):  hit.group("component"),
         ("git_pattern", "build_date"): hit.group("build_date"),
     }
 
@@ -627,7 +630,7 @@ LINE_RULES = (
      (("git_pattern", "name"),
       ("git_pattern", "branch"),
       ("git_pattern", "sha"),
-      ("git_pattern", "category"),
+      ("git_pattern", "component"),
       ("git_pattern", "build_date")),
      git_version_fields),
 )

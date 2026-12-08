@@ -120,7 +120,7 @@ echo '{"request_version":"2.0.0","action":"parse_log","source_path":"",
                              "minor": "…", "model_number": "…",
                              "serial_number": "…", "chip_id": "…"},
       "git_pattern":        {"name": "…", "branch": "…", "sha": "…",
-                             "category": "…", "build_date": "…"}
+                             "component": "…", "build_date": "…"}
     }
   }
 }
@@ -143,6 +143,7 @@ log 上出現。
 | 5 | 移除 `info.git_common_lib_c` 與 `info.git_common_lib_cpp`（新版 log 沒有這兩組） |
 | 6 | `info.log` 改由 `test_result` 推導；`execute_time` 的語意從**時間點**變成**時長** |
 | 7 | `info.git_pattern` 改從 `post` 的版本字串取值，並加上 `category` 與 `build_date` |
+| 8 | `git_pattern.name` 改成放 category；原本的定值移到 `component` |
 
 **找到 0 個欄位是 `PASS` 而不是 `FAIL`** —— 那代表「這份 log 不是這個版面」，
 而腳本分不出它與「這份 log 壞了」的差別。回 FAIL 會讓使用者在前者看到一個
@@ -395,11 +396,11 @@ Binary(E27T) Version : Pattern(E27T) -g3f9a1c7d-dirty Branch : develop (Dec 03 2
 
 | 取到的 | 來自 | 顯示在畫面上 |
 |---|---|---|
-| `name` | `Version :` 後面括號前那個字（`Pattern`） | ✅ Name |
+| `name` | 兩個括號裡那個 category（`E27T`） | ✅ Name |
 | `branch` | `Branch :` 後面到左括號之前（`develop`） | ✅ Branch |
 | `sha` | `-g` 後面的十六進位，帶著 `-dirty`（`3f9a1c7d-dirty`） | ✅ SHA |
-| `category` | 兩個括號裡那個（`E27T`） | ❌ 還沒有欄位 |
-| `build_date` | 最後那個括號裡的建置時間 | ❌ 還沒有欄位 |
+| `component` | `Version :` 後面括號前那個字（`Pattern`，**定值**） | ❌ 只記錄 |
+| `build_date` | 最後那個括號裡的建置時間 | ❌ 只記錄 |
 
 **一條規則一次填五欄**，不是五條規則各自去掃同一行（`LINE_RULES`，與
 `FIELD_RULES` 分開）。五條的話同一個版面要寫五次 regex，哪天版面改了而只改到
@@ -409,11 +410,15 @@ Binary(E27T) Version : Pattern(E27T) -g3f9a1c7d-dirty Branch : develop (Dec 03 2
 一起顯示**：問「這是哪一個 commit 建的」的人，最需要知道的就是這件事；拆成
 另一個布林欄位而畫面不顯示的話，那個資訊等於沒有。
 
-`category` 在 `Binary(…)` 與 `Pattern(…)` 兩處各出現一次，**應該相同**。不同時
+category 在 `Binary(…)` 與 `Pattern(…)` 兩處各出現一次，**應該相同**。不同時
 取前面那一個並留一筆 debug —— 不一樣就是這一行的格式變了，而那值得留線索。
 
-`category` 與 `build_date` 現在取了但**沒有顯示**。這一行就這些資訊，而「之後
-想顯示才回來改 regex」會變成第二次解讀同一行，兩次解讀遲早會不一致。
+**畫面上的 Name 放的是 category**，不是 `Version :` 後面那個字。那個字是定值，
+每一份 log 都一樣，放在畫面上等於一個寫死的常數：佔一欄卻不帶任何資訊。它仍然
+記在 `component` 裡，格式哪天改了才看得出來是從什麼變成什麼。
+
+`component` 與 `build_date` 取了但**不顯示**。這一行就這些資訊，而「之後想顯示
+才回來改 regex」會變成第二次解讀同一行，兩次解讀遲早會不一致。
 
 #### Log Info 那兩欄：由 `test_result` 推導
 
