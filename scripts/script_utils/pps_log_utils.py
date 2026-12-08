@@ -89,7 +89,7 @@ __all__ = ["SCHEMA_VERSION", "SECTION_ORDER", "SECTIONS", "FIELD_PATHS",
 #   1  只有 info（鍵 : 值 的扁平結果）
 #   2  加上 sections（五段切割）與 truncated_at
 #   3  加上 test_result（post 末尾結果區塊的判定與執行時間）
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 
 # ---------------------------------------------------------------------------
@@ -558,6 +558,81 @@ def prefix_value(key):
     return match
 
 
+# ---------------------------------------------------------------------------
+# 一行餵多欄的規則
+# ---------------------------------------------------------------------------
+#
+# Git Info 的三欄來自 post 區段裡**同一行**版本字串：
+#
+#   Binary(E27T) Version : Pattern(E27T) -g3f9a1c7d-dirty Branch : develop \
+#   (Dec 03 2026 - 15:58:04),......
+#
+# 一條規則一次填三欄，而不是三條規則各自去掃同一行：三條的話同一個版面要
+# 寫三次 regex，哪天版面改了而只改到兩條，剩下那一欄會靜默取到舊格式的東西
+# —— 或更糟，取到另一行長得像的字串。
+#
+# -dirty 是選用的，代表建置時工作區有未提交的改動。
+
+GIT_VERSION_RE = re.compile(
+    r"^\s*Binary\s*\(\s*(?P<category>[^)]*?)\s*\)"          # Binary(E27T)
+    r"\s*Version\s*" + _SEPARATOR_CLASS + r"\s*"
+    r"(?P<name>[^\s(]+)\s*"                                   # Pattern
+    r"\(\s*(?P<category2>[^)]*?)\s*\)"                        # (E27T)
+    r"\s*-g(?P<sha>[0-9a-fA-F]+)(?P<dirty>-dirty)?"            # -g3f9a1c7d-dirty
+    r"\s*Branch\s*" + _SEPARATOR_CLASS + r"\s*"
+    r"(?P<branch>.+?)"                                         # develop
+    r"\s*\(\s*(?P<build_date>[^)]*?)\s*\)",                   # (Dec 03 2026 - …)
+    re.IGNORECASE)
+
+
+def git_version_fields(message):
+    """從版本字串取出 Git 的欄位，回傳 {(群組, 欄位): 值}；不是這一行回傳 None。
+
+    取到的東西比畫面上那三欄多：category（`Binary(…)` 與 `Pattern(…)` 括號裡
+    那個，兩處應該相同）、build_date、dirty。多取不顯示，是因為這一行就這些
+    資訊，而「之後想顯示才回來改 regex」會變成第二次解讀同一行 —— 兩次解讀
+    遲早會不一致。
+
+    sha 只放十六進位本體；sha_text 另外放 log 裡的原樣（可能帶 -dirty）。
+    畫面顯示 sha_text：`-dirty` 代表那次建置有未提交的改動，而問「這是哪一個
+    commit 建的」的人，最需要知道的就是這件事。
+
+    兩個括號裡的 category 不一致時取前面那一個，並留一筆 debug —— 規則說
+    「應該會一樣」，不一樣就是這一行的格式變了，而那值得留下線索。
+    """
+    hit = GIT_VERSION_RE.match(message)
+    if hit is None:
+        return None
+
+    category = hit.group("category")
+    if category != hit.group("category2"):
+        logger.debug("版本字串兩處的 category 不一致：%r 與 %r",
+                     category, hit.group("category2"))
+
+    dirty = bool(hit.group("dirty"))
+    sha = hit.group("sha")
+
+    return {
+        ("git_pattern", "name"):       hit.group("name"),
+        ("git_pattern", "branch"):     hit.group("branch"),
+        ("git_pattern", "sha"):        sha + ("-dirty" if dirty else ""),
+        ("git_pattern", "category"):   category,
+        ("git_pattern", "build_date"): hit.group("build_date"),
+    }
+
+
+LINE_RULES = (
+    # (區段, 這一條會填哪些欄位, matcher)
+    ("post",
+     (("git_pattern", "name"),
+      ("git_pattern", "branch"),
+      ("git_pattern", "sha"),
+      ("git_pattern", "category"),
+      ("git_pattern", "build_date")),
+     git_version_fields),
+)
+
+
 FIELD_RULES = (
     # 區段          群組      欄位             取值
     ("front_info", "device", "name",          prefix_value("DeviceName")),
@@ -630,7 +705,11 @@ def parse_rule_fields(sections):
 
         hits = 0
         for line in section.lines:
-            value = matcher(line)
+            # 比對的是**訊息部分**，不是整行：pre / main / post 的每一行前面
+            # 都有 timestamp 與 level，把它們算進去的話「行首是某個鍵」永遠
+            # 不會成立。front_info / back_info 沒有 timestamp，_message_of()
+            # 原樣回傳，所以兩種區段共用同一條路。
+            value = matcher(_message_of(line))
             if value is None:
                 continue
             hits += 1
@@ -641,6 +720,32 @@ def parse_rule_fields(sections):
         if hits > 1:
             logger.debug("%s.%s 在 %s 有 %d 行對上，取第一行",
                          group, field, section_name, hits)
+
+    # 一行餵多欄的規則
+    for section_name, paths, matcher in LINE_RULES:
+        for group, field in paths:
+            info.setdefault(group, {}).setdefault(field, "")
+
+        section = sections.get(section_name)
+        if section is None or not section.present or not section.lines:
+            continue
+
+        hits = 0
+        for line in section.lines:
+            values = matcher(_message_of(line))
+            if values is None:
+                continue
+            hits += 1
+            if hits > 1:
+                continue
+            for (group, field), value in values.items():
+                info.setdefault(group, {})[field] = value
+                if value:
+                    found += 1
+
+        if hits > 1:
+            logger.debug("%s 在 %s 有 %d 行對上，取第一行",
+                         matcher.__name__, section_name, hits)
 
     return info, found
 
@@ -660,11 +765,6 @@ SECTIONS = {
     "pattern info": ("pattern", {
         "author":  "author",
         "version": "version",
-    }),
-    "git info - pattern": ("git_pattern", {
-        "name":   "name",
-        "branch": "branch",
-        "sha":    "sha",
     }),
 }
 
@@ -692,6 +792,11 @@ def FIELD_PATHS():
         if (group, field) not in seen:
             seen.add((group, field))
             paths.append((group, field))
+    for _section_name, rule_paths, _matcher in LINE_RULES:
+        for group, field in rule_paths:
+            if (group, field) not in seen:
+                seen.add((group, field))
+                paths.append((group, field))
     for group, fields in SECTIONS.values():
         for field in fields.values():
             if (group, field) not in seen:

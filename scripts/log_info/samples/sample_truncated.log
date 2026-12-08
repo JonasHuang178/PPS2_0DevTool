@@ -10,11 +10,6 @@ ModelNumber     : SSD-E27T-1TB
 SerialNumber    : 0123456789ABCDEF
 Chip ID         : 98 3C 98 B3 76 D7 08 04
 
-[Git Info - Pattern]
-Name            : pps2_pattern
-Branch          : release/2.0
-SHA             : 3f9a1c7d5e2b48a6c0d1e2f3a4b5c6d7e8f90123
-
 ========================================================================
 [2026/11/19 19:37:18:161411(0000:00:00:000001)] [ MSG    ] Open device \\.\PhysicalDrive2
 [2026/11/19 19:37:18:204880(0000:00:00:000043)] [ MSG    ] Identify device

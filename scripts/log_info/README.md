@@ -41,3 +41,4 @@
 | `v2.5.0` | 2026-12-08 | Device Info 7 欄改用 `FIELD_RULES`（限定在 `front_info`、行首鍵 + 冒號）；畫面新增 Minor 欄 |
 | `v2.6.0` | 2026-12-08 | 移除 Git Info 的 Common lib C / Common lib CPP 兩個分頁（新版 log 沒有這兩組） |
 | `v2.7.0` | 2026-12-08 | Log Info 兩欄改由 post 結果區塊推導：Result 吃判定，Execute Time 吃相減的時長 |
+| `v2.8.0` | 2026-12-08 | Git Info 三欄改從 `post` 的 `Binary(…) Version : …` 那一行取值（`LINE_RULES`，一條規則一次填多欄），並取出 category 與 build_date |

@@ -119,7 +119,8 @@ echo '{"request_version":"2.0.0","action":"parse_log","source_path":"",
       "device":             {"name": "…", "capacity": "…", "version": "…",
                              "minor": "…", "model_number": "…",
                              "serial_number": "…", "chip_id": "…"},
-      "git_pattern":        {"name": "…", "branch": "…", "sha": "…"}
+      "git_pattern":        {"name": "…", "branch": "…", "sha": "…",
+                             "category": "…", "build_date": "…"}
     }
   }
 }
@@ -141,6 +142,7 @@ log 上出現。
 | 4 | `info.device` 加上 `minor` |
 | 5 | 移除 `info.git_common_lib_c` 與 `info.git_common_lib_cpp`（新版 log 沒有這兩組） |
 | 6 | `info.log` 改由 `test_result` 推導；`execute_time` 的語意從**時間點**變成**時長** |
+| 7 | `info.git_pattern` 改從 `post` 的版本字串取值，並加上 `category` 與 `build_date` |
 
 **找到 0 個欄位是 `PASS` 而不是 `FAIL`** —— 那代表「這份 log 不是這個版面」，
 而腳本分不出它與「這份 log 壞了」的差別。回 FAIL 會讓使用者在前者看到一個
@@ -382,6 +384,36 @@ SECTION_RULES = (
 
 兩條路並存而不是等規則湊齊再一次換掉：中途全換掉的話畫面會只剩幾個有值的
 欄位，看不出哪一欄是「規則還沒給」、哪一欄是「規則給錯了」。
+
+#### Git Info 那三欄：post 的版本字串
+
+三欄來自 `post` 區段裡**同一行**：
+
+```
+Binary(E27T) Version : Pattern(E27T) -g3f9a1c7d-dirty Branch : develop (Dec 03 2026 - 15:58:04),......
+```
+
+| 取到的 | 來自 | 顯示在畫面上 |
+|---|---|---|
+| `name` | `Version :` 後面括號前那個字（`Pattern`） | ✅ Name |
+| `branch` | `Branch :` 後面到左括號之前（`develop`） | ✅ Branch |
+| `sha` | `-g` 後面的十六進位，帶著 `-dirty`（`3f9a1c7d-dirty`） | ✅ SHA |
+| `category` | 兩個括號裡那個（`E27T`） | ❌ 還沒有欄位 |
+| `build_date` | 最後那個括號裡的建置時間 | ❌ 還沒有欄位 |
+
+**一條規則一次填五欄**，不是五條規則各自去掃同一行（`LINE_RULES`，與
+`FIELD_RULES` 分開）。五條的話同一個版面要寫五次 regex，哪天版面改了而只改到
+三條，剩下兩欄會靜默取到舊格式的東西 —— 或更糟，取到另一行長得像的字串。
+
+`-dirty` 是選用的，代表那次建置時工作區有未提交的改動。**`sha` 連 `-dirty`
+一起顯示**：問「這是哪一個 commit 建的」的人，最需要知道的就是這件事；拆成
+另一個布林欄位而畫面不顯示的話，那個資訊等於沒有。
+
+`category` 在 `Binary(…)` 與 `Pattern(…)` 兩處各出現一次，**應該相同**。不同時
+取前面那一個並留一筆 debug —— 不一樣就是這一行的格式變了，而那值得留線索。
+
+`category` 與 `build_date` 現在取了但**沒有顯示**。這一行就這些資訊，而「之後
+想顯示才回來改 regex」會變成第二次解讀同一行，兩次解讀遲早會不一致。
 
 #### Log Info 那兩欄：由 `test_result` 推導
 
