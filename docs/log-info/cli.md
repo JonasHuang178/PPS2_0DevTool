@@ -116,7 +116,7 @@ echo '{"request_version":"2.0.0","action":"parse_log","source_path":"",
     "info": {
       "pattern":            {"author": "…", "version": "…", "sha": "…",
                              "name": "…", "category": "…",
-                             "name_line": "…"},
+                             "name_line": "…", "tool_version": "…"},
       "log":                {"execute_time": "…", "result": "…"},
       "device":             {"name": "…", "capacity": "…", "version": "…",
                              "minor": "…", "model_number": "…",
@@ -149,6 +149,7 @@ log 上出現。
 | 9 | `git_pattern.name` 不再由版本字串填值（來源待定）；`category` 鍵回來，與 `component` 並存 |
 | 10 | Git Info 那一欄改名為 **Category**（`git_pattern.name` 移除）；`info.pattern` 加上 Pattern Name 的三個鍵 |
 | 11 | `info.pattern` 的 `author` / `version` 改從 `post` 取值，並加上 `sha` |
+| 12 | `info.pattern` 加上 `tool_version`（`front_info` 的 `APP Release Version`） |
 
 **找到 0 個欄位是 `PASS` 而不是 `FAIL`** —— 那代表「這份 log 不是這個版面」，
 而腳本分不出它與「這份 log 壞了」的差別。回 FAIL 會讓使用者在前者看到一個
@@ -372,10 +373,11 @@ SECTION_RULES = (
 同一段裡多行都對上時取**第一行**，並留一筆 debug 紀錄。取第一行而不是最後
 一行：這些欄位在檔頭區，重複出現比較可能是後面又提了一次，不是更正。
 
-目前進表的是 **Device Info 的 7 欄**（都在 `front_info`）：
+進這張表的欄位（都在 `front_info`）：
 
 | 欄位 | 行首的鍵 |
 |---|---|
+| `pattern.tool_version`（只記錄） | `APP Release Version` |
 | Name | `DeviceName` |
 | Capacity | `Capacity` |
 | Version | `Version` |
@@ -620,6 +622,7 @@ Time : 2026/12/03 17:34:07 -> 2026/12/03 18:30:00
 | `name` | ❌ 只記錄 | pattern 名稱 |
 | `category` | ❌ 只記錄 | 判定下一行的 category。與 `git_pattern.category` 應該相同，不一致就是有東西對不上 |
 | `name_line` | ❌ 只記錄 | 判定下一行的原文 |
+| `tool_version` | ❌ 只記錄 | 產生這份 log 的**工具**版號（`front_info` 的 `APP Release Version`）。不是 pattern 的版號 —— 那是上面的 `version` |
 
 #### `info.device`（Device Info 群組，全部顯示）
 

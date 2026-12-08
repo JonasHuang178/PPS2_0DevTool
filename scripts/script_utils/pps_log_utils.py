@@ -94,7 +94,7 @@ __all__ = ["SCHEMA_VERSION", "SECTION_ORDER", "SECTIONS", "FIELD_PATHS",
 #   1  只有 info（鍵 : 值 的扁平結果）
 #   2  加上 sections（五段切割）與 truncated_at
 #   3  加上 test_result（post 末尾結果區塊的判定與執行時間）
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 12
 
 
 # ---------------------------------------------------------------------------
@@ -687,7 +687,14 @@ LINE_RULES = (
 
 
 FIELD_RULES = (
-    # 區段          群組      欄位             取值
+    # 區段          群組       欄位             取值
+    #
+    # tool_version 只記錄不顯示 —— 和同一組裡的 author / version 不同。
+    # 它是產生這份 log 的**工具**的版號，不是 pattern 的，兩個放在同一格
+    # 會分不出來。
+    ("front_info", "pattern", "tool_version",
+     prefix_value("APP Release Version")),
+
     ("front_info", "device", "name",          prefix_value("DeviceName")),
     ("front_info", "device", "capacity",      prefix_value("Capacity")),
     ("front_info", "device", "version",       prefix_value("Version")),
