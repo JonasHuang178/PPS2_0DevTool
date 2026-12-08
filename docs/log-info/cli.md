@@ -545,6 +545,109 @@ Time : 2026/12/03 17:34:07 -> 2026/12/03 18:30:00
 找不到結果區塊（`present` 是 `false`）在 log 中斷時是正常的：那一段根本沒跑到。
 這不是錯誤，回應仍然是 `PASS`。
 
+### 每一個鍵的用途
+
+#### 最外層（所有腳本共用的回應信封）
+
+| 鍵 | 用途 |
+|---|---|
+| `result` | **腳本本身**成功或失敗（`PASS` / `FAIL`）。測試判定 FAIL 時這裡仍然是 `PASS` —— 腳本成功讀到了一份 FAIL 的 log。Qt 只在 `PASS` 時套用畫面 |
+| `message` | 給使用者看的一句話，顯示在狀態列。例：`找到 20 個欄位；Test Fail，執行 00:01:45` |
+| `detail` | 補充說明（這裡放 log 的路徑），出錯時給人查 |
+| `error.code` | 只在 `FAIL` 時有。機器判讀用的代號，例 `LOG_FILE_NOT_FOUND`。呼叫端**比對這個**而不是比對 `message`，訊息文字會改 |
+| `data` | 解析結果本體，就是底下那一份 |
+
+#### `data` 的頂層
+
+| 鍵 | 用途 |
+|---|---|
+| `schema_version` | **這份結構的版號**。呼叫端據此判斷自己讀得懂不懂；鍵增刪改名或語意變了就累加 |
+| `source` | 這份結果是從哪裡來的 |
+| `sections` | 五段各自切在哪幾行、切完整了沒有 |
+| `truncated_at` | log 在**哪一段**斷掉；五段完整時 `null` |
+| `test_result` | post 末尾結果區塊的完整解析（判定、時間、pattern 名稱） |
+| `found` | **找到幾個值**（不是幾個欄位）。含只記錄不顯示的。0 代表「這份 log 不是這個版面」 |
+| `info` | **畫面在吃的那一份。** Qt 只讀這裡 |
+
+#### `source`
+
+| 鍵 | 用途 |
+|---|---|
+| `path` | 解析的檔案路徑，原樣帶回。一次選多份時用來對出這是哪一份 |
+| `line_count` | 總行數。和 `sections` 的行號一起看，就知道有沒有哪幾行沒被任何一段收走 |
+
+#### `sections.<front_info / pre / main / post / back_info>`
+
+| 鍵 | 用途 |
+|---|---|
+| `present` | 這一段有沒有出現。**五個鍵一定都在**，沒出現的是 `false` 而不是少一個鍵 |
+| `complete` | 有沒有找到它的結束標記。`false` 就是 log 斷在這一段 |
+| `lines` | `[起, 迄]`，**從 1 開始的閉區間**，與編輯器和 `grep -n` 對得起來。不存在或空的段落是 `null` —— 給 0 或 -1 的話，照著去取行會拿到別的東西 |
+| `line_count` | 這一段幾行 |
+| `entry_count` | 帶 timestamp 的行數，**只有 `pre` / `main` / `post` 有**。與 `line_count` 的差值＝有幾行不是 entry 的形狀，格式悄悄改了時那是唯一的徵兆 |
+| `text` | 整段的原始行，**只有 `include_lines=True` 時才有**。預設不給：main 動輒上千行，塞進回應會讓 JSON 比 log 本身還大 |
+
+#### `test_result`
+
+| 鍵 | 用途 |
+|---|---|
+| `present` | 有沒有找到結果區塊。log 中斷時是 `false`，那是正常的 |
+| `lines` | 兩條分隔線**之間**的 `[起, 迄]`，不含分隔線本身 |
+| `verdict` | `PASS` / `FAIL`，**大寫，給程式比對用**。沒看過的判定（`Test Abort`）也收，變成 `ABORT` |
+| `verdict_text` | log 裡的原文（`Test Fail`），給人看 |
+| `start_time` | `Time :` 那一行的開始時間，**原文**不轉換 |
+| `end_time` | 同一行的結束時間，原文 |
+| `duration_seconds` | `end - start`，秒（浮點數）。要排序或比大小用這個 |
+| `duration` | 同一個值的 `HH:MM:SS` 字串，給人看。不進位成天（跑超過一天顯示 `26:03:04`） |
+| `pattern_category` | 判定下一行逗號前那一段（`E21T`） |
+| `pattern_name` | 同一行逗號後的 pattern 名稱 |
+| `pattern_name_line` | **那一行的原文**，一字不動。格式整個對不上時上面兩個留空，這個仍然有值 —— 格式改了才查得出來改成什麼 |
+
+#### `info.log`（Log Info 群組）
+
+| 鍵 | 畫面 | 用途 |
+|---|---|---|
+| `result` | ✅ Result | 整次執行的判定，來自 `test_result.verdict` |
+| `execute_time` | ✅ Execute Time | **執行時長**（`00:01:45`），不是開始的時間點。來自 `test_result.duration` |
+
+#### `info.pattern`（Pattern Info 群組）
+
+| 鍵 | 畫面 | 用途 |
+|---|---|---|
+| `author` | ✅ Author | pattern 的作者 |
+| `version` | ✅ Version | pattern 的版號 |
+| `sha` | ❌ 只記錄 | **pattern 本身的** commit。與 `git_pattern.sha`（binary 的）是兩個不同的值 |
+| `name` | ❌ 只記錄 | pattern 名稱 |
+| `category` | ❌ 只記錄 | 判定下一行的 category。與 `git_pattern.category` 應該相同，不一致就是有東西對不上 |
+| `name_line` | ❌ 只記錄 | 判定下一行的原文 |
+
+#### `info.device`（Device Info 群組，全部顯示）
+
+| 鍵 | 畫面 | log 裡的鍵 |
+|---|---|---|
+| `name` | ✅ Name | `DeviceName`（十六進位） |
+| `capacity` | ✅ Capacity | `Capacity` |
+| `version` | ✅ Version | `Version`（韌體版本，不是 pattern 的） |
+| `minor` | ✅ Minor | `Minor` |
+| `model_number` | ✅ Model Number | `ModelNumber` |
+| `serial_number` | ✅ Serial Number | `SerialNumber` |
+| `chip_id` | ✅ Chip ID | `Chip ID` |
+
+#### `info.git_pattern`（Git Info 的 Pattern 分頁）
+
+| 鍵 | 畫面 | 用途 |
+|---|---|---|
+| `category` | ✅ Category | `Binary(…)` 與 `Pattern(…)` 括號裡那個 |
+| `branch` | ✅ Branch | 建置時所在的 git branch |
+| `sha` | ✅ SHA | **binary 的** commit，有 `-dirty` 就帶著（代表建置時有未提交的改動） |
+| `component` | ❌ 只記錄 | `Version :` 後面那個定值（`Pattern`）。格式改了才看得出來是從什麼變成什麼 |
+| `build_date` | ❌ 只記錄 | 建置時間（`Nov 18 2026 - 09:02:41`） |
+
+共通的兩條：**結構一律完整**，解析不到的欄位是空字串而不是鍵不存在（呼叫端
+因此不必為每一欄寫存在性判斷，而漏寫那個判斷只會在剛好缺那一欄的 log 上出
+問題）；**凡是「原文」欄位都一字不動保留**，拆不出來時拆出來的那幾個留空，
+原文仍然在 —— 硬拆的結果看起來像正常值，而那沒有症狀。
+
 ### 編碼
 
 以 `utf-8-sig` 讀取：log 由 Windows 上的工具產生，而 Windows 的編輯器會在檔頭
