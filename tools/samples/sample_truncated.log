@@ -1,0 +1,44 @@
+========================================================================
+PPS 2.0 Pattern Execute Log
+========================================================================
+[Pattern Info]
+Author          : Jonas Huang
+Version         : v1.4.2
+
+[Log Info]
+Execute Time    : 2026/11/19 20:02:10
+Result          : 
+
+[Device Info]
+Device Name     : PS5027-E27T
+Capacity        : 1024 GB
+Version         : EDFMB0.1
+Model Number    : SSD-E27T-1TB
+Serial Number   : 0123456789ABCDEF
+Chip ID         : 0x98 0x3C 0x98 0xB3 0x76 0xD7
+
+[Git Info - Pattern]
+Name            : pps2_pattern
+Branch          : release/2.0
+SHA             : 3f9a1c7d5e2b48a6c0d1e2f3a4b5c6d7e8f90123
+
+[Git Info - Common lib C]
+Name            : pps_common_lib_c
+Branch          : main
+SHA             : a1b2c3d4e5f60718293a4b5c6d7e8f9012345678
+
+[Git Info - Common lib CPP]
+Name            : pps_common_lib_cpp
+Branch          : develop
+SHA             : 9876543210fedcba9876543210fedcba98765432
+========================================================================
+[2026/11/19 19:37:18:161411(0000:00:00:000001)] [ MSG    ] Open device \\.\PhysicalDrive2
+[2026/11/19 19:37:18:204880(0000:00:00:000043)] [ MSG    ] Identify device
+[2026/11/19 19:37:18:613250(0000:00:00:000451)] [ MSG    ] Load pattern configuration
+[2026/11/19 19:37:19:001977(0000:00:00:000840)] [ WRN    ] Config key Retry_Limit not set, use default 3
+[2026/11/19 19:37:19:004213(0000:00:00:001102)] [ MSG    ] ----> Run Pattern....
+[2026/11/19 19:37:19:118003(0000:00:00:001186)] [ MSG    ] Step 1/4  Initialize device
+[2026/11/19 19:37:41:402551(0000:00:00:023470)] [ MSG    ] Step 2/4  Write pattern 0x55AA
+[2026/11/19 19:38:14:871902(0000:00:00:056939)] [ MSG    ] Step 3/4  Read back and compare
+[2026/11/19 19:38:18:233410(0000:00:01:000301)] [ WRN    ] Retry count = 1 on block 0x0A3F
+[2026/11/19 19:39:01:006882(0000:00:01:422874)] [ MSG    ] Step 4/4  Power cycle verification
