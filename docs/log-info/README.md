@@ -13,7 +13,7 @@
 | **Pattern Info** | Author、Version |
 | **Log Info** | Execute Time、Result |
 | **Device Info** | Device Name、Capacity、Version、Minor、Model Number、Serial Number、Chip ID |
-| **Git Info** | Pattern 分頁，有 Name、Branch、SHA |
+| **Git Info** | Pattern 分頁，有 Category、Branch、SHA |
 
 右側所有欄位都是唯讀的顯示欄位。**在左邊清單點選一份 log，右側就填上那一份
 的內容**；這個功能沒有「執行」鈕，選取本身就是操作。用鍵盤上下鍵移動選取也一樣。
@@ -45,8 +45,7 @@ Chip ID         : 98 3C 98 B3 76 D7 08 04
 |---|---|
 | Pattern Info 的 Author / Version | 已知**不在** `front_info`，區段待確認 |
 | Log Info 的 Execute Time / Result | **已定案**：Result 吃 post 結果區塊的 `[Test Pass ]` / `[Test Fail ]`，Execute Time 是 `Time : 開始 -> 結束` 相減的時長 |
-| Git Info 的 Branch / SHA | **已定案**：`post` 區段裡 `Binary(…) Version : …` 那一行 |
-| Git Info 的 Name | 來源待定（不取版本字串裡的 category） |
+| Git Info 的 Category / Branch / SHA | **已定案**：`post` 區段裡 `Binary(…) Version : …` 那一行 |
 
 這 12 欄暫時沿用舊的「`[子段落]` 標頭 + `鍵 : 值`」猜測表，對整份檔案取值 ——
 那張表（`SECTIONS`）是**我照畫面的欄位名反推的，不是哪一支真實工具的輸出**。

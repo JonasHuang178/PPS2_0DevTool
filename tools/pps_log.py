@@ -92,6 +92,13 @@ def _print_test_result(result):
     print("    行號     : %d - %d" % tuple(result["lines"]))
     print("    判定     : %s" % (result["verdict_text"] or "（找不到）"))
 
+    if result["pattern_name_line"]:
+        print("    Pattern  : %s" % (result["pattern_name"] or "（拆不出來）"))
+        print("    Category : %s" % (result["pattern_category"] or "（拆不出來）"))
+        print("    （原文）  : %s" % result["pattern_name_line"])
+    else:
+        print("    Pattern  : （判定那一行後面沒有下一行）")
+
     if result["start_time"]:
         print("    開始     : %s" % result["start_time"])
         print("    結束     : %s" % result["end_time"])

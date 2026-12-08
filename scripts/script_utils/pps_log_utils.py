@@ -89,7 +89,7 @@ __all__ = ["SCHEMA_VERSION", "SECTION_ORDER", "SECTIONS", "FIELD_PATHS",
 #   1  只有 info（鍵 : 值 的扁平結果）
 #   2  加上 sections（五段切割）與 truncated_at
 #   3  加上 test_result（post 末尾結果區塊的判定與執行時間）
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 
 
 # ---------------------------------------------------------------------------
@@ -382,6 +382,18 @@ def truncated_at(sections):
 # 判定」有用得多。
 VERDICT_RE = re.compile(r"\[\s*Test\s+(?P<verdict>[A-Za-z]+)\s*\]")
 
+# Pattern Name：判定那一行的**下一行**，格式
+#
+#     CATEGORY, PATTERN NAME - PATTERN NAME
+#
+# 逗號前是 category，後面是 pattern 名稱（用 " - " 隔成兩段，應該相同）。
+#
+# 靠「判定的下一行」定位而不是靠這一行自己的形狀：這一行沒有鍵、沒有固定的
+# 字，只有一個逗號和一個連字號 —— 拿那種形狀去整段掃，掃到別的東西的機會
+# 太高。位置反而是確定的。
+PATTERN_NAME_RE = re.compile(
+    r"^\s*(?P<category>[^,]+?)\s*,\s*(?P<name>.+?)\s*$")
+
 # 時間：Time : 開始 -> 結束
 TIME_RE = re.compile(
     r"^\s*Time\s*:\s*(?P<start>.+?)\s*->\s*(?P<end>.+?)\s*$")
@@ -418,6 +430,10 @@ def empty_test_result():
         "end_time":         "",
         "duration_seconds": None,
         "duration":         "",
+        # 判定那一行的下一行。畫面上不顯示，只記錄。
+        "pattern_category": "",
+        "pattern_name":     "",
+        "pattern_name_line": "",   # 整行原文
     }
 
 
@@ -475,7 +491,9 @@ def parse_test_result(sections):
     result["present"] = True
     result["lines"] = [inner_start, inner_end]
 
-    for line in lines:
+    verdict_at = None
+
+    for index, line in enumerate(lines):
         message = _message_of(line)
 
         verdict = VERDICT_RE.search(message)
@@ -483,11 +501,37 @@ def parse_test_result(sections):
             word = verdict.group("verdict")
             result["verdict_text"] = "Test %s" % word
             result["verdict"] = word.upper()
+            verdict_at = index
 
         times = TIME_RE.match(message)
         if times and not result["start_time"]:
             result["start_time"] = times.group("start")
             result["end_time"] = times.group("end")
+
+    # Pattern Name 在判定的下一行。
+    if verdict_at is not None and verdict_at + 1 < len(lines):
+        raw = _message_of(lines[verdict_at + 1]).strip()
+        result["pattern_name_line"] = raw
+
+        hit = PATTERN_NAME_RE.match(raw)
+        if hit:
+            result["pattern_category"] = hit.group("category")
+            name = hit.group("name")
+
+            # " - " 兩側應該相同。相同時留一份，不同時原樣留著並記一筆 ——
+            # 規則說應該一樣，不一樣就是格式變了，猜哪一邊才對沒有依據。
+            halves = [half.strip() for half in name.split(" - ")]
+            if len(halves) == 2 and halves[0] == halves[1]:
+                result["pattern_name"] = halves[0]
+            else:
+                result["pattern_name"] = name
+                if len(halves) == 2:
+                    logger.debug("Pattern Name 兩段不同：%r 與 %r",
+                                 halves[0], halves[1])
+        else:
+            # 整行原文已經留著了。對不上就不硬拆 —— 拆錯的結果看起來像
+            # 一個正常的名稱，而那沒有症狀。
+            logger.debug("判定下一行不是 Pattern Name 的格式：%r", raw)
 
     if result["start_time"] and result["end_time"]:
         try:
@@ -588,14 +632,14 @@ GIT_VERSION_RE = re.compile(
 def git_version_fields(message):
     """從版本字串取出 Git 的欄位，回傳 {(群組, 欄位): 值}；不是這一行回傳 None。
 
-    **這一條不填畫面上的 Name**：它的來源改從別處取，規則還沒給。所以這一行
-    取到的 category 與 component 都只記錄不顯示，Name 會是空白 —— 空白代表
-    「規則還沒給」，而硬塞一個這一行裡的值進去，看起來像已經接好了。
+    畫面上的 **Category** 就是這裡的 category（`Binary(…)` 與 `Pattern(…)`
+    括號裡那個，兩處應該相同）。那一欄原本叫 Name，但它放的從來不是名稱 ——
+    叫 Category 才和值對得上，而名字對不上值的欄位，之後每個讀的人都要重新
+    猜一次。
 
-    只記錄不顯示的：category（`Binary(…)` 與 `Pattern(…)` 括號裡那個，兩處
-    應該相同）、component（`Version :` 後面那個定值）、build_date。這一行就
-    這些資訊，而「之後想顯示才回來改 regex」會變成第二次解讀同一行 —— 兩次
-    解讀遲早會不一致。
+    只記錄不顯示的：component（`Version :` 後面那個定值）與 build_date。
+    這一行就這些資訊，而「之後想顯示才回來改 regex」會變成第二次解讀同一行
+    —— 兩次解讀遲早會不一致。
 
     sha 只放十六進位本體；sha_text 另外放 log 裡的原樣（可能帶 -dirty）。
     畫面顯示 sha_text：`-dirty` 代表那次建置有未提交的改動，而問「這是哪一個
@@ -623,12 +667,6 @@ def git_version_fields(message):
         ("git_pattern", "component"):  hit.group("component"),
         ("git_pattern", "build_date"): hit.group("build_date"),
     }
-
-
-# 畫面上有、但還沒有取值規則的欄位。給了規則就從這裡搬到對應的表。
-FIELDS_WITHOUT_RULE = (
-    ("git_pattern", "name"),      # 來源改從別處取，規則待給
-)
 
 
 LINE_RULES = (
@@ -673,6 +711,29 @@ LOG_FIELDS_FROM_TEST_RESULT = (
     ("result",       "verdict"),
     ("execute_time", "duration"),
 )
+
+# 同一個區塊裡的 Pattern Name，進 info["pattern"]。畫面上不顯示，只記錄。
+PATTERN_FIELDS_FROM_TEST_RESULT = (
+    ("name",      "pattern_name"),
+    ("category",  "pattern_category"),
+    ("name_line", "pattern_name_line"),
+)
+
+
+def pattern_fields_from_result(result):
+    """把 test_result 裡的 Pattern Name 轉成 info["pattern"] 的欄位。
+
+    和 Log Info 那兩欄同一個理由：來源只解析一次，畫面、JSON 與 test_result
+    不會對不上。
+    """
+    fields = {}
+    found = 0
+    for field, source in PATTERN_FIELDS_FROM_TEST_RESULT:
+        value = result.get(source, "")
+        fields[field] = value
+        if value:
+            found += 1
+    return fields, found
 
 
 def log_fields_from_result(result):
@@ -793,17 +854,13 @@ def FIELD_PATHS():
     """
     paths = []
     seen = set()
-    # 還沒有來源的欄位：結構裡要有，畫面上那一格才存在，值是空白。
-    # 空白代表「規則還沒給」—— 把鍵也拿掉的話，Qt 端讀到的是「沒有這個鍵」，
-    # 和「這份 log 沒有這一欄」分不出來。
-    for path in FIELDS_WITHOUT_RULE:
-        seen.add(path)
-        paths.append(path)
-
-    # Log Info 兩欄由 test_result 推導，不在任何一張表裡。
+    # Log Info 兩欄與 Pattern Name 由 test_result 推導，不在任何一張表裡。
     for field, _source in LOG_FIELDS_FROM_TEST_RESULT:
         seen.add(("log", field))
         paths.append(("log", field))
+    for field, _source in PATTERN_FIELDS_FROM_TEST_RESULT:
+        seen.add(("pattern", field))
+        paths.append(("pattern", field))
     # 兩張表都走：device 已經在 FIELD_RULES，其餘欄位還在 SECTIONS。
     for section_name, group, field, _matcher in FIELD_RULES:
         if (group, field) not in seen:
@@ -914,6 +971,10 @@ def parse_text(text, path="", include_lines=False):
     log_fields, log_found = log_fields_from_result(test_result)
     info.setdefault("log", {}).update(log_fields)
     found += log_found
+
+    pattern_fields, pattern_found = pattern_fields_from_result(test_result)
+    info.setdefault("pattern", {}).update(pattern_fields)
+    found += pattern_found
 
     return {
         "schema_version": SCHEMA_VERSION,

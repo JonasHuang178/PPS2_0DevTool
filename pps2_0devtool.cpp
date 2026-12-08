@@ -172,7 +172,7 @@ void PPS2_0DevTool::UI_SetupSignal()
         widgets.deviceSerialNumberEdit    = ui->liDeviceSerialNumberLineEdit;
         widgets.deviceChipIdEdit          = ui->liDeviceChipIdLineEdit;
         widgets.gitTabWidget              = ui->liGitTabWidget;
-        widgets.gitPatternNameEdit        = ui->liGitPatternNameLineEdit;
+        widgets.gitPatternCategoryEdit    = ui->liGitPatternCategoryLineEdit;
         widgets.gitPatternBranchEdit      = ui->liGitPatternBranchLineEdit;
         widgets.gitPatternShaEdit         = ui->liGitPatternShaLineEdit;
         m_logInfo->attachWidgets(widgets);

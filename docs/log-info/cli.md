@@ -114,14 +114,15 @@ echo '{"request_version":"2.0.0","action":"parse_log","source_path":"",
       "duration":         "00:01:45"
     },
     "info": {
-      "pattern":            {"author": "…", "version": "…"},
+      "pattern":            {"author": "…", "version": "…",
+                             "name": "…", "category": "…",
+                             "name_line": "…"},
       "log":                {"execute_time": "…", "result": "…"},
       "device":             {"name": "…", "capacity": "…", "version": "…",
                              "minor": "…", "model_number": "…",
                              "serial_number": "…", "chip_id": "…"},
-      "git_pattern":        {"name": "", "branch": "…", "sha": "…",
-                             "category": "…", "component": "…",
-                             "build_date": "…"}
+      "git_pattern":        {"category": "…", "branch": "…", "sha": "…",
+                             "component": "…", "build_date": "…"}
     }
   }
 }
@@ -146,6 +147,7 @@ log 上出現。
 | 7 | `info.git_pattern` 改從 `post` 的版本字串取值，並加上 `category` 與 `build_date` |
 | 8 | `git_pattern.name` 改成放 category；原本的定值移到 `component` |
 | 9 | `git_pattern.name` 不再由版本字串填值（來源待定）；`category` 鍵回來，與 `component` 並存 |
+| 10 | Git Info 那一欄改名為 **Category**（`git_pattern.name` 移除）；`info.pattern` 加上 Pattern Name 的三個鍵 |
 
 **找到 0 個欄位是 `PASS` 而不是 `FAIL`** —— 那代表「這份 log 不是這個版面」，
 而腳本分不出它與「這份 log 壞了」的差別。回 FAIL 會讓使用者在前者看到一個
@@ -398,16 +400,16 @@ Binary(E27T) Version : Pattern(E27T) -g3f9a1c7d-dirty Branch : develop (Dec 03 2
 
 | 取到的 | 來自 | 顯示在畫面上 |
 |---|---|---|
+| `category` | 兩個括號裡那個（`E27T`） | ✅ **Category** |
 | `branch` | `Branch :` 後面到左括號之前（`develop`） | ✅ Branch |
 | `sha` | `-g` 後面的十六進位，有 `-dirty` 才帶（`3f9a1c7d-dirty`） | ✅ SHA |
-| `category` | 兩個括號裡那個（`E27T`） | ❌ 只記錄 |
 | `component` | `Version :` 後面括號前那個字（`Pattern`，**定值**） | ❌ 只記錄 |
 | `build_date` | 最後那個括號裡的建置時間 | ❌ 只記錄 |
 
-**Name 這一欄這一條不填** —— 它的來源改從別處取，規則還沒給，所以畫面上是
-空白。空白代表「規則還沒給」；硬塞一個這一行裡的值進去，看起來會像已經接好了。
-這類欄位列在 `FIELDS_WITHOUT_RULE`，鍵仍然在結構裡（不然 Qt 端讀到的是「沒有
-這個鍵」，和「這份 log 沒有這一欄」分不出來）。
+畫面上那一欄叫 **Category**，不叫 Name：它放的從來不是名稱。名字對不上值的
+欄位，之後每個讀的人都要重新猜一次 —— 所以 `.ui` 的 label、widget 名
+（`liGitPatternCategoryLineEdit`）、C++ 的成員、JSON 的鍵一路都叫 category，
+沒有任何一層還留著舊名字。
 
 **一條規則一次填五欄**，不是五條規則各自去掃同一行（`LINE_RULES`，與
 `FIELD_RULES` 分開）。五條的話同一個版面要寫五次 regex，哪天版面改了而只改到
@@ -425,6 +427,35 @@ sample 蓋到 —— `sample_pass.log` 沒有 dirty，`sample_fail.log` 有。
 
 `category`、`component` 與 `build_date` 取了但**不顯示**。這一行就這些資訊，而「之後想顯示
 才回來改 regex」會變成第二次解讀同一行，兩次解讀遲早會不一致。
+
+#### Pattern Name：判定的下一行（只記錄）
+
+結果區塊裡，判定那一行的**下一行**：
+
+```
+                              [Test Pass ]
+E27T, PPS2_E27T_RDT - PPS2_E27T_RDT
+Time : 2026/12/03 17:34:07 -> 2026/12/03 18:30:00
+```
+
+| `info.pattern` 的鍵 | 內容 |
+|---|---|
+| `category` | 逗號前那一段（`E27T`） |
+| `name` | 逗號後的 pattern 名稱（`PPS2_E27T_RDT`） |
+| `name_line` | **整行原文**，一字不動 |
+
+三個都**只記錄，畫面上不顯示**。
+
+靠「判定的下一行」定位，而不是靠這一行自己的形狀：這一行沒有鍵、沒有固定的
+字，只有一個逗號和一個連字號 —— 拿那種形狀去整段掃，掃到別的東西的機會太高。
+位置反而是確定的。
+
+`" - "` 兩側應該相同。相同時 `name` 放一份；不同時原樣留著並記一筆 debug ——
+規則說應該一樣，不一樣就是格式變了，而猜哪一邊才對沒有依據。
+
+格式整個對不上時 `category` 與 `name` 留空，但 **`name_line` 一定有原文**：
+對不上就不硬拆，拆錯的結果看起來像一個正常的名稱，而那沒有症狀。原文留著，
+格式改了才查得出來改成什麼。
 
 #### Log Info 那兩欄：由 `test_result` 推導
 

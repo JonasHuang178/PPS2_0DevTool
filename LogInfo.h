@@ -48,7 +48,7 @@ struct LogInfoWidgets
 
     // Git Info（三個分頁共用同一組欄位名稱）
     QTabWidget *gitTabWidget;
-    QLineEdit  *gitPatternNameEdit;
+    QLineEdit  *gitPatternCategoryEdit;
     QLineEdit  *gitPatternBranchEdit;
     QLineEdit  *gitPatternShaEdit;
 
@@ -68,7 +68,7 @@ struct LogInfoWidgets
         , deviceSerialNumberEdit(Q_NULLPTR)
         , deviceChipIdEdit(Q_NULLPTR)
         , gitTabWidget(Q_NULLPTR)
-        , gitPatternNameEdit(Q_NULLPTR)
+        , gitPatternCategoryEdit(Q_NULLPTR)
         , gitPatternBranchEdit(Q_NULLPTR)
         , gitPatternShaEdit(Q_NULLPTR) {}
 };

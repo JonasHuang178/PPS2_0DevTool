@@ -218,7 +218,7 @@ void LogInfo::applyInfo(const QJsonObject &info)
         { &device,     "model_number",  m_widgets.deviceModelNumberEdit },
         { &device,     "serial_number", m_widgets.deviceSerialNumberEdit },
         { &device,     "chip_id",       m_widgets.deviceChipIdEdit },
-        { &gitPattern, "name",          m_widgets.gitPatternNameEdit },
+        { &gitPattern, "category",      m_widgets.gitPatternCategoryEdit },
         { &gitPattern, "branch",        m_widgets.gitPatternBranchEdit },
         { &gitPattern, "sha",           m_widgets.gitPatternShaEdit },
     };
@@ -288,7 +288,7 @@ void LogInfo::clearInfoFields()
         m_widgets.deviceModelNumberEdit,
         m_widgets.deviceSerialNumberEdit,
         m_widgets.deviceChipIdEdit,
-        m_widgets.gitPatternNameEdit,
+        m_widgets.gitPatternCategoryEdit,
         m_widgets.gitPatternBranchEdit,
         m_widgets.gitPatternShaEdit,
     };
