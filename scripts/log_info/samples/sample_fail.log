@@ -1,16 +1,8 @@
 ========================================================================
 PPS 2.0 Pattern Execute Log
 ========================================================================
-[Pattern Info]
-Author          : Wendy Lin
-Version         : v1.3.9
-
-[Log Info]
-Execute Time    : 2026/11/19 09:11:46
-Result          : FAIL
-
 [Device Info]
-DeviceName      : 0xE21T
+DeviceName      : 0x5021
 Capacity        : 512 GB
 Version         : EDFM10.3
 Minor           : 000057
@@ -53,4 +45,12 @@ SHA             : ccddeeff00112233445566778899aabbccddeeff
 [Summary]
 Result          : FAIL
 Total Elapsed   : 00:00:01:295002
+
+[Pattern Info]
+Author          : Wendy Lin
+Version         : v1.3.9
+
+[Log Info]
+Execute Time    : 2026/11/19 09:11:46
+Result          : FAIL
 

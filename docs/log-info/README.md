@@ -22,41 +22,37 @@
 
 ## log 的版面
 
-解析認得的是這樣的段落與欄位：
+**Device Info 的 7 欄規則已定案**：都在 `front_info`（檔案開頭那一段），每一欄
+是「行首是鍵、接著冒號、取冒號後面」。
 
 ```
-[Pattern Info]
-Author          : Jonas Huang
-Version         : v1.4.2
-
-[Log Info]
-Execute Time    : 2026-12-05 14:32:07
-Result          : PASS
-
 [Device Info]
-DeviceName      : 0xE27T
+DeviceName      : 0x5027
 Capacity        : 1024 GB
 Version         : EDFMB0.1
 Minor           : 000102
 ModelNumber     : SSD-E27T-1TB
 SerialNumber    : 0123456789ABCDEF
 Chip ID         : 98 3C 98 B3 76 D7 08 04
-
-[Git Info - Pattern]
-Name            : pps2_pattern
-Branch          : release/2.0
-SHA             : 3f9a1c7d5e2b48a6c0d1e2f3a4b5c6d7e8f90123
-
-[Git Info - Common lib C]
-...
-
-[Git Info - Common lib CPP]
-...
 ```
 
-> **這個版面是暫定的。** 它是為了讓畫面先跑起來而設計的，不是哪一支真實工具
-> 的輸出。換成真實格式時**只改 `scripts/script_utils/pps_log_utils.py` 的
-> `SECTIONS`** —— 那張表是唯一描述版面的地方，解析的程式碼與 Qt 端都不必動。
+那個 `[Device Info]` 標頭**不參與比對** —— 規則只看行首的鍵。標頭在 sample 裡
+純粹是給人看的。
+
+其餘 12 欄（Pattern Info / Log Info / Git Info）的規則**尚未定案**：
+
+| 欄位 | 現況 |
+|---|---|
+| Pattern Info 的 Author / Version | 已知**不在** `front_info`，區段待確認 |
+| Log Info 的 Execute Time / Result | 區段與取值方式待確認 |
+| Git Info 的 9 欄 | 三組的區分方式待確認（鍵相同，要從字串擷取） |
+
+這 12 欄暫時沿用舊的「`[子段落]` 標頭 + `鍵 : 值`」猜測表，對整份檔案取值 ——
+那張表（`SECTIONS`）是**我照畫面的欄位名反推的，不是哪一支真實工具的輸出**。
+規則一組一組進來，進來的那一組就從 `SECTIONS` 搬到 `FIELD_RULES`。
+
+sample log 裡這 12 欄的位置也因此是暫定的（Pattern Info / Log Info 現在放在
+`back_info`，只是為了不和 Device 的 `Version` 撞）。
 
 讀 log 的能力放在 `script_utils/` 而不是這個功能底下，因為「讀 PPS log」是
 一種技術能力，不是這個分頁的私有邏輯 —— CI、別的腳本、未來別的功能都可以

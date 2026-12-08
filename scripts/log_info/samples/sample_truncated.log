@@ -1,16 +1,8 @@
 ========================================================================
 PPS 2.0 Pattern Execute Log
 ========================================================================
-[Pattern Info]
-Author          : Jonas Huang
-Version         : v1.4.2
-
-[Log Info]
-Execute Time    : 2026/11/19 20:02:10
-Result          : 
-
 [Device Info]
-DeviceName      : 0xE27T
+DeviceName      : 0x5027
 Capacity        : 1024 GB
 Version         : EDFMB0.1
 Minor           : 000102
