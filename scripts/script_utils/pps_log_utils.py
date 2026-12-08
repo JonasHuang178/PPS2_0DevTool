@@ -37,7 +37,10 @@ log 的結構
     ----> Exit Test....┘ ← 這一行屬於 main，結束這一段
                       ┐
                       │ post           每行有 timestamp
-    ====（72 個）     ┘ ← 結束這一段
+    ====（72 個）     │ ← 結果區塊的開頭
+                      │   [Test Pass ] / [Test Fail ]
+                      │   Time : 開始 -> 結束
+    ====（72 個）     ┘ ← 結果區塊的結尾，也是這一段的最後一行
                       ┐
                       │ back_info      無 timestamp
     EOF               ┘
@@ -55,17 +58,23 @@ log 的結構
 不需要回頭找，整份檔案掃一遍就夠。
 
 ---------------------------------------------------------------------------
-尚未實作的部分
+欄位的取值規則
 ---------------------------------------------------------------------------
 
-front_info / back_info 裡的欄位（畫面上那 19 格）要怎麼對應，規則尚未定案。
-目前的 SECTIONS 是**暫定**的，而且是對**整份檔案**取值，還沒有綁到 front_info
-與 back_info 上 —— 規則定了之後，取值會縮到那兩段裡，這張表也會跟著改。
+三種形狀，各有一張表或一個函式：
 
-各段的 PASS / FAIL 判定規則也尚未定案，所以這一版不產生任何 result 欄位。
+  FIELD_RULES      一欄一行：在某一段找「行首是某個鍵 + 冒號」的那一行。
+                   Device Info 的 7 欄。
+  LINE_RULES       一行餵多欄：同一行一次填完。Git 的版本字串。
+  由 test_result   判定、執行時間、Pattern Name，以及 Author / Version ——
+  推導或另解一行   它們都在 post 的結果區塊附近，而且彼此相關。
+
+尚未定案的只剩各段自己的 PASS / FAIL 判定（整次執行的判定已經有了，來自
+post 結果區塊的 [Test Pass ] / [Test Fail ]）。
 """
 
 import collections
+import datetime
 import os
 import re
 
@@ -74,6 +83,7 @@ from script_utils import logger
 __all__ = ["SCHEMA_VERSION", "SECTION_ORDER", "SECTIONS", "FIELD_PATHS",
            "PpsLogError", "PpsLogNotFound",
            "Section", "split_sections", "parse_entry",
+           "find_result_block", "parse_test_result", "empty_test_result",
            "empty_info", "parse_fields", "parse_text", "parse_file"]
 
 # 輸出結構的版號。欄位增刪或改名時累加。
@@ -83,7 +93,8 @@ __all__ = ["SCHEMA_VERSION", "SECTION_ORDER", "SECTIONS", "FIELD_PATHS",
 #
 #   1  只有 info（鍵 : 值 的扁平結果）
 #   2  加上 sections（五段切割）與 truncated_at
-SCHEMA_VERSION = 2
+#   3  加上 test_result（post 末尾結果區塊的判定與執行時間）
+SCHEMA_VERSION = 12
 
 
 # ---------------------------------------------------------------------------
@@ -204,7 +215,7 @@ SECTION_RULES = (
     ("front_info", _is_separator,                3, INCLUSIVE),
     ("pre",        _marker(MARKER_RUN_PATTERN),  1, EXCLUSIVE),
     ("main",       _marker(MARKER_EXIT_TEST),    1, INCLUSIVE),
-    ("post",       _is_separator,                1, INCLUSIVE),
+    ("post",       _is_separator,                2, INCLUSIVE),
     ("back_info",  None,                         0, INCLUSIVE),  # 到檔案結尾
 )
 
@@ -354,7 +365,542 @@ def truncated_at(sections):
 
 
 # ---------------------------------------------------------------------------
-# 欄位（暫定）
+# 測試結果（post 末尾的結果區塊）
+# ---------------------------------------------------------------------------
+#
+# post 的最後一行是一條分隔線；從那一行往上找到上一條分隔線，兩條之間就是
+# 這次測試的結果區塊：
+#
+#     ========================================================================
+#                                  [Test Pass ]
+#     Time : 2026/12/03 17:34:07 -> 2026/12/03 18:30:00
+#     ========================================================================
+#
+# 往上找而不是往下找，是因為區塊的**結尾**位置是確定的（post 的最後一行），
+# 開頭不是 —— post 裡可能有任意多行訊息，而其中沒有別的分隔線。
+
+# 判定：[Test Pass ] / [Test Fail ]。
+#
+# 方括號裡的前後空白是排版，不是內容，所以容許；Pass / Fail 這兩個字本身
+# **區分大小寫**。其他字（例如 Abort）也收，原樣放進 verdict_text ——
+# 認得的只有 Pass 與 Fail，但「出現了一個沒看過的判定」這件事比「找不到
+# 判定」有用得多。
+VERDICT_RE = re.compile(r"\[\s*Test\s+(?P<verdict>[A-Za-z]+)\s*\]")
+
+# Pattern Name：判定那一行的**下一行**，格式
+#
+#     CATEGORY, PATTERN NAME - PATTERN NAME
+#
+# 逗號前是 category，後面是 pattern 名稱（用 " - " 隔成兩段，應該相同）。
+#
+# 靠「判定的下一行」定位而不是靠這一行自己的形狀：這一行沒有鍵、沒有固定的
+# 字，只有一個逗號和一個連字號 —— 拿那種形狀去整段掃，掃到別的東西的機會
+# 太高。位置反而是確定的。
+PATTERN_NAME_RE = re.compile(
+    r"^\s*(?P<category>[^,]+?)\s*,\s*(?P<name>.+?)\s*$")
+
+# 時間：Time : 開始 -> 結束
+TIME_RE = re.compile(
+    r"^\s*Time\s*:\s*(?P<start>.+?)\s*->\s*(?P<end>.+?)\s*$")
+
+# 上面那兩個時間的格式。
+TIME_FORMAT = "%Y/%m/%d %H:%M:%S"
+
+
+def _format_duration(seconds):
+    """把秒數格式化成 HH:MM:SS，小時不進位成天。
+
+    不寫成「1 天 2 小時」：測試跑超過一天時，26:03:04 一眼就能和別的執行
+    比長短，而「1 day, 2:03:04」要先換算。負值（結束早於開始）保留負號 ——
+    那是資料本身的問題，吞掉只會讓它更難發現。
+    """
+    sign = "-" if seconds < 0 else ""
+    total = int(abs(seconds))
+    return "%s%02d:%02d:%02d" % (sign, total // 3600,
+                                 (total % 3600) // 60, total % 60)
+
+
+def empty_test_result():
+    """所有欄位都是空的結果結構。
+
+    與 empty_info() 同一個理由：結構一律完整，缺的欄位是空字串或 None，
+    呼叫端不必為每一欄寫存在性判斷。
+    """
+    return {
+        "present":          False,
+        "lines":            None,
+        "verdict":          "",      # PASS / FAIL（大寫）
+        "verdict_text":     "",      # log 裡的原文，例如 "Test Pass"
+        "start_time":       "",
+        "end_time":         "",
+        "duration_seconds": None,
+        "duration":         "",
+        # 判定那一行的下一行。畫面上不顯示，只記錄。
+        "pattern_category": "",
+        "pattern_name":     "",
+        "pattern_name_line": "",   # 整行原文
+    }
+
+
+def find_result_block(section):
+    """在 post 區段裡找出結果區塊，回傳 (起, 迄) 的行號；找不到回傳 None。
+
+    行號是**檔案裡從 1 開始**的絕對行號，且是兩條分隔線**之間**的範圍
+    （不含分隔線本身）—— 要的是「這兩個 = 內的資訊」。
+
+    找不到的情況都回傳 None 而不是拋例外：這一段可能根本沒跑到（log 中斷）、
+    或這份 log 不是這個版面，兩者都不是程式的錯誤。
+    """
+    if section is None or not section.present or not section.lines:
+        return None
+
+    # 最後一行必須是分隔線。不是的話代表 post 沒有正常結束，往上找只會
+    # 找到不相干的東西。
+    if not _is_separator(section.lines[-1]):
+        return None
+
+    # 從倒數第二行往上找上一條分隔線。
+    for offset in range(len(section.lines) - 2, -1, -1):
+        if _is_separator(section.lines[offset]):
+            inner_start = section.start_line + offset + 1
+            inner_end = section.end_line - 1
+            if inner_start > inner_end:
+                return None          # 兩條分隔線相鄰，中間沒有東西
+            return (inner_start, inner_end)
+
+    return None
+
+
+def parse_test_result(sections):
+    """從 post 的結果區塊取出判定與執行時間。
+
+    回傳 empty_test_result() 的形狀；找不到區塊時 present 為 False。
+
+    執行時間是「結束 - 開始」。兩個時間任一個解析不出來時，duration 留空
+    而**原文仍然保留在 start_time / end_time** —— 格式哪天改了，看得到原文
+    才查得出來，只回傳一個空白的 duration 是查不出任何東西的。
+    """
+    result = empty_test_result()
+
+    post = sections.get("post")
+    block = find_result_block(post)
+    if block is None:
+        return result
+
+    inner_start, inner_end = block
+    # 把絕對行號換算回 post.lines 裡的位置。
+    offset = inner_start - post.start_line
+    count = inner_end - inner_start + 1
+    lines = post.lines[offset:offset + count]
+
+    result["present"] = True
+    result["lines"] = [inner_start, inner_end]
+
+    verdict_at = None
+
+    for index, line in enumerate(lines):
+        message = _message_of(line)
+
+        verdict = VERDICT_RE.search(message)
+        if verdict and not result["verdict"]:
+            word = verdict.group("verdict")
+            result["verdict_text"] = "Test %s" % word
+            result["verdict"] = word.upper()
+            verdict_at = index
+
+        times = TIME_RE.match(message)
+        if times and not result["start_time"]:
+            result["start_time"] = times.group("start")
+            result["end_time"] = times.group("end")
+
+    # Pattern Name 在判定的下一行。
+    if verdict_at is not None and verdict_at + 1 < len(lines):
+        raw = _message_of(lines[verdict_at + 1]).strip()
+        result["pattern_name_line"] = raw
+
+        hit = PATTERN_NAME_RE.match(raw)
+        if hit:
+            result["pattern_category"] = hit.group("category")
+            name = hit.group("name")
+
+            # " - " 兩側應該相同。相同時留一份，不同時原樣留著並記一筆 ——
+            # 規則說應該一樣，不一樣就是格式變了，猜哪一邊才對沒有依據。
+            halves = [half.strip() for half in name.split(" - ")]
+            if len(halves) == 2 and halves[0] == halves[1]:
+                result["pattern_name"] = halves[0]
+            else:
+                result["pattern_name"] = name
+                if len(halves) == 2:
+                    logger.debug("Pattern Name 兩段不同：%r 與 %r",
+                                 halves[0], halves[1])
+        else:
+            # 整行原文已經留著了。對不上就不硬拆 —— 拆錯的結果看起來像
+            # 一個正常的名稱，而那沒有症狀。
+            logger.debug("判定下一行不是 Pattern Name 的格式：%r", raw)
+
+    if result["start_time"] and result["end_time"]:
+        try:
+            start = datetime.datetime.strptime(result["start_time"],
+                                               TIME_FORMAT)
+            end = datetime.datetime.strptime(result["end_time"], TIME_FORMAT)
+        except ValueError:
+            # 時間格式與 TIME_FORMAT 對不上。原文留著，算不出來就不算 ——
+            # 猜一個格式去解析，解析成功但解析錯的那種結果沒有症狀。
+            logger.debug("時間格式無法解析：%r -> %r",
+                         result["start_time"], result["end_time"])
+        else:
+            seconds = (end - start).total_seconds()
+            result["duration_seconds"] = seconds
+            result["duration"] = _format_duration(seconds)
+
+    return result
+
+
+# ---------------------------------------------------------------------------
+# 欄位規則表
+# ---------------------------------------------------------------------------
+#
+# 畫面上每一欄一條規則，而不是一張「鍵 → 欄位」的對照表：這份 log 的欄位
+# 分散在不同區段，取值方式也各不相同（有的是整行只有鍵值、有的要從一串字裡
+# 挖出來），共用一張對照表的話每多一種取法就得把表的形狀改一次。
+#
+# 一條規則由四格構成：
+#
+#   (區段, 群組鍵, 欄位鍵, 取值用的 matcher)
+#
+# 區段限定到 front_info / pre / main / post / back_info 其中一個 —— 對整份
+# 檔案掃的話，執行紀錄那幾百行裡任何一行只要長得像就會被取走，而那種取錯
+# 沒有症狀（畫面上是一個看起來正常的值）。
+#
+# matcher 收一行的文字，回傳取到的值，或 None 表示這一行不是它要的。
+# 新增一種取法就新增一個 matcher 工廠，表的形狀不動。
+
+# 鍵與值之間的分隔符號：半形與全形冒號都收。
+#
+# 兩個都收而不是只收一個：log 由別的程式產生，而規則是用中文輸入法打字
+# 傳過來的 —— 原文到底是哪一個冒號無法從文字確認。只認一個而猜錯的症狀是
+# 「這一欄永遠空白」，沒有任何錯誤訊息；兩個都收則沒有任何代價，因為鍵
+# 本身還是要在行首一字不差地對上。
+_SEPARATOR_CLASS = "[:\uff1a]"
+
+
+def prefix_value(key):
+    """做一個 matcher：行首是 `key`，接著冒號，取冒號後面的全部。
+
+    鍵裡的空白比對時放寬成「零或多個空白」：同一份 log 裡 `Chip ID` 與
+    `ModelNumber` 一個有空格一個沒有，而那是產生 log 的程式的排版習慣，
+    不是語意。`Chip ID` 這條規則因此也認得 `ChipID` 與 `Chip  ID`。
+
+    大小寫不分，因為大小寫在這裡從來不帶意義，而比對失敗是靜默的。
+    """
+    pattern = re.compile(
+        r"^\s*" + r"\s*".join(re.escape(part) for part in key.split())
+        + r"\s*" + _SEPARATOR_CLASS + r"\s*(?P<value>.*?)\s*$",
+        re.IGNORECASE)
+
+    def match(line):
+        hit = pattern.match(line)
+        return hit.group("value") if hit else None
+
+    # 讓規則表印得出來在找什麼 —— debug 時這比看 regex 快。
+    match.describe = "行首 %s%s 之後" % (key, "：")
+    return match
+
+
+# ---------------------------------------------------------------------------
+# 一行餵多欄的規則
+# ---------------------------------------------------------------------------
+#
+# Git Info 的三欄來自 post 區段裡**同一行**版本字串：
+#
+#   Binary(E27T) Version : Pattern(E27T) -g3f9a1c7d-dirty Branch : develop \
+#   (Dec 03 2026 - 15:58:04),......
+#
+# 一條規則一次填三欄，而不是三條規則各自去掃同一行：三條的話同一個版面要
+# 寫三次 regex，哪天版面改了而只改到兩條，剩下那一欄會靜默取到舊格式的東西
+# —— 或更糟，取到另一行長得像的字串。
+#
+# -dirty 是選用的，代表建置時工作區有未提交的改動。
+
+GIT_VERSION_RE = re.compile(
+    r"^\s*Binary\s*\(\s*(?P<category>[^)]*?)\s*\)"          # Binary(E27T)
+    r"\s*Version\s*" + _SEPARATOR_CLASS + r"\s*"
+    r"(?P<component>[^\s(]+)\s*"                              # Pattern（定值）
+    r"\(\s*(?P<category2>[^)]*?)\s*\)"                        # (E27T)
+    r"\s*-g(?P<sha>[0-9a-fA-F]+)(?P<dirty>-dirty)?"            # -g3f9a1c7d-dirty
+    r"\s*Branch\s*" + _SEPARATOR_CLASS + r"\s*"
+    r"(?P<branch>.+?)"                                         # develop
+    r"\s*\(\s*(?P<build_date>[^)]*?)\s*\)",                   # (Dec 03 2026 - …)
+    re.IGNORECASE)
+
+
+def git_version_fields(message):
+    """從版本字串取出 Git 的欄位，回傳 {(群組, 欄位): 值}；不是這一行回傳 None。
+
+    畫面上的 **Category** 就是這裡的 category（`Binary(…)` 與 `Pattern(…)`
+    括號裡那個，兩處應該相同）。那一欄原本叫 Name，但它放的從來不是名稱 ——
+    叫 Category 才和值對得上，而名字對不上值的欄位，之後每個讀的人都要重新
+    猜一次。
+
+    只記錄不顯示的：component（`Version :` 後面那個定值）與 build_date。
+    這一行就這些資訊，而「之後想顯示才回來改 regex」會變成第二次解讀同一行
+    —— 兩次解讀遲早會不一致。
+
+    sha 只放十六進位本體；sha_text 另外放 log 裡的原樣（可能帶 -dirty）。
+    畫面顯示 sha_text：`-dirty` 代表那次建置有未提交的改動，而問「這是哪一個
+    commit 建的」的人，最需要知道的就是這件事。
+
+    兩個括號裡的 category 不一致時取前面那一個，並留一筆 debug —— 規則說
+    「應該會一樣」，不一樣就是這一行的格式變了，而那值得留下線索。
+    """
+    hit = GIT_VERSION_RE.match(message)
+    if hit is None:
+        return None
+
+    category = hit.group("category")
+    if category != hit.group("category2"):
+        logger.debug("版本字串兩處的 category 不一致：%r 與 %r",
+                     category, hit.group("category2"))
+
+    dirty = bool(hit.group("dirty"))
+    sha = hit.group("sha")
+
+    return {
+        ("git_pattern", "branch"):     hit.group("branch"),
+        ("git_pattern", "sha"):        sha + ("-dirty" if dirty else ""),
+        ("git_pattern", "category"):   category,
+        ("git_pattern", "component"):  hit.group("component"),
+        ("git_pattern", "build_date"): hit.group("build_date"),
+    }
+
+
+LINE_RULES = (
+    # (區段, 這一條會填哪些欄位, matcher)
+    ("post",
+     (("git_pattern", "branch"),
+      ("git_pattern", "sha"),
+      ("git_pattern", "category"),
+      ("git_pattern", "component"),
+      ("git_pattern", "build_date")),
+     git_version_fields),
+)
+
+
+FIELD_RULES = (
+    # 區段          群組       欄位             取值
+    #
+    # tool_version 只記錄不顯示 —— 和同一組裡的 author / version 不同。
+    # 它是產生這份 log 的**工具**的版號，不是 pattern 的，兩個放在同一格
+    # 會分不出來。
+    ("front_info", "pattern", "tool_version",
+     prefix_value("APP Release Version")),
+
+    ("front_info", "device", "name",          prefix_value("DeviceName")),
+    ("front_info", "device", "capacity",      prefix_value("Capacity")),
+    ("front_info", "device", "version",       prefix_value("Version")),
+    ("front_info", "device", "model_number",  prefix_value("ModelNumber")),
+    ("front_info", "device", "serial_number", prefix_value("SerialNumber")),
+    ("front_info", "device", "chip_id",       prefix_value("Chip ID")),
+    ("front_info", "device", "minor",         prefix_value("Minor")),
+)
+
+
+# 畫面上 Log Info 那兩欄不是從某一行取字串，而是**由 test_result 推導**：
+#
+#   Result        → post 結果區塊裡的 [Test Pass ] / [Test Fail ]
+#   Execute Time  → 同一個區塊裡 Time : 開始 -> 結束 相減的結果
+#
+# 所以它們不進 FIELD_RULES（那張表的每一條都是「在某一段找某一行」），而是
+# 單獨一個函式。硬要塞進 FIELD_RULES 的話，matcher 就得看得到別的欄位算出來
+# 的結果，那張表的每一條就不再是獨立的了。
+#
+# 兩欄共用一個來源，而來源只解析一次：判定與時長在 test_result 與 info 裡
+# 一定一致。各算一次的話，哪天規則改了而只改到一邊，畫面與 JSON 會對不上，
+# 而那種不一致沒有症狀。
+
+LOG_FIELDS_FROM_TEST_RESULT = (
+    # (欄位鍵, test_result 的哪一個鍵)
+    ("result",       "verdict"),
+    ("execute_time", "duration"),
+)
+
+# 同一個區塊裡的 Pattern Name，進 info["pattern"]。畫面上不顯示，只記錄。
+PATTERN_FIELDS_FROM_TEST_RESULT = (
+    ("name",      "pattern_name"),
+    ("category",  "pattern_category"),
+    ("name_line", "pattern_name_line"),
+)
+
+
+# Pattern Info 的 Author / Version：post 裡的
+#
+#     PPS2_E27T_RDT-PPS2_E27T_RDT - Author : Jonas, Version : v1.1.0(g3f9a1c7d)
+#
+# 前面那一段是 pattern 名稱重複兩次。靠 `- Author` 這個**字面**切開，而不是
+# 靠「第幾個連字號」：pattern 名稱裡本來就可能有連字號（PPS2-E27T-RDT），
+# 數連字號會在那種名稱上切錯，而切錯之後 author 看起來仍然像一個正常的值。
+#
+# 括號裡的 SHA 前面同樣有一個 g（和版本字串那一行一致）。
+PATTERN_AUTHOR_RE = re.compile(
+    r"^\s*(?P<prefix>.*?)\s*-\s*Author\s*" + _SEPARATOR_CLASS + r"\s*"
+    r"(?P<author>[^,]+?)\s*,\s*"
+    r"Version\s*" + _SEPARATOR_CLASS + r"\s*"
+    r"(?P<version>[^()]+?)\s*"
+    r"\(\s*g(?P<sha>[0-9a-fA-F]+)\s*\)",
+    re.IGNORECASE)
+
+
+def parse_pattern_author(sections, test_result):
+    """從 post 取出 Pattern Info 的 Author / Version 與 pattern 的 SHA。
+
+    回傳 info["pattern"] 的部分欄位與找到的數量。
+
+    有多行對上時，**優先取開頭含有已知 pattern 名稱的那一行**（名稱來自
+    結果區塊判定下一行）。名稱是用來挑對的那一行，不是用來判定這一行算不算
+    —— 寫成硬條件的話，Pattern Name 那一行格式一變，Author 與 Version 會跟著
+    一起消失，而畫面上看起來只是「這份 log 沒有這兩欄」。
+
+    sha 只記錄不顯示。
+    """
+    fields = {"author": "", "version": "", "sha": ""}
+    found = 0
+
+    post = sections.get("post")
+    if post is None or not post.present or not post.lines:
+        return fields, found
+
+    name = test_result.get("pattern_name", "")
+    hits = []
+    for line in post.lines:
+        hit = PATTERN_AUTHOR_RE.match(_message_of(line))
+        if hit:
+            hits.append(hit)
+
+    if not hits:
+        return fields, found
+
+    chosen = hits[0]
+    if name:
+        matched = [hit for hit in hits if name in hit.group("prefix")]
+        if matched:
+            chosen = matched[0]
+        else:
+            logger.debug("Author 那一行的開頭 %r 不含 pattern 名稱 %r",
+                         chosen.group("prefix"), name)
+    if len(hits) > 1:
+        logger.debug("post 有 %d 行對上 Author / Version 的格式，取一行",
+                     len(hits))
+
+    fields["author"] = chosen.group("author")
+    fields["version"] = chosen.group("version")
+    fields["sha"] = chosen.group("sha")
+    found = sum(1 for value in fields.values() if value)
+    return fields, found
+
+
+def pattern_fields_from_result(result):
+    """把 test_result 裡的 Pattern Name 轉成 info["pattern"] 的欄位。
+
+    和 Log Info 那兩欄同一個理由：來源只解析一次，畫面、JSON 與 test_result
+    不會對不上。
+    """
+    fields = {}
+    found = 0
+    for field, source in PATTERN_FIELDS_FROM_TEST_RESULT:
+        value = result.get(source, "")
+        fields[field] = value
+        if value:
+            found += 1
+    return fields, found
+
+
+def log_fields_from_result(result):
+    """把 test_result 的判定與時長轉成 info["log"]，回傳 (欄位, 找到的數量)。
+
+    Execute Time 放的是**時長**（`00:01:45`），不是開始的時間點 —— 畫面上要
+    看的是「這次跑了多久」。算不出來時留空白而不是退回去顯示原文的時間點：
+    同一個欄位有時是時長有時是時間點，看的人無從分辨哪一種。原文仍然在
+    test_result 的 start_time / end_time 裡。
+    """
+    fields = {}
+    found = 0
+    for field, source in LOG_FIELDS_FROM_TEST_RESULT:
+        value = result.get(source, "")
+        fields[field] = value
+        if value:
+            found += 1
+    return fields, found
+
+
+def parse_rule_fields(sections):
+    """照 FIELD_RULES 取值，回傳 (部分的結果結構, 找到的欄位數)。
+
+    回傳的結構只含這張表涵蓋的群組與欄位 —— 其餘欄位由別的規則填，
+    呼叫端合併。
+
+    同一段裡有多行都對上時取**第一行**，並留一筆 debug。取第一行而不是
+    最後一行：這些欄位在 front_info 的檔頭區，而重複出現比較可能是後面的
+    執行紀錄又提了一次，不是更正。真的撞到時 debug 那一行是唯一的線索。
+    """
+    info = {}
+    found = 0
+
+    for section_name, group, field, matcher in FIELD_RULES:
+        info.setdefault(group, {}).setdefault(field, "")
+
+        section = sections.get(section_name)
+        if section is None or not section.present or not section.lines:
+            continue
+
+        hits = 0
+        for line in section.lines:
+            # 比對的是**訊息部分**，不是整行：pre / main / post 的每一行前面
+            # 都有 timestamp 與 level，把它們算進去的話「行首是某個鍵」永遠
+            # 不會成立。front_info / back_info 沒有 timestamp，_message_of()
+            # 原樣回傳，所以兩種區段共用同一條路。
+            value = matcher(_message_of(line))
+            if value is None:
+                continue
+            hits += 1
+            if hits == 1:
+                info[group][field] = value
+                found += 1
+
+        if hits > 1:
+            logger.debug("%s.%s 在 %s 有 %d 行對上，取第一行",
+                         group, field, section_name, hits)
+
+    # 一行餵多欄的規則
+    for section_name, paths, matcher in LINE_RULES:
+        for group, field in paths:
+            info.setdefault(group, {}).setdefault(field, "")
+
+        section = sections.get(section_name)
+        if section is None or not section.present or not section.lines:
+            continue
+
+        hits = 0
+        for line in section.lines:
+            values = matcher(_message_of(line))
+            if values is None:
+                continue
+            hits += 1
+            if hits > 1:
+                continue
+            for (group, field), value in values.items():
+                info.setdefault(group, {})[field] = value
+                if value:
+                    found += 1
+
+        if hits > 1:
+            logger.debug("%s 在 %s 有 %d 行對上，取第一行",
+                         matcher.__name__, section_name, hits)
+
+    return info, found
+
+
+# ---------------------------------------------------------------------------
+# 欄位（其餘欄位，暫定）
 # ---------------------------------------------------------------------------
 #
 # ⚠ 這張表與底下的 parse_fields() 是**暫定**的：欄位怎麼對應到 front_info 與
@@ -364,39 +910,9 @@ def truncated_at(sections):
 #
 # 形狀：log 的段落名稱 → (結果中的群組鍵, {log 的鍵: 結果中的欄位鍵})
 
-SECTIONS = {
-    "pattern info": ("pattern", {
-        "author":  "author",
-        "version": "version",
-    }),
-    "log info": ("log", {
-        "execute time": "execute_time",
-        "result":       "result",
-    }),
-    "device info": ("device", {
-        "device name":   "name",
-        "capacity":      "capacity",
-        "version":       "version",
-        "model number":  "model_number",
-        "serial number": "serial_number",
-        "chip id":       "chip_id",
-    }),
-    "git info - pattern": ("git_pattern", {
-        "name":   "name",
-        "branch": "branch",
-        "sha":    "sha",
-    }),
-    "git info - common lib c": ("git_common_lib_c", {
-        "name":   "name",
-        "branch": "branch",
-        "sha":    "sha",
-    }),
-    "git info - common lib cpp": ("git_common_lib_cpp", {
-        "name":   "name",
-        "branch": "branch",
-        "sha":    "sha",
-    }),
-}
+# 所有欄位現在都有規則了，這張表因此是空的。留著空表而不是連機制一起刪：
+# 下一個「整行只有 [標頭]、底下是鍵值行」的 log 版面若出現，填這張表就能用。
+SECTIONS = {}
 
 # 子段落標頭：整行只有 [ ... ]。
 _SUBSECTION_RE = re.compile(r"^\s*\[([^\]]+)\]\s*$")
@@ -412,9 +928,32 @@ def FIELD_PATHS():
     改了 SECTIONS 卻漏改另一份的症狀是「某一欄永遠不會被處理」。
     """
     paths = []
+    seen = set()
+    # Log Info 兩欄與 Pattern Name 由 test_result 推導，不在任何一張表裡。
+    for field, _source in LOG_FIELDS_FROM_TEST_RESULT:
+        seen.add(("log", field))
+        paths.append(("log", field))
+    for field, _source in PATTERN_FIELDS_FROM_TEST_RESULT:
+        seen.add(("pattern", field))
+        paths.append(("pattern", field))
+    for field in ("author", "version", "sha"):
+        seen.add(("pattern", field))
+        paths.append(("pattern", field))
+    # 兩張表都走：device 已經在 FIELD_RULES，其餘欄位還在 SECTIONS。
+    for section_name, group, field, _matcher in FIELD_RULES:
+        if (group, field) not in seen:
+            seen.add((group, field))
+            paths.append((group, field))
+    for _section_name, rule_paths, _matcher in LINE_RULES:
+        for group, field in rule_paths:
+            if (group, field) not in seen:
+                seen.add((group, field))
+                paths.append((group, field))
     for group, fields in SECTIONS.values():
         for field in fields.values():
-            paths.append((group, field))
+            if (group, field) not in seen:
+                seen.add((group, field))
+                paths.append((group, field))
     return paths
 
 
@@ -435,8 +974,8 @@ def empty_info():
     不會在測試用的那幾份上出現。
     """
     info = {}
-    for group, fields in SECTIONS.values():
-        info[group] = dict((key, "") for key in fields.values())
+    for group, field in FIELD_PATHS():
+        info.setdefault(group, {})[field] = ""
     return info
 
 
@@ -493,8 +1032,31 @@ def parse_text(text, path="", include_lines=False):
     """解析 log 的內容，回傳可直接序列化成 JSON 的 dict。"""
     sections = split_sections(text)
 
-    # 欄位目前對整份檔案取值（規則未定案，見檔案頂端）。
+    # 欄位分兩條路：有規則的照 FIELD_RULES 在指定區段取值，還沒有規則的
+    # 暫時沿用舊的猜測表（對整份檔案掃）。規則一組一組進來，進來的那一組
+    # 就從舊表搬到新表。
+    #
+    # 兩條路並存而不是等規則湊齊再一次換掉：中途全換掉的話畫面會剩幾個
+    # 有值的欄位，看不出哪一欄是「規則還沒給」哪一欄是「規則給錯了」。
     info, found = parse_fields(text)
+
+    rule_info, rule_found = parse_rule_fields(sections)
+    for group, fields in rule_info.items():
+        info.setdefault(group, {}).update(fields)
+    found += rule_found
+
+    test_result = parse_test_result(sections)
+    log_fields, log_found = log_fields_from_result(test_result)
+    info.setdefault("log", {}).update(log_fields)
+    found += log_found
+
+    pattern_fields, pattern_found = pattern_fields_from_result(test_result)
+    info.setdefault("pattern", {}).update(pattern_fields)
+    found += pattern_found
+
+    author_fields, author_found = parse_pattern_author(sections, test_result)
+    info.setdefault("pattern", {}).update(author_fields)
+    found += author_found
 
     return {
         "schema_version": SCHEMA_VERSION,
@@ -506,6 +1068,7 @@ def parse_text(text, path="", include_lines=False):
             (name, sections[name].to_dict(include_lines=include_lines))
             for name in SECTION_ORDER),
         "truncated_at": truncated_at(sections),
+        "test_result": test_result,
         "found": found,
         "info": info,
     }

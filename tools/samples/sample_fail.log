@@ -1,36 +1,17 @@
 ========================================================================
 PPS 2.0 Pattern Execute Log
 ========================================================================
-[Pattern Info]
-Author          : Wendy Lin
-Version         : v1.3.9
-
-[Log Info]
-Execute Time    : 2026/11/19 09:11:46
-Result          : FAIL
+APP Release Version ： v1.0
 
 [Device Info]
-Device Name     : PS5021-E21T
+DeviceName      : 0x5021
 Capacity        : 512 GB
 Version         : EDFM10.3
-Model Number    : SSD-E21T-512G
-Serial Number   : FEDCBA9876543210
-Chip ID         : 0x98 0x3C 0x98 0xB3
+Minor           : 000057
+ModelNumber     : SSD-E21T-512G
+SerialNumber    : FEDCBA9876543210
+Chip ID         : 98 3C 98 B3 00 00 00 00
 
-[Git Info - Pattern]
-Name            : pps2_pattern
-Branch          : feature/e21t-retry
-SHA             : 0011223344556677889900aabbccddeeff001122
-
-[Git Info - Common lib C]
-Name            : pps_common_lib_c
-Branch          : main
-SHA             : a1b2c3d4e5f60718293a4b5c6d7e8f9012345678
-
-[Git Info - Common lib CPP]
-Name            : pps_common_lib_cpp
-Branch          : main
-SHA             : ccddeeff00112233445566778899aabbccddeeff
 ========================================================================
 [2026/11/19 19:37:18:161411(0000:00:00:000001)] [ MSG    ] Open device \\.\PhysicalDrive2
 [2026/11/19 19:37:18:204880(0000:00:00:000043)] [ MSG    ] Identify device
@@ -45,6 +26,12 @@ SHA             : ccddeeff00112233445566778899aabbccddeeff
 [2026/11/19 19:39:02:771004(0000:00:01:449693)] [ MSG    ] ----> Exit Test....
 [2026/11/19 19:39:02:880115(0000:00:01:449804)] [ MSG    ] Collect device SMART
 [2026/11/19 19:39:03:115662(0000:00:01:450040)] [ MSG    ] Close device
+[2026/11/19 19:39:03:150220(0000:00:01:450070)] [ MSG    ] Binary(E21T) Version : Pattern(E21T) -g0011223344556677-dirty Branch : feature/e21t-retry (Nov 18 2026 - 09:02:41),......
+========================================================================
+[2026/11/19 19:39:03:220118(0000:00:01:450145)] [ MSG    ]                               [Test Fail ]
+[2026/11/19 19:39:03:220118(0000:00:01:450145)] [ MSG    ] E21T, PPS2_E21T_RDT - PPS2_E21T_RDT
+[2026/11/19 19:39:03:220200(0000:00:01:450150)] [ MSG    ] PPS2_E21T_RDT-PPS2_E21T_RDT - Author : Wendy Lin, Version : v1.3.9(g001122334455)
+[2026/11/19 19:39:03:220119(0000:00:01:450146)] [ MSG    ] Time : 2026/11/19 19:37:18 -> 2026/11/19 19:39:03
 ========================================================================
 [Summary]
 Result          : FAIL
