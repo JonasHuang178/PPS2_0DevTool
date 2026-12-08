@@ -34,7 +34,8 @@ python tools/analyze_log.py --paths "v1.0, ssd, feat, p1" mylog.log -o report.js
 |---|---|
 | `rules.json` | 收下來的規則。產生物，**不進 git**（見第 7 節） |
 | `report.json` | 一次分析的結果（見 4.4）。只有給了 `-o` 才會產生 |
-| [`test.log`](test.log) | 範例 log，不給路徑時分析的就是它 |
+| [`test.log`](test.log) | 範例 log，不給路徑時分析的就是它。**它沒有階段邊界**，所以現在直接跑它會被擋下（見 4.6） |
+| [`samples/`](samples) | 三份真實版面的 log（`sample_pass` / `sample_fail` / `sample_truncated`），用來驗切段 |
 
 ---
 
@@ -366,6 +367,8 @@ python tools/collect_rules_from_confluence.py "v1.0, ssd, feat, p1"
 | 不想每次打路徑 | 寫死在收集腳本的 `PATHS`，然後不給 `--paths` |
 | 不連線先看格式對不對 | 加 `--demo`（用內建假樹；分析腳本的 `--demo` 要配 `--paths`） |
 | 分析預設的 `tools/test.log` | 不給 log 參數 |
+| 指定判定哪一段 | `--phase pre`／`--phase main`／`--phase post`（見 4.6） |
+| 只看切段和 prompt，不呼叫 AI | `--dry-run` |
 
 `--paths` 是**轉交**給收集腳本的：路徑寫法、層數檢查（`PATH_DEPTH`）、走不到
 怎麼辦（`STRICT_PATHS`）全由那一支決定。
@@ -500,6 +503,154 @@ VERDICT_EVIDENCE = "* 判定依據：{evidence}"
 餵錯檔案會被擋下來 —— `rules.json` 裡也有一個叫 `extracts` 的鍵，不擋的話會安靜地
 輸出「沒有抓到關鍵訊息」，而那句話讀起來完全合理。
 
+### 4.6 log 的三個階段：判哪一段、用哪一份案例清單
+
+一份 log 是一次執行的完整紀錄，裡面有五段：
+
+```
+====（72 個 =，第 1 條）     ┐
+PPS 2.0 Pattern Execute Log  │ front_info   沒有 timestamp
+====（第 2 條）              │ [Pattern/Log/Device/Git Info]
+Author : ...  Result : FAIL  │
+====（第 3 條才是結尾）      ┘
+Open device / Identify ...   ┐ pre          pre-process()
+----> Run Pattern....        ┤ ← 這一行屬於 main
+Step 1/4 ... [ ERR ] ...     │ main         main-process()
+----> Exit Test....          ┘ ← 這一行屬於 main
+Collect SMART / Close device ┐ post         post-process()
+====（第 4 條）              ┘
+[Summary] Result : FAIL      ┐ back_info    沒有 timestamp
+```
+
+切段**一行程式都不在 tools/ 裡** —— 那是
+[`script_utils/pps_log_utils.py`](../scripts/script_utils/pps_log_utils.py) 的事，
+邊界長什麼樣、結束那一行算哪一段，全寫在它的 `SECTION_RULES` 裡。
+
+判哪一段，就用哪一份案例清單。**一對一、不交集**：
+
+| 段落 | 案例清單來自 | Confluence 上哪一頁 |
+|---|---|---|
+| `pre` | `phase_cases.pre` | `Pre-process` |
+| `main` | `cases` | 測項頁那四層（`v1.0` / `ssd` / `feat` / `p1`） |
+| `post` | `phase_cases.post` | `Post-process` |
+
+`front_info` 與 `back_info` 不屬於任何階段，永遠不會被選到 —— 它們是那 19 格欄位
+的所在，Confluence 上沒有對應的案例清單。
+
+#### 自動挑哪一段
+
+照 `pre → main → post` 的順序，挑**第一個失敗**的那一段。失敗的定義是
+`FAIL_LEVELS`（預設 `("ERR",)`）：那一段裡有 level 是 `ERR` 的行，或者 log 就斷在
+那一段。三段都沒失敗就判 `main`（整份 PASS 的 log 仍然要出報告，而額外資訊的規則
+寫在測項頁上、屬於 main）。
+
+> ⚠️ **`FAIL_LEVELS` 是 `analyze_log.py` 自己定的，不是 log 框架的規格。**
+> `pps_log_utils.py` 明寫「各段的 PASS / FAIL 判定規則也尚未定案，所以這一版不
+> 產生任何 result 欄位」。真的規則來了只改那一行。
+
+比 `level` 欄位而不是整行搜 `"ERROR"`：`level` 是解析出來的欄位，所以訊息本文裡
+出現 error 字樣的行（`no error`、`error handling test`）不會被誤判。
+
+`--dry-run` 看得到切成什麼樣、挑了哪一段、為什麼：
+
+```bash
+python tools/analyze_log.py samples/sample_fail.log --dry-run
+```
+
+```
+切段     : 五段完整
+  front_info  1 - 34          34 行
+  pre         35 - 38          4 行
+  main        39 - 45          7 行  ←判定
+  post        46 - 48          3 行
+  back_info   49 - 52          4 行
+判定段落 : main（有 ERR：Mismatch at LBA 0x000A3F00, expected 0x5）
+prompt   : 6305 字元（送進去的是 整份 log，判定限第 39 - 45 行）
+案例     : 3 個（CASE-001、CASE-002、CASE-003），來自 cases，只回一筆
+```
+
+不想讓它自己挑就用 `--phase`：
+
+```bash
+python tools/analyze_log.py samples/sample_fail.log --phase pre
+```
+
+```
+判定段落 : pre（--phase 指定）
+prompt   : 1712 字元（送進去的是 pre 段的第 35 - 38 行）
+案例     : 2 個（PRE-001、PRE-002），來自 phase_cases.pre，只回一筆
+```
+
+#### 送進 prompt 的範圍，兩種階段不一樣
+
+| 判哪一段 | prompt 裡的 log | prompt 的內容 |
+|---|---|---|
+| `main` | **整份** log | 擷取關鍵訊息 + 判定案例，並明講「判定只能用第 X 到 Y 行」 |
+| `pre`／`post` | **只有那一段** | 只有判定案例 |
+
+`main` 送整份是因為額外資訊的規則可能指到 `front_info` 的欄位（Device Name、SHA
+之類），只送 `main` 那些一條都取不到。代價是 AI 看得到別段的行，所以多一層把關：
+**evidence 必須落在判定那一段的行號範圍裡**（`CHECK_EVIDENCE_IN_SECTION`）。不驗
+的話那種錯答案看起來完全正常 —— 案例對、句子通順、依據也真的是 log 裡的一行，
+只是那一行屬於 `post`。
+
+`pre`／`post` 那兩頁上**沒有額外資訊表**，所以：
+
+- prompt 只剩「判定案例」那一半（`PROMPT_TEMPLATE_CASES_ONLY`）
+- 報告裡**不會有 `[關鍵訊息]` 區塊**，印「0 筆」會讓人以為規則收漏了
+- 貼用文字（`format_report_note.py`）的 `*額外資訊*` 那一區也整區不出現
+  （`SECTIONS_WITHOUT_EXTRACTS`）—— 印「（沒有抓到額外資訊）」會讓看票的人
+  去翻一張不存在的表。沒有 `section` 鍵的舊報告照原本印
+- `[測項說明]` 仍然會印 —— 那講的是這個測項在做什麼，和哪一段失敗無關
+
+```
+log 分析結果（sample_fail.log）
+規則來源：/…/tools/rules.json
+判定段落：pre（第 35–38 行，--phase 指定）
+
+[測項說明]
+  本測項是一個測試 device 是否正常運作的基本功能測試。
+
+[判定案例] 1 筆
+  1. PRE-001 掛載失敗
+     根本原因：測試開始前 device 沒有被掛起來，後面的測項一個都不會跑。
+     處理方式：確認 device 有沒有被別的程序佔住，重新掛載後再跑一次。
+     判定依據：[2026/11/19 19:37:19:001977(…)] [ WRN    ] Config key …
+```
+
+#### 讀不到那一份清單的時候
+
+`pre`／`post` 的案例清單讀不到或是空的，**直接失敗，不退回內建規則**：
+
+```
+規則載入失敗：/…/rules.json 的內容有問題：/…/rules.json 的 phase_cases.pre
+一個案例都沒有 —— Confluence 上的「Pre-process」那一頁還沒寫，或是寫了但表格
+的標頭對不上（收集腳本會在那一頁印提醒）
+（判定的是 pre 段，而那一段的案例清單只能來自 Confluence 上的「Pre-process」
+那一頁，沒有內建的可以退回）
+```
+
+和 `main` 的處置不一樣（`main` 會退回內建規則，見第 6 節）：內建的那一份是 `main`
+的案例，拿去判 `pre` 會得到一個**看起來完全正常**的錯答案 —— 案例編號是真的、
+句子是真的，只是那一份清單根本不是在講這個階段。
+
+#### 切不出階段的時候
+
+`tools/test.log` 就是這種 —— 它沒有分隔線、也沒有那兩個 `---->` 標記：
+
+```
+這份 log 裡找不到階段邊界 —— 連第一段都沒切出來，所以 pre／main／post 一段都沒有。
+期望的邊界是 72 個 '=' 的分隔線（要 4 條）、「----> Run Pattern....」、
+「----> Exit Test....」，而且要一字不差。
+（tools/pps_log.py <log> --markers 會印出檔案裡長得像邊界的每一行，並指出差在哪裡）
+```
+
+**不默默把整份當成 `main`**：那會拿測項的案例去判一份不知道是什麼的檔案，而結果
+看起來正常。最常見的成因不是「log 跑到一半掛了」，而是邊界字串差一個空白、少一個
+點、`=` 不是 72 個 —— 那些肉眼看一行 log 看不出來，所以 `--markers` 印 `repr`。
+
+> `tools/pps_log.py` 在 `claude/add-log-info-tab` 分支上，不在這個分支。
+
 ---
 
 ## 5. 壞掉的時候照這個順序切
@@ -596,6 +747,9 @@ python tools/analyze_log.py
 > 分析整個停擺的成本比用到舊規則高。
 >
 > 要改成直接失敗就把 `ON_MISSING_RULES` 設成 `"fail"`。
+
+> **判 `pre`／`post` 的時候沒有這條退路**，直接失敗（見 4.6）。內建的那一份是
+> `main` 的案例，拿去判 `pre` 會得到一個看起來完全正常的錯答案。
 
 ---
 

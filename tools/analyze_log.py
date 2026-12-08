@@ -28,6 +28,12 @@
     # 報告除了印在畫面上，也寫成一個 JSON 檔
     python tools/analyze_log.py -o report.json mylog.log
 
+    # 指定判定哪一段（不給就自動挑）
+    python tools/analyze_log.py --phase pre mylog.log
+
+    # 只看切段和 prompt，不呼叫 AI
+    python tools/analyze_log.py --dry-run mylog.log
+
 --paths 會轉交給 collect_rules_from_confluence.py：路徑的寫法、層數檢查
 （PATH_DEPTH）、走不到時的處置（STRICT_PATHS）都由那一支決定。這裡只多做一件
 事 —— 收集腳本回 2（什麼都沒產出）時就不分析。少收一頁的規則拿去分析不會報錯，
@@ -54,6 +60,49 @@
 設成 "fail"。
 
 
+log 的三個階段
+--------------
+
+一份 log 是一次執行的完整紀錄，裡面有五段：
+
+    front_info   Pattern／Log／Device／Git 那些欄位，沒有 timestamp
+    pre          pre-process()
+    main         main-process()
+    post         post-process()
+    back_info    [Summary]，沒有 timestamp
+
+切段的事**全部**交給 script_utils/pps_log_utils.py —— 邊界長什麼樣（72 個 `=`
+的分隔線、`----> Run Pattern....`、`----> Exit Test....`）、結束那一行算哪一段，
+都寫在它的 SECTION_RULES 裡。要看一份 log 被切成什麼樣，跑 tools/pps_log.py。
+
+判定哪一段，就用哪一份案例清單：
+
+    pre    phase_cases.pre   ← Confluence 上的「Pre-process」頁
+    main   cases             ← 測項頁那四層（v1.0 / ssd / feat / p1）
+    post   phase_cases.post  ← 「Post-process」頁
+
+這是**一對一、不交集**的：Pre-process 頁的案例只用在 pre、Post-process 頁的只用
+在 post，其餘所有 Confluence 頁面都屬於 main。front_info 與 back_info 不屬於任何
+階段，永遠不會被選到（它們沒有案例清單）。
+
+哪一段算失敗，是**這個檔案自己定的**（設定區的 FAIL_LEVELS）：那一段裡出現
+level 是 ERR 的行，或者 log 就斷在那一段。pps_log_utils.py 明寫「各段的
+PASS / FAIL 判定規則也尚未定案」，所以目前沒有權威來源，真規則來了只改那一行。
+`--phase` 可以手動指定，不走自動判斷。
+
+額外資訊（關鍵訊息）與案例判定送進 prompt 的範圍**不一樣**：
+
+  * 判 main 時送**整份** log。額外資訊的規則可能指到 front_info 的欄位（Device
+    Name、SHA 之類），只送 main 的話那些一條都取不到。判定的範圍靠 prompt 裡
+    明講的行號，加上程式端的落點檢查（下面第 5 層）。
+  * 判 pre／post 時只送那一段，而且 prompt 只剩「判定案例」那一半 —— 那兩頁上
+    沒有額外資訊表，所以報告裡也不會有 [關鍵訊息] 區塊。[測項說明] 仍然會印：
+    那講的是這個測項在做什麼，和哪一段失敗無關。
+
+pre／post 的案例清單讀不到或是空的時候**不退回內建規則**，直接失敗 —— 內建的那
+一份是 main 的案例，拿去判 pre 會得到一個看起來完全正常的錯答案。
+
+
 輸入的規則 JSON
 ---------------
 
@@ -65,6 +114,7 @@ collect_rules_from_confluence.py 的輸出：
                                                  "output"}], "source"}],
       "cases":    [{"id", "name", "match", "root_cause", "action", "source",
                     "jira"（純紀錄欄，沒填就沒有這個鍵）}],
+      "phase_cases": {"pre": [同 cases 的形狀], "post": [...]},
       "notes":    [{"text", "source"}]
     }
 
@@ -77,6 +127,10 @@ cases 的順序就是優先順序（SINGLE_VERDICT 開著時，好幾個案例�
 
 "notes" 是 Confluence 上「測項說明」那一段（只有階層最後一層會寫），會印在報告
 的 [測項說明] 區塊，但同樣不進 prompt、不參與判定。沒有這一段就整個區塊不出現。
+
+"phase_cases" 是 Pre-process 與 Post-process 兩頁的案例清單，只在判那一段時讀。
+舊版收集腳本產的 JSON 沒有這個鍵 —— 判 main 不受影響，判 pre／post 會直接失敗並
+叫人重跑一次收集腳本。
 
 
 輸出
@@ -102,7 +156,7 @@ REPORT_JSON），寫出來的 JSON 形狀：
 AI 回覆的把關
 -------------
 
-能用程式決定的事就不交給 AI，共四層：
+能用程式決定的事就不交給 AI，共五層：
 
   1. 值的來源檢查：AI 回的 value 必須真的出現在 log 裡，evidence 必須是 log 的
      完整一行。憑空捏造的值當場擋下、觸發重問。
@@ -111,6 +165,9 @@ AI 回覆的把關
   3. 筆數限制：SINGLE_VERDICT 開著時 verdict 只接受一筆，超過就擋下、觸發重問。
   4. 句子組裝：extracts 的 text 不由 AI 回，AI 只回「哪幾條輸出條件成立」的編號，
      程式拿編號去查該規則的句子樣板，自己把值填進去組出句子。
+  5. 證據的落點：evidence 必須落在這次判定的那一段的行號範圍裡。判 main 的時候
+     整份 log 都在 prompt 裡，所以「拿 post 的某一行來判定 main」是驗得出來的 ——
+     而不驗就看不出來：案例編號是真的、句子通順、依據也真的是 log 裡的一行。
 
 剩下的風險只有一種：AI 選錯編號，於是得到一句格式完美但判斷不對的話。那本來就是
 要 AI 做的判斷，程式驗不了。
@@ -187,10 +244,70 @@ STRICT_KEYS = True
 # 設成 False 會回到「符合幾個案例就回幾筆」，prompt 與檢查都會跟著換。
 SINGLE_VERDICT = True
 
+# --- log 的段落與階段 -----------------------------------------------------
+
+# log 切成五段（front_info / pre / main / post / back_info）的事交給
+# script_utils/pps_log_utils.py —— 邊界長什麼樣、結束那一行算哪一段，都寫在它的
+# SECTION_RULES 裡，這個檔案不重寫一份。要看一份 log 被切成什麼樣，跑：
+#
+#     python tools/pps_log.py <log>            切段摘要
+#     python tools/pps_log.py <log> --markers  某一段切不開時看邊界差在哪
+#
+# （那一支在 claude/add-log-info-tab 上，不在這個分支）
+#
+# 這張表只決定「哪一段用哪一份案例清單」。值是規則 JSON 裡的案例來源：
+#
+#   ""      用 cases（測項頁那四層，例如 v1.0 / ssd / feat / p1）
+#   "pre"   用 phase_cases.pre（Confluence 上的 Pre-process 頁）
+#   "post"  用 phase_cases.post（Post-process 頁）
+#
+# front_info 與 back_info 不在這張表裡，所以永遠不會被選到。那兩段沒有
+# timestamp，是 Pattern／Log／Device／Git 那些欄位的所在，不屬於任何一個執行
+# 階段，Confluence 上也沒有對應的案例清單。
+#
+# **順序有意義**：自動判斷時照這個順序找第一個失敗的段落。
+SECTION_PHASES = (
+    ("pre",  "pre"),
+    ("main", ""),
+    ("post", "post"),
+)
+
+# 階段代號 → Confluence 上那一頁的標題。只用在錯誤訊息裡（「那一頁還沒寫」要講
+# 得出是哪一頁）。真正決定哪一頁算哪一階段的是收集腳本的 PHASE_PAGES，不是這裡
+# —— 這裡改了不會讓收集端換一頁去讀。
+PHASE_PAGE_NAMES = {
+    "pre":  "Pre-process",
+    "post": "Post-process",
+}
+
+# 哪幾個 level 出現在某一段，就算那一段失敗。比對的是
+# pps_log_utils.parse_entry() 解出來的 level 欄位。
+#
+# ⚠️ **這一條是本檔案自己定的，不是 log 框架的規格。** pps_log_utils.py 的檔頭
+#    明寫「各段的 PASS / FAIL 判定規則也尚未定案，所以這一版不產生任何 result
+#    欄位」，所以段落的成敗目前沒有權威來源。真的規則來了只改這一行。
+#
+# 比 level 而不是整行搜 "ERROR"：log 訊息本文裡出現 error 字樣的行（"no error"、
+# "error handling test"）不會被誤判成失敗，而字串搜尋會 —— 症狀是每一份 log 都
+# 說某一段失敗，看起來像判定太嚴，離成因很遠。
+FAIL_LEVELS = ("ERR",)
+
+# 三段都沒有失敗時要判哪一段。整份 PASS 的 log 仍然要出一份報告，而額外資訊的
+# 規則寫在測項頁上、屬於 main，所以預設是 main。
+SECTION_DEFAULT = "main"
+
 # --- 值的來源檢查 ---------------------------------------------------------
 
 CHECK_VALUE_IN_LOG = True
 CHECK_EVIDENCE_IS_LINE = True
+
+# evidence 要落在這次判定的那一段裡。
+#
+# 判 main 的時候 prompt 送的是**整份** log（額外資訊的規則可能指到 front_info
+# 那些欄位），所以光靠上面那一條「evidence 是 log 裡的完整一行」擋不住「引用了
+# 別一段的行」—— 而那種錯答案在報告上看起來完全正常：案例對、句子通順、依據也
+# 真的是 log 裡的一行，只是那一行屬於 post 而不是 main。
+CHECK_EVIDENCE_IN_SECTION = True
 
 # 比對時把連續空白視為一個空白。log 裡打了兩個空白、AI 回一個，不該算幻覺。
 COLLAPSE_WHITESPACE_WHEN_CHECKING = True
@@ -393,6 +510,12 @@ VERDICT_COUNT_RULE_MULTI = (
 VERDICT_ORDER_RULE_SINGLE = "6. verdict 就那一筆，沒有排序的問題。"
 VERDICT_ORDER_RULE_MULTI = "6. verdict 的排序：照各筆 evidence 在 log 裡出現的先後。"
 
+# 判 main 時 prompt 送的是整份 log，所以要明講「判定只能用哪幾行」。
+# 判 pre／post 時送的就只有那一段，所以不必（送什麼就是範圍）。
+SECTION_RULE = """0. 這份 log 由 pre-process／main-process／post-process 三段組成，而這次要判定的是 **{name}** 那一段，也就是第 {first} 到 {last} 行。判定與 evidence 都只能出自那個範圍 —— 其他行只是給上面「擷取關鍵訊息」用的，不要拿來判定案例。
+"""
+SECTION_RULE_NONE = ""
+
 PROMPT_TEMPLATE = """你是一個 log 分析助手。請對下面這份 log 做兩件事：擷取關鍵訊息、判定所屬案例。
 
 第一件事 —— 擷取關鍵訊息，結果放進 extracts：
@@ -414,7 +537,7 @@ PROMPT_TEMPLATE = """你是一個 log 分析助手。請對下面這份 log 做�
 不要輸出清單裡沒有的項目，也不要自己推論 log 裡沒寫的事情。
 
 第二件事 —— 判定所屬案例，結果放進 verdict：
-{verdict_count_rule}
+{section_rule}{verdict_count_rule}
 2. 同一個案例在 log 裡命中多次時，合併成一筆，evidence 放第一次命中的那一行。
 3. verdict 的每一筆是一個物件，**只有這 {ai_verdict_count} 個鍵**，不要多也不要少：
 {ai_verdict_key_doc}
@@ -441,6 +564,40 @@ PROMPT_TEMPLATE = """你是一個 log 分析助手。請對下面這份 log 做�
 {log}
 """
 
+# 階段頁（Pre-process／Post-process）的規則集**只有案例清單** —— 那兩頁上沒有
+# 「額外資訊」表，而額外資訊的規則寫在測項頁上、屬於 main。所以 prompt 只剩
+# 「第二件事」。
+#
+# 寫成另一份完整的樣板，而不是把上面那一份拆成可組裝的區塊：樣板是人手改的，
+# 拆成區塊之後「改了共用的那一段、順手改壞另一條路」的症狀只會在 pre／post
+# 失敗的 log 上出現，不會在平常跑的那幾份上出現。兩份完整的樣板上下相鄰，
+# 要比對措辭一眼看得出來。
+PROMPT_TEMPLATE_CASES_ONLY = """你是一個 log 分析助手。下面這一段是一次測試的 {name} 階段（整份 log 的第 {first} 到 {last} 行）。請依「案例清單」判定它屬於哪一個案例。
+
+{verdict_count_rule}
+2. 同一個案例在這一段裡命中多次時，合併成一筆，evidence 放第一次命中的那一行。
+3. verdict 的每一筆是一個物件，**只有這 {ai_verdict_count} 個鍵**，不要多也不要少：
+{ai_verdict_key_doc}
+   case_id 只能是這幾個編號之一：{case_ids}
+4. **不要回案例名稱、根本原因、處理方式。** 那三項由程式自己照案例清單填，你回了也會被忽略，而且會被當成格式錯誤要求重答。你只要選對 case_id。
+5. evidence 必須是下面那一段 log 裡的完整一行，整行照抄（含時間戳），不要只回片段、不要把兩行拼在一起、不要改任何字。它會被拿去跟原文比對，比不到就算你答錯、會要求你重答。
+{verdict_order_rule}
+7. 如果沒有任何案例符合，verdict 就只輸出這一筆：{unknown_row}
+
+共同規則：
+只輸出一個 JSON 物件，最外層只有 extracts 與 verdict 兩個鍵。**extracts 一律給空陣列 []** —— 這個階段沒有要擷取的關鍵訊息。
+前後不要加任何說明文字、不要加 markdown 圍欄。所有值都必須是字串，不要用 null 或數字。
+
+=== 案例清單 ===
+{cases}
+
+=== 輸出範例（形狀參考，內容請照這一段實際填） ===
+{example}
+
+=== 要分析的 {name} 段 ===
+{log}
+"""
+
 OUTPUT_EXAMPLE = """{
   "extracts": [
     {"item": "測試模式", "value": "debug mode", "conds": ["1"]},
@@ -454,6 +611,16 @@ OUTPUT_EXAMPLE = """{
   ]
 }"""
 
+# PROMPT_TEMPLATE_CASES_ONLY 用的範例。extracts 是空陣列 —— 範例裡放一筆的話，
+# AI 會照著填一筆回來，然後在 _check_names_are_defined() 被擋下（那個階段一個
+# 項目名稱都沒定義），變成一次沒有必要的重問。
+OUTPUT_EXAMPLE_CASES_ONLY = """{
+  "extracts": [],
+  "verdict": [
+    {"case_id": "PRE-001", "evidence": "（這一段裡的完整一行，整行照抄）"}
+  ]
+}"""
+
 # ===========================================================================
 # summary：最後印在畫面上給人看的那一段字。
 #
@@ -464,8 +631,11 @@ OUTPUT_EXAMPLE = """{
 #
 # 每個樣板可以用的佔位字串：
 #
-#   SUMMARY_TEMPLATE        {title} {log_name} {extract_count} {verdict_count}
-#                           {extracts} {verdict}
+#   SUMMARY_TEMPLATE        {title} {log_name} {rules_source} {section}
+#                           {notes} {extract_block} {extract_count}
+#                           {verdict_count} {extracts} {verdict}
+#   SUMMARY_EXTRACT_BLOCK   {extract_count} {extracts}
+#   SUMMARY_SECTION         {name} {first} {last} {why}
 #   SUMMARY_EXTRACT_LINE    {index} {item} {value} {text}
 #   SUMMARY_VERDICT_BLOCK   {index} {case_id} {case_name} {root_cause}
 #                           {action} {evidence}
@@ -477,12 +647,23 @@ SUMMARY_TITLE = "log 分析結果"
 
 SUMMARY_TEMPLATE = """{title}（{log_name}）
 規則來源：{rules_source}
-{notes}
-[關鍵訊息] {extract_count} 筆
-{extracts}
-
+判定段落：{section}
+{notes}{extract_block}
 [判定案例] {verdict_count} 筆
 {verdict}"""
+
+# 關鍵訊息那一區。判 pre／post 時整區不出現 —— 那兩頁上沒有額外資訊表，印一個
+# 「0 筆（無）」會讓人以為規則收漏了，而實際上那是設計。
+SUMMARY_EXTRACT_BLOCK = """
+[關鍵訊息] {extract_count} 筆
+{extracts}
+"""
+SUMMARY_EXTRACT_BLOCK_NONE = ""
+
+# 「判定段落」那一行印什麼。{name} 是段落名稱，{first}／{last} 是它在整份 log
+# 裡的行號（從 1 開始的閉區間，和編輯器、grep -n 對得起來），{why} 是為什麼選
+# 到它 —— 自動判斷選錯段落時，那句話是唯一看得出成因的地方。
+SUMMARY_SECTION = "{name}（第 {first}–{last} 行，{why}）"
 
 # Confluence 上「測項說明」那一段。一份就印一份，沒有就整個區塊不出現 ——
 # 空標題比沒標題更讓人以為漏了東西。
@@ -524,6 +705,7 @@ _REPO_ROOT = os.path.dirname(_HERE)
 sys.path.insert(0, os.path.join(_REPO_ROOT, "scripts"))
 
 from script_utils import ai_utils          # noqa: E402  （掛好路徑才 import）
+from script_utils import pps_log_utils     # noqa: E402
 
 
 # ---------------------------------------------------------------------------
@@ -657,7 +839,11 @@ def _parse_extract_rules():
     duplicated = [name for name in items if items.count(name) > 1]
     if duplicated:
         raise ValueError("項目名稱重複：%s" % "、".join(sorted(set(duplicated))))
-    if not rules:
+    if not rules and EXTRACTS.strip():
+        # EXTRACTS **本身是空的**時候不算錯：階段頁（Pre-process／Post-process）
+        # 上只有案例清單，沒有額外資訊表，所以那條路上一條規則都沒有是正常的。
+        # 有內容卻一條都沒解析到才是格式壞了，而那個要大聲報 —— 不報的話，
+        # 症狀是 AI 收到一份空清單然後自己發明項目名稱。
         raise ValueError("EXTRACTS 裡一條規則都沒解析到，檢查區塊格式")
 
     return rules
@@ -778,25 +964,64 @@ def _case_block(case):
     return "\n".join(lines)
 
 
-def rules_text_from_json(data, where):
-    """規則 JSON → (EXTRACTS 文字, CASES 文字)。
+def _phase_cases(data, where, phase):
+    """規則 JSON 的 phase_cases.<phase>。沒有或空的就拋例外。
+
+    空的**不退回 cases**：那會拿 main 的案例去判 pre，得到一個看起來正常的
+    錯答案（案例編號是真的、句子是真的，只是那一份清單根本不是在講這個階段）。
+    這裡寧可失敗，而且訊息要講得出是 Confluence 上哪一頁沒寫。
+    """
+    page = PHASE_PAGE_NAMES.get(phase, phase)
+
+    buckets = data.get("phase_cases")
+    if buckets is None:
+        raise ValueError(
+            "%s 裡沒有 phase_cases —— 這份規則 JSON 是舊版的收集腳本產的，"
+            "重跑一次 %s 就有了" % (where, COLLECTOR))
+    if not isinstance(buckets, dict):
+        raise ValueError("%s 的 phase_cases 不是物件，而是 %s"
+                         % (where, type(buckets).__name__))
+
+    cases = buckets.get(phase)
+    if not isinstance(cases, list):
+        raise ValueError("%s 的 phase_cases.%s 不是陣列，而是 %s"
+                         % (where, phase, type(cases).__name__))
+    if not cases:
+        raise ValueError(
+            "%s 的 phase_cases.%s 一個案例都沒有 —— Confluence 上的「%s」那一頁"
+            "還沒寫，或是寫了但表格的標頭對不上（收集腳本會在那一頁印提醒）"
+            % (where, phase, page))
+
+    return cases
+
+
+def rules_text_from_json(data, where, phase=""):
+    """規則 JSON → (EXTRACTS 文字, CASES 文字, 測項說明)。
 
     順序原樣保留 —— cases 的順序就是優先順序。
+
+    phase 給 "pre" 或 "post" 時，案例改讀 phase_cases.<phase>，而關鍵訊息
+    **一條都不讀**：那兩頁上沒有「額外資訊」表，額外資訊的規則寫在測項頁上、
+    屬於 main。所以這條路上「一條關鍵訊息都沒有」是正常的，不是收漏了。
     """
     if not isinstance(data, dict):
         raise ValueError("%s 的最外層不是物件，而是 %s"
                          % (where, type(data).__name__))
 
-    extracts = data.get("extracts")
-    cases = data.get("cases")
-    for name, rows in (("extracts", extracts), ("cases", cases)):
-        if not isinstance(rows, list):
-            raise ValueError("%s 的 %s 不是陣列，而是 %s"
-                             % (where, name, type(rows).__name__))
-    if not extracts:
-        raise ValueError("%s 裡一條關鍵訊息都沒有" % where)
-    if not cases:
-        raise ValueError("%s 裡一個案例都沒有" % where)
+    if phase:
+        extracts = []
+        cases = _phase_cases(data, where, phase)
+    else:
+        extracts = data.get("extracts")
+        cases = data.get("cases")
+        for name, rows in (("extracts", extracts), ("cases", cases)):
+            if not isinstance(rows, list):
+                raise ValueError("%s 的 %s 不是陣列，而是 %s"
+                                 % (where, name, type(rows).__name__))
+        if not extracts:
+            raise ValueError("%s 裡一條關鍵訊息都沒有" % where)
+        if not cases:
+            raise ValueError("%s 裡一個案例都沒有" % where)
 
     # 測項說明：只為了印在最後的報告上，不進 prompt、不參與任何判定，所以沒有
     # 就是沒有，不算錯 —— 中間層的頁面本來就不會寫它。
@@ -835,6 +1060,12 @@ CASE_TABLE = {}
 RULES_SOURCE = ""          # summary 與 stderr 都會印，免得悄悄用了舊規則
 NOTES = []                 # Confluence 上「測項說明」那一段，只印在報告上
 
+# 這次判定的是哪一段，以及為什麼是那一段。報告與 report.json 都會印 —— 自動
+# 判斷挑錯段落時，那句「為什麼」是唯一看得出成因的地方。
+SECTION = ""               # "pre"／"main"／"post"，空的表示沒有切段
+SECTION_WHY = ""
+SECTION_RANGE = (0, 0)     # 在整份 log 裡的行號，從 1 開始的閉區間
+
 
 def apply_rules(extracts_text, cases_text, source, notes=None):
     """把一組規則文字設成現行規則，並重算所有衍生的東西。
@@ -865,14 +1096,18 @@ def use_fallback_rules(why):
     print("", file=sys.stderr)
 
 
-def load_rules(path):
-    """讀規則 JSON 並套用。失敗時依 ON_MISSING_RULES 決定退回或失敗。"""
+def load_rules(path, phase=""):
+    """讀規則 JSON 並套用。失敗時依 ON_MISSING_RULES 決定退回或失敗。
+
+    phase 是 SECTION_PHASES 給的那個值：空字串用 cases，"pre"／"post" 用
+    phase_cases 的對應桶子。
+    """
     full = path if os.path.isabs(path) else os.path.join(_HERE, path)
 
     try:
         with open(full, "r", encoding="utf-8") as handle:
             data = json.load(handle)
-        extracts_text, cases_text, notes = rules_text_from_json(data, full)
+        extracts_text, cases_text, notes = rules_text_from_json(data, full, phase)
         apply_rules(extracts_text, cases_text, full, notes)
     except (IOError, OSError) as exc:
         why = "讀不到 %s（%s）" % (full, exc.strerror or exc)
@@ -885,6 +1120,17 @@ def load_rules(path):
     if ON_MISSING_RULES == "fail":
         raise SystemExit("規則載入失敗：%s\n（ON_MISSING_RULES=\"fail\"，"
                          "所以不退回內建規則）" % why)
+
+    if phase:
+        # 階段頁的規則讀不到時**不退回內建規則**：內建的那一份是 main 的案例，
+        # 拿去判 pre 會得到一個看起來正常的錯答案。這和 main 的情況不一樣 ——
+        # main 退回內建還能看出「規則來源：內建規則」，而這裡連「哪一份清單才
+        # 對」都是錯的。
+        raise SystemExit(
+            "規則載入失敗：%s\n（判定的是 %s 段，而那一段的案例清單只能來自 "
+            "Confluence 上的「%s」那一頁，沒有內建的可以退回）"
+            % (why, phase, PHASE_PAGE_NAMES.get(phase, phase)))
+
     use_fallback_rules(why)
 
 
@@ -936,6 +1182,149 @@ def allowed_conds(rule):
 
 
 # ---------------------------------------------------------------------------
+# log 的段落：切段、挑出要判定的那一段
+#
+# 切段本身一行都不在這裡 —— 那是 script_utils/pps_log_utils.py 的事。這一節只
+# 做兩個決定：哪一段算失敗、要判哪一段。
+# ---------------------------------------------------------------------------
+
+PHASE_BY_SECTION = dict(SECTION_PHASES)
+SECTION_NAMES = [name for name, _phase in SECTION_PHASES]
+
+
+def split_log(text, path=""):
+    """切段。回 pps_log_utils 的整份文件，含每一段的原始行。
+
+    吃**文字**而不是路徑（那個模組兩種入口都有）：log 原文在這支裡還要拿去驗
+    AI 回的值，讀兩次的話「切段看到的」和「驗證比對的」有可能不是同一份位元組
+    —— 症狀會是「evidence 明明在 log 裡卻說找不到」，而那看起來像把關寫錯了。
+
+    include_lines=True 是必要的：要把其中一段單獨送進 prompt，也要拿那一段的
+    行去數 level。預設不給原始行（main 動輒上千行）。
+    """
+    return pps_log_utils.parse_text(text, path=path, include_lines=True)
+
+
+def section_failed(doc, name):
+    """那一段算不算失敗。回 (True/False, 為什麼)。
+
+    兩種算失敗：裡面有 FAIL_LEVELS 的行；或者 log 就斷在這一段。後者沒有
+    ERR 行可看（檔案在那之前就結束了），但那次執行確實沒跑完。
+    """
+    section = doc["sections"][name]
+    if not section["present"]:
+        return False, ""
+
+    for line in section.get("text") or ():
+        entry = pps_log_utils.parse_entry(line)
+        if entry is not None and entry["level"] in FAIL_LEVELS:
+            return True, "有 %s：%s" % (entry["level"],
+                                        entry["message"].strip()[:40])
+
+    if doc["truncated_at"] == name:
+        return True, "log 在這一段中斷，沒找到它的結束標記"
+
+    return False, ""
+
+
+def pick_section(doc, wanted=""):
+    """決定要判定哪一段。回 (段落名稱, 為什麼)。
+
+    --phase 指定了就照指定的；沒指定就照 SECTION_PHASES 的順序找第一個失敗的
+    段落，都沒失敗就是 SECTION_DEFAULT。
+
+    挑段落的規則寫在這裡而不是 main() 裡，是為了讓它驗得了 —— main() 要連
+    AI，這個函式只吃一份切好的文件。
+    """
+    if wanted:
+        if wanted not in PHASE_BY_SECTION:
+            raise SystemExit("--phase 只能是 %s，給的是「%s」"
+                             % ("、".join(SECTION_NAMES), wanted))
+        if not doc["sections"][wanted]["present"]:
+            raise SystemExit(
+                "這份 log 裡沒有 %s 這一段 —— log 在 %s 就中斷了。\n"
+                "（五段的行號範圍可以用 tools/pps_log.py 看）"
+                % (wanted, doc["truncated_at"] or "?"))
+        return wanted, "--phase 指定"
+
+    for name in SECTION_NAMES:
+        failed, why = section_failed(doc, name)
+        if failed:
+            return name, why
+
+    if not doc["sections"][SECTION_DEFAULT]["present"]:
+        # 一個階段都切不出來。最常見的成因不是「log 跑到一半掛了」，而是
+        # 「這份檔案不是 PPS 的 log」或「邊界字串和寫死的那一個不完全相同」
+        # —— 多一個空白、少一個點、`=` 不是 72 個，肉眼看一行 log 看不出來。
+        # 所以這裡不默默把整份當成 main（那會拿測項的案例去判一份不知道是什麼
+        # 的檔案，而結果看起來正常），而是講清楚少了什麼。
+        if doc["truncated_at"] == pps_log_utils.SECTION_ORDER[0]:
+            raise SystemExit(
+                "這份 log 裡找不到階段邊界 —— 連第一段都沒切出來，所以 %s 一段"
+                "都沒有。\n"
+                "期望的邊界是 72 個 '=' 的分隔線（要 4 條）、"
+                "「%s」、「%s」，而且要一字不差。\n"
+                "（tools/pps_log.py <log> --markers 會印出檔案裡長得像邊界的每"
+                "一行，並指出差在哪裡）"
+                % ("／".join(SECTION_NAMES),
+                   pps_log_utils.MARKER_RUN_PATTERN,
+                   pps_log_utils.MARKER_EXIT_TEST))
+
+        raise SystemExit(
+            "三段都沒有失敗的跡象，但預設要判的 %s 段不在這份 log 裡"
+            "（log 在 %s 中斷）—— 用 --phase 指定要判哪一段"
+            % (SECTION_DEFAULT, doc["truncated_at"] or "?"))
+
+    return SECTION_DEFAULT, "三段都沒有 %s，照預設判 %s" % (
+        "／".join(FAIL_LEVELS), SECTION_DEFAULT)
+
+
+def section_lines(doc, name):
+    """那一段的原文與行號範圍，回 (文字, 起, 迄)。
+
+    一行都沒有的段落（結束標記就落在它的第一行）lines 是 None，所以不能直接
+    解包 —— 那種段落回 (「」, 0, 0)，呼叫端照「沒有內容」處理。
+    """
+    section = doc["sections"][name]
+    span = section.get("lines")
+    if not span:
+        return "", 0, 0
+    return "\n".join(section.get("text") or ()), span[0], span[1]
+
+
+def print_sections(doc, chosen="", why="", stream=None):
+    """印出五段的行號範圍，以及這次挑中哪一段。
+
+    版面刻意和 tools/pps_log.py 的摘要接近 —— 兩邊看到的是同一份切割，排版也
+    一樣的話，拿兩邊的輸出互相核對才不用重新讀一次。
+    """
+    stream = stream or sys.stderr
+    print("切段     : %s" % ("五段完整" if doc["truncated_at"] is None
+                             else "在 %s 中斷" % doc["truncated_at"]),
+          file=stream)
+
+    for name in pps_log_utils.SECTION_ORDER:
+        section = doc["sections"][name]
+        span = section.get("lines")
+
+        if not section["present"]:
+            where = "-"
+        elif not span:
+            where = "（空）"
+        else:
+            where = "%d - %d%s" % (span[0], span[1],
+                                   "" if section["complete"] else " *")
+
+        mark = "  ←判定" if name == chosen else ""
+        print("  %-11s %-12s %5d 行%s" % (name, where,
+                                          section["line_count"], mark),
+              file=stream)
+
+    if chosen:
+        print("判定段落 : %s（%s）" % (chosen, why), file=stream)
+
+
+# ---------------------------------------------------------------------------
 # prompt：規則文字裡的輸出條件要帶編號，所以不能直接貼原文
 # ---------------------------------------------------------------------------
 
@@ -977,28 +1366,54 @@ def _key_doc(schema):
     )
 
 
-def build_prompt(log_text):
+def build_prompt(log_text, name="", first=0, last=0):
+    """組 prompt。name／first／last 是這次要判定的段落與它的行號範圍。
+
+    規則集裡一條關鍵訊息都沒有時（階段頁只有案例清單）換成只做判定的那一份
+    樣板。照原樣送出去的話，「第一件事」會帶著一份空的關鍵訊息清單和一句
+    「item 只能是這幾個名稱之一：」（後面什麼都沒有），而 AI 面對空清單會自己
+    發明項目名稱 —— 那會在 _check_names_are_defined() 被擋下，變成重問到用完
+    還是失敗，而錯誤訊息講的是「item 不是已定義的項目名稱」，離成因很遠。
+    """
     unknown_row = {"case_id": UNKNOWN_CASE_ID, "evidence": ""}
-    return PROMPT_TEMPLATE.format(
-        cond_default=COND_DEFAULT,
-        cond_missing=COND_MISSING,
-        extract_count=len(AI_EXTRACT_SCHEMA),
-        extract_key_doc=_key_doc(AI_EXTRACT_SCHEMA),
-        item_names="、".join(ITEM_NAMES),
+
+    common = dict(
         ai_verdict_count=len(AI_VERDICT_SCHEMA),
         ai_verdict_key_doc=_key_doc(AI_VERDICT_SCHEMA),
         case_ids="、".join(sorted(CASE_TABLE) + [UNKNOWN_CASE_ID]),
-        missing_rule=MISSING_RULE_ON if REPORT_MISSING else MISSING_RULE_OFF,
         verdict_count_rule=(VERDICT_COUNT_RULE_SINGLE if SINGLE_VERDICT
                             else VERDICT_COUNT_RULE_MULTI),
         verdict_order_rule=(VERDICT_ORDER_RULE_SINGLE if SINGLE_VERDICT
                             else VERDICT_ORDER_RULE_MULTI),
         unknown_row=json.dumps(unknown_row, ensure_ascii=False),
-        extracts=render_extracts(),
         cases=CASES.strip(),
-        example=OUTPUT_EXAMPLE,
         log=log_text.strip(),
+        name=name,
+        first=first,
+        last=last,
     )
+
+    if not EXTRACT_RULES:
+        return _fill(PROMPT_TEMPLATE_CASES_ONLY, "PROMPT_TEMPLATE_CASES_ONLY",
+                     example=OUTPUT_EXAMPLE_CASES_ONLY, **common)
+
+    section_rule = SECTION_RULE_NONE
+    if name and first:
+        section_rule = _fill(SECTION_RULE, "SECTION_RULE",
+                             name=name, first=first, last=last)
+
+    return _fill(
+        PROMPT_TEMPLATE, "PROMPT_TEMPLATE",
+        cond_default=COND_DEFAULT,
+        cond_missing=COND_MISSING,
+        extract_count=len(AI_EXTRACT_SCHEMA),
+        extract_key_doc=_key_doc(AI_EXTRACT_SCHEMA),
+        item_names="、".join(ITEM_NAMES),
+        missing_rule=MISSING_RULE_ON if REPORT_MISSING else MISSING_RULE_OFF,
+        section_rule=section_rule,
+        extracts=render_extracts(),
+        example=OUTPUT_EXAMPLE,
+        **common)
 
 
 # ---------------------------------------------------------------------------
@@ -1081,6 +1496,54 @@ def _is_log_line(value, log_lines):
         collapsed = _collapse(value)
         return any(_collapse(line) == collapsed for line in log_lines)
     return False
+
+
+def _line_numbers_of(value, log_lines):
+    """這一行在 log 裡的所有行號（從 1 開始）。重複的行就回好幾個。"""
+    wanted = value.strip()
+    collapsed = _collapse(wanted)
+
+    numbers = []
+    for number, line in enumerate(log_lines, 1):
+        if line.strip() == wanted:
+            numbers.append(number)
+        elif COLLAPSE_WHITESPACE_WHEN_CHECKING and _collapse(line) == collapsed:
+            numbers.append(number)
+    return numbers
+
+
+def _check_evidence_in_section(data, log_lines, first, last):
+    """verdict 的 evidence 必須落在這次判定的那一段裡。
+
+    「evidence 是不是 log 裡的完整一行」已經由 _check_values_come_from_log()
+    驗過了，這一條驗的是**哪一行**。判 main 的時候整份 log 都在 prompt 裡，
+    所以「拿 post 的某一行來判定 main」是驗得出來的 —— 而不驗就看不出來：
+    案例編號是真的、句子通順、依據也真的是 log 裡的一行。
+
+    同一行文字在 log 裡出現好幾次時，只要**有一次**落在範圍內就算過。log 裡
+    重複的行（"Close device"）本來就分不出 AI 指的是哪一次，判成錯會在正常的
+    log 上誤擋。
+    """
+    for index, row in enumerate(data["verdict"]):
+        evidence = row["evidence"]
+        if not evidence:
+            continue
+
+        numbers = _line_numbers_of(evidence, log_lines)
+        if not numbers:
+            # 不在 log 裡的 evidence 由 CHECK_EVIDENCE_IS_LINE 負責報，它的
+            # 訊息也比這裡的清楚。這裡不重複報一次。
+            continue
+
+        if any(first <= number <= last for number in numbers):
+            continue
+
+        raise ValueError(
+            "verdict 第 %d 筆（%s）的 evidence 是 log 的第 %s 行，不在這次要"
+            "判定的第 %d 到 %d 行裡 —— 判定只能用那一段：「%s」"
+            % (index + 1, row["case_id"],
+               "、".join(str(one) for one in numbers), first, last,
+               evidence[:60]))
 
 
 def _check_values_come_from_log(data, log_text):
@@ -1276,6 +1739,16 @@ def render_notes():
                  notes="\n".join(lines))
 
 
+def render_section():
+    """summary 裡「判定段落」那一行。"""
+    if not SECTION:
+        return "（沒有切段）"
+
+    first, last = SECTION_RANGE
+    return _fill(SUMMARY_SECTION, "SUMMARY_SECTION",
+                 name=SECTION, first=first, last=last, why=SECTION_WHY)
+
+
 def render_summary(data, log_name=""):
     """把 parse 後的 data 組成給人看的 summary 字串。
 
@@ -1296,25 +1769,41 @@ def render_summary(data, log_name=""):
         for index, row in enumerate(data["verdict"])
     ]
 
+    extracts = "\n".join(lines) if lines else SUMMARY_EMPTY
+
+    # 關鍵訊息那一區：規則集裡一條都沒有（階段頁）就整區不出現。「這次沒命中」
+    # 和「這個階段根本沒有額外資訊規則」不一樣，而 0 筆看起來是前者。
+    extract_block = SUMMARY_EXTRACT_BLOCK_NONE
+    if EXTRACT_RULES:
+        extract_block = _fill(SUMMARY_EXTRACT_BLOCK, "SUMMARY_EXTRACT_BLOCK",
+                              extract_count=len(data["extracts"]),
+                              extracts=extracts)
+
     return _fill(
         SUMMARY_TEMPLATE, "SUMMARY_TEMPLATE",
         title=SUMMARY_TITLE,
         log_name=log_name,
         rules_source=RULES_SOURCE,
+        section=render_section(),
         notes=render_notes(),
+        extract_block=extract_block,
         extract_count=len(data["extracts"]),
         verdict_count=len(data["verdict"]),
-        extracts="\n".join(lines) if lines else SUMMARY_EMPTY,
+        extracts=extracts,
         verdict=SUMMARY_VERDICT_SEPARATOR.join(blocks) if blocks else SUMMARY_EMPTY,
     )
 
 
-def make_parser(log_text):
+def make_parser(log_text, first=0, last=0):
     """回一支 parse 給 ask() 用。包成閉包是因為檢查需要 log 原文。
 
     所有檢查都必須在這個 parse 裡面，失敗才吃得到 ask() 的重問；
     搬到 ask() 回來之後做，重問永遠觸發不到（見 ai_utils.as_json 的註解）。
+
+    first／last 是「判定只能用這幾行」的範圍，相對於 log_text 本身。送進
+    prompt 的就只有那一段時給 0 —— 送什麼就是範圍，不必再驗一次。
     """
+    raw_lines = log_text.splitlines()
 
     def parse(text):
         data = ai_utils.as_json(text, require=("extracts", "verdict"))
@@ -1332,14 +1821,18 @@ def make_parser(log_text):
         # 四、值的來源驗證
         _check_values_come_from_log(data, log_text)
 
-        # 五、用樣板組句子（編號不合法會在這裡擋下）
+        # 五、evidence 落在這次判定的那一段裡
+        if CHECK_EVIDENCE_IN_SECTION and first:
+            _check_evidence_in_section(data, raw_lines, first, last)
+
+        # 六、用樣板組句子（編號不合法會在這裡擋下）
         #     一筆的 conds 有幾個編號就展開成幾筆。
         rendered = []
         for index, row in enumerate(data["extracts"]):
             rendered.extend(_render_rows(row, index))
         data["extracts"] = rendered
 
-        # 六、案例欄位查表填入
+        # 七、案例欄位查表填入
         data["verdict"] = [_fill_case(row) for row in data["verdict"]]
         return data
 
@@ -1380,6 +1873,12 @@ def build_report_json(data, report, log_path):
         "title": SUMMARY_TITLE,
         "log": log_path,
         "rules_source": RULES_SOURCE,
+        # 判定的是哪一段。接手的程式要能分出「這份報告在講 pre」和「在講
+        # main」，而從案例編號上看不出來 —— 編號是 Confluence 上寫的，哪一頁
+        # 都可以叫 CASE-001。
+        "section": {"name": SECTION,
+                    "lines": list(SECTION_RANGE),
+                    "why": SECTION_WHY},
         "notes": [{"text": one.get("text", ""), "source": one.get("path", "")}
                   for one in NOTES],
         "extracts": [{key: row.get(key, "") for key in EXTRACT_KEYS}
@@ -1419,6 +1918,8 @@ def write_report_json(path, payload):
 
 
 def main():
+    global SECTION, SECTION_WHY, SECTION_RANGE
+
     # Windows 的主控台預設不是 UTF-8，中文會變亂碼或直接丟 UnicodeEncodeError。
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -1443,6 +1944,12 @@ def main():
     parser.add_argument("-o", "--out", metavar="JSON",
                         help="把報告也寫成這個 JSON 檔（相對於執行時的工作目錄）；"
                              "不給就看設定區的 REPORT_JSON，那個也空的就只印在畫面上")
+    parser.add_argument("--phase", metavar="段落", choices=SECTION_NAMES,
+                        help="指定判定哪一段（%s）；不給就自動挑第一個有 %s 的那一段"
+                             % ("／".join(SECTION_NAMES), "／".join(FAIL_LEVELS)))
+    parser.add_argument("--dry-run", action="store_true",
+                        help="把 prompt 印出來就結束，不呼叫 AI"
+                             "（看切段對不對、送進去的是哪幾行）")
     args = parser.parse_args()
 
     if args.demo and not args.paths:
@@ -1459,6 +1966,9 @@ def main():
         print("⚠️ 要指定規則檔請用 --rules %s。" % args.log, file=sys.stderr)
 
     # 規則：--paths 就現在去收，否則讀現成的那一份。
+    #
+    # 「收」和「載」分成兩步，中間夾著切段 —— 載的時候要知道判定哪一段（段落
+    # 不同、案例清單就不同），而那要先把 log 切開才知道。
     if args.paths:
         code, out = collect_rules(args.paths, demo=args.demo)
         if code == 2:
@@ -1468,9 +1978,9 @@ def main():
         if code == 1:
             print("⚠️ 收集腳本回報格式問題（見上面），JSON 照產，繼續分析。",
                   file=sys.stderr)
-        load_rules(out)
+        rules_path = out
     else:
-        load_rules(args.rules or RULES_JSON)
+        rules_path = args.rules or RULES_JSON
 
     # log 的路徑照一般命令列習慣，相對於執行時的工作目錄；設定區的 LOG_FILENAME
     # 則相對於 tools/，和 RULES_JSON 一致。
@@ -1485,30 +1995,78 @@ def main():
             print("（那是一個目錄，不是檔案）", file=sys.stderr)
         return 1
 
-    with open(log_path, "r", encoding="utf-8", errors="replace") as handle:
+    # utf-8-sig：log 由 Windows 上的工具產生，而那邊的編輯器會在檔頭寫一個 BOM。
+    # 用 utf-8 讀的話那三個位元組會變成第一行開頭的一個看不見的字元，症狀是
+    # 「第一行就是比對不到」，而肉眼看那一行完全正常。沒有 BOM 時行為與 utf-8
+    # 相同。pps_log_utils 讀檔用的也是這一個，兩邊一致。
+    with open(log_path, "r", encoding="utf-8-sig", errors="replace") as handle:
         log_text = handle.read()
 
     if not log_text.strip():
         print("log 是空的：%s" % log_path, file=sys.stderr)
         return 1
 
-    prompt = build_prompt(log_text)
+    # 切段 → 挑段落 → 載那一段的案例清單。
+    doc = split_log(log_text, path=log_path)
+    section, why = pick_section(doc, args.phase or "")
+    phase = PHASE_BY_SECTION[section]
+
+    sent_text, first, last = section_lines(doc, section)
+    SECTION, SECTION_WHY, SECTION_RANGE = section, why, (first, last)
+
+    if not first:
+        # present 但一行都沒有：結束標記就落在它的第一行，而那一行屬於下一段。
+        print("%s 段一行都沒有，沒有東西可以判定 —— 它的結束標記就落在第一行。"
+              % section, file=sys.stderr)
+        print("（--phase 可以指定別的段）", file=sys.stderr)
+        return 1
+
+    load_rules(rules_path, phase)
+
+    # 送進 prompt 的是哪些行：
+    #
+    #   main      **整份** log。額外資訊的規則可能指到 front_info 的欄位
+    #             （Device Name、SHA 之類），只送 main 的話那些一條都取不到。
+    #             判定的範圍靠 prompt 裡那一句，加上程式端的
+    #             _check_evidence_in_section() 守。
+    #   pre／post 只送那一段。那兩頁上沒有額外資訊規則，所以沒有「規則指到別
+    #             一段」的問題，而送整份只是讓 prompt 大十倍。
+    if phase:
+        check_first, check_last = 0, 0
+    else:
+        sent_text = log_text
+        check_first, check_last = first, last
+
+    prompt = build_prompt(sent_text, name=section, first=first, last=last)
     provider, url, share_code = ai_utils.split_connection(AI_CONNECTION)
 
     # 這幾行走 stderr，stdout 就只有 JSON。
     print("log      : %s（%d 字元）" % (log_path, len(log_text)), file=sys.stderr)
+    print_sections(doc, section, why)
     print("端點     : %s" % url, file=sys.stderr)
     print("shareCode: %d 字元" % len(share_code), file=sys.stderr)
-    print("prompt   : %d 字元" % len(prompt), file=sys.stderr)
+    print("prompt   : %d 字元（送進去的是 %s）"
+          % (len(prompt),
+             "%s 段的第 %d - %d 行" % (section, first, last) if phase
+             else "整份 log，判定限第 %d - %d 行" % (first, last)),
+          file=sys.stderr)
     print("規則來源 : %s" % RULES_SOURCE, file=sys.stderr)
     for rule in EXTRACT_RULES:
         print("規則     : %-6s %-7s 條件 %d 條，可回 %s"
               % (rule["ident"], rule["item"], len(rule["conds"]),
                  "/".join(allowed_conds(rule))), file=sys.stderr)
-    print("案例     : %d 個（%s）%s"
+    print("案例     : %d 個（%s）%s%s"
           % (len(CASE_TABLE), "、".join(sorted(CASE_TABLE)),
+             "，來自 phase_cases.%s" % phase if phase else "，來自 cases",
              "，只回一筆（清單順序＝優先順序）" if SINGLE_VERDICT else "，符合幾個回幾筆"),
           file=sys.stderr)
+
+    if args.dry_run:
+        # prompt 走 stdout，上面那些診斷走 stderr，所以 > 出來的就只有 prompt。
+        print(prompt)
+        print("", file=sys.stderr)
+        print("--dry-run：prompt 印在 stdout，沒有呼叫 AI。", file=sys.stderr)
+        return 0
 
     try:
         data = ai_utils.ask(
@@ -1518,7 +2076,7 @@ def main():
             timeout=AI_TIMEOUT_SECONDS,
             retries=AI_RETRIES,
             verify_ssl=AI_VERIFY_SSL,
-            parse=make_parser(log_text),
+            parse=make_parser(sent_text, check_first, check_last),
             reask=AI_REASK,
         )
     except ai_utils.AiError as exc:

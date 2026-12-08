@@ -74,6 +74,15 @@ NOTE_PARAGRAPH_JOIN = "\n"
 
 
 # --- 額外資訊：一條一行 ---------------------------------------------------
+# 哪幾個段落**本來就沒有**額外資訊，整區不出現（連「（沒有抓到…）」都不印）。
+#
+# 報告 JSON 的 section.name。Confluence 上的 Pre-process／Post-process 兩頁只有
+# 案例清單，沒有額外資訊表，所以判那兩段時「沒有抓到」不是結果，是設計 —— 印出
+# 來會讓看票的人以為規則收漏了，然後去翻一張不存在的表。
+#
+# 舊版（沒有 section 這個鍵）的報告不受影響：認不出段落就照原本的印。
+SECTIONS_WITHOUT_EXTRACTS = ("pre", "post")
+
 # 清單前面那一行標題。星號是 Confluence／Jira 的粗體標記。不想要就設成 ""。
 EXTRACT_LEAD = "*額外資訊*"
 # 每一條長什麼樣。可以用 {index}（從 1 開始）、{text}、{item}、{value}。
@@ -194,8 +203,11 @@ def note_lines(notes):
     return ([NOTE_LEAD] if NOTE_LEAD else []) + out
 
 
-def extract_lines(extracts):
-    """關鍵訊息，一條一行。"""
+def extract_lines(extracts, section=""):
+    """關鍵訊息，一條一行。section 是這份報告判的是哪一段。"""
+    if not extracts and section in SECTIONS_WITHOUT_EXTRACTS:
+        return []
+
     items = []
     for row in extracts:
         text = clean(row.get("text"))
@@ -251,6 +263,14 @@ def verdict_lines(verdict):
     return out
 
 
+def _section_name(report):
+    """報告判的是哪一段。舊版的報告沒有這個鍵，回空字串。"""
+    section = report.get("section")
+    if not isinstance(section, dict):
+        return ""
+    return clean(section.get("name"))
+
+
 def build_paragraphs(report):
     """組出一到多區。回的是字串陣列，每個元素是一區。"""
     log_name = os.path.basename(clean(report.get("log"))) or UNKNOWN_LOG_NAME
@@ -266,7 +286,7 @@ def build_paragraphs(report):
 
     groups = [
         head + note_lines(report.get("notes") or []),
-        extract_lines(report.get("extracts") or []),
+        extract_lines(report.get("extracts") or [], _section_name(report)),
         verdict_lines(report.get("verdict") or []),
         [CLOSING] if CLOSING else [],
     ]
