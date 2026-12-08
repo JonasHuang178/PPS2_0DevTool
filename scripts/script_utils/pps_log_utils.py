@@ -89,7 +89,7 @@ __all__ = ["SCHEMA_VERSION", "SECTION_ORDER", "SECTIONS", "FIELD_PATHS",
 #   1  只有 info（鍵 : 值 的扁平結果）
 #   2  加上 sections（五段切割）與 truncated_at
 #   3  加上 test_result（post 末尾結果區塊的判定與執行時間）
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 
 # ---------------------------------------------------------------------------
@@ -628,16 +628,6 @@ SECTIONS = {
         "result":       "result",
     }),
     "git info - pattern": ("git_pattern", {
-        "name":   "name",
-        "branch": "branch",
-        "sha":    "sha",
-    }),
-    "git info - common lib c": ("git_common_lib_c", {
-        "name":   "name",
-        "branch": "branch",
-        "sha":    "sha",
-    }),
-    "git info - common lib cpp": ("git_common_lib_cpp", {
         "name":   "name",
         "branch": "branch",
         "sha":    "sha",

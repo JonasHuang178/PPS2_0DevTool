@@ -198,8 +198,6 @@ void LogInfo::applyInfo(const QJsonObject &info)
     const QJsonObject log          = info.value(QString("log")).toObject();
     const QJsonObject device       = info.value(QString("device")).toObject();
     const QJsonObject gitPattern   = info.value(QString("git_pattern")).toObject();
-    const QJsonObject gitLibC      = info.value(QString("git_common_lib_c")).toObject();
-    const QJsonObject gitLibCpp    = info.value(QString("git_common_lib_cpp")).toObject();
 
     struct Pair
     {
@@ -223,12 +221,6 @@ void LogInfo::applyInfo(const QJsonObject &info)
         { &gitPattern, "name",          m_widgets.gitPatternNameEdit },
         { &gitPattern, "branch",        m_widgets.gitPatternBranchEdit },
         { &gitPattern, "sha",           m_widgets.gitPatternShaEdit },
-        { &gitLibC,    "name",          m_widgets.gitCommonLibCNameEdit },
-        { &gitLibC,    "branch",        m_widgets.gitCommonLibCBranchEdit },
-        { &gitLibC,    "sha",           m_widgets.gitCommonLibCShaEdit },
-        { &gitLibCpp,  "name",          m_widgets.gitCommonLibCppNameEdit },
-        { &gitLibCpp,  "branch",        m_widgets.gitCommonLibCppBranchEdit },
-        { &gitLibCpp,  "sha",           m_widgets.gitCommonLibCppShaEdit }
     };
 
     for (unsigned i = 0; i < sizeof(pairs) / sizeof(pairs[0]); ++i) {
@@ -299,12 +291,6 @@ void LogInfo::clearInfoFields()
         m_widgets.gitPatternNameEdit,
         m_widgets.gitPatternBranchEdit,
         m_widgets.gitPatternShaEdit,
-        m_widgets.gitCommonLibCNameEdit,
-        m_widgets.gitCommonLibCBranchEdit,
-        m_widgets.gitCommonLibCShaEdit,
-        m_widgets.gitCommonLibCppNameEdit,
-        m_widgets.gitCommonLibCppBranchEdit,
-        m_widgets.gitCommonLibCppShaEdit
     };
 
     for (unsigned i = 0; i < sizeof(edits) / sizeof(edits[0]); ++i) {

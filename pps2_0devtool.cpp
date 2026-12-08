@@ -175,12 +175,6 @@ void PPS2_0DevTool::UI_SetupSignal()
         widgets.gitPatternNameEdit        = ui->liGitPatternNameLineEdit;
         widgets.gitPatternBranchEdit      = ui->liGitPatternBranchLineEdit;
         widgets.gitPatternShaEdit         = ui->liGitPatternShaLineEdit;
-        widgets.gitCommonLibCNameEdit     = ui->liGitCommonLibCNameLineEdit;
-        widgets.gitCommonLibCBranchEdit   = ui->liGitCommonLibCBranchLineEdit;
-        widgets.gitCommonLibCShaEdit      = ui->liGitCommonLibCShaLineEdit;
-        widgets.gitCommonLibCppNameEdit   = ui->liGitCommonLibCppNameLineEdit;
-        widgets.gitCommonLibCppBranchEdit = ui->liGitCommonLibCppBranchLineEdit;
-        widgets.gitCommonLibCppShaEdit    = ui->liGitCommonLibCppShaLineEdit;
         m_logInfo->attachWidgets(widgets);
 
         connect(this, SIGNAL(sourcePathChanged(QString,QString)),

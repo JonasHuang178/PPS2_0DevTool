@@ -119,9 +119,7 @@ echo '{"request_version":"2.0.0","action":"parse_log","source_path":"",
       "device":             {"name": "…", "capacity": "…", "version": "…",
                              "minor": "…", "model_number": "…",
                              "serial_number": "…", "chip_id": "…"},
-      "git_pattern":        {"name": "…", "branch": "…", "sha": "…"},
-      "git_common_lib_c":   {"name": "…", "branch": "…", "sha": "…"},
-      "git_common_lib_cpp": {"name": "…", "branch": "…", "sha": "…"}
+      "git_pattern":        {"name": "…", "branch": "…", "sha": "…"}
     }
   }
 }
@@ -141,6 +139,7 @@ log 上出現。
 | 2 | 加上 `sections` 與 `truncated_at` |
 | 3 | 加上 `test_result` |
 | 4 | `info.device` 加上 `minor` |
+| 5 | 移除 `info.git_common_lib_c` 與 `info.git_common_lib_cpp`（新版 log 沒有這兩組） |
 
 **找到 0 個欄位是 `PASS` 而不是 `FAIL`** —— 那代表「這份 log 不是這個版面」，
 而腳本分不出它與「這份 log 壞了」的差別。回 FAIL 會讓使用者在前者看到一個

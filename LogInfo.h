@@ -51,12 +51,6 @@ struct LogInfoWidgets
     QLineEdit  *gitPatternNameEdit;
     QLineEdit  *gitPatternBranchEdit;
     QLineEdit  *gitPatternShaEdit;
-    QLineEdit  *gitCommonLibCNameEdit;
-    QLineEdit  *gitCommonLibCBranchEdit;
-    QLineEdit  *gitCommonLibCShaEdit;
-    QLineEdit  *gitCommonLibCppNameEdit;
-    QLineEdit  *gitCommonLibCppBranchEdit;
-    QLineEdit  *gitCommonLibCppShaEdit;
 
     LogInfoWidgets()
         : sourceView(Q_NULLPTR)
@@ -76,13 +70,7 @@ struct LogInfoWidgets
         , gitTabWidget(Q_NULLPTR)
         , gitPatternNameEdit(Q_NULLPTR)
         , gitPatternBranchEdit(Q_NULLPTR)
-        , gitPatternShaEdit(Q_NULLPTR)
-        , gitCommonLibCNameEdit(Q_NULLPTR)
-        , gitCommonLibCBranchEdit(Q_NULLPTR)
-        , gitCommonLibCShaEdit(Q_NULLPTR)
-        , gitCommonLibCppNameEdit(Q_NULLPTR)
-        , gitCommonLibCppBranchEdit(Q_NULLPTR)
-        , gitCommonLibCppShaEdit(Q_NULLPTR) {}
+        , gitPatternShaEdit(Q_NULLPTR) {}
 };
 
 // Log Info 功能。
