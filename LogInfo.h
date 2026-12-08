@@ -41,6 +41,7 @@ struct LogInfoWidgets
     QLineEdit *deviceNameEdit;
     QLineEdit *deviceCapacityEdit;
     QLineEdit *deviceVersionEdit;
+    QLineEdit *deviceMinorEdit;
     QLineEdit *deviceModelNumberEdit;
     QLineEdit *deviceSerialNumberEdit;
     QLineEdit *deviceChipIdEdit;
@@ -68,6 +69,7 @@ struct LogInfoWidgets
         , deviceNameEdit(Q_NULLPTR)
         , deviceCapacityEdit(Q_NULLPTR)
         , deviceVersionEdit(Q_NULLPTR)
+        , deviceMinorEdit(Q_NULLPTR)
         , deviceModelNumberEdit(Q_NULLPTR)
         , deviceSerialNumberEdit(Q_NULLPTR)
         , deviceChipIdEdit(Q_NULLPTR)

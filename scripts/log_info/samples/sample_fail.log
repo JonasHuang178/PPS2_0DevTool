@@ -10,12 +10,13 @@ Execute Time    : 2026/11/19 09:11:46
 Result          : FAIL
 
 [Device Info]
-Device Name     : PS5021-E21T
+DeviceName      : 0xE21T
 Capacity        : 512 GB
 Version         : EDFM10.3
-Model Number    : SSD-E21T-512G
-Serial Number   : FEDCBA9876543210
-Chip ID         : 0x98 0x3C 0x98 0xB3
+Minor           : 000057
+ModelNumber     : SSD-E21T-512G
+SerialNumber    : FEDCBA9876543210
+Chip ID         : 98 3C 98 B3 00 00 00 00
 
 [Git Info - Pattern]
 Name            : pps2_pattern

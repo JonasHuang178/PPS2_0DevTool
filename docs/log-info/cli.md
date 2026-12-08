@@ -117,8 +117,8 @@ echo '{"request_version":"2.0.0","action":"parse_log","source_path":"",
       "pattern":            {"author": "…", "version": "…"},
       "log":                {"execute_time": "…", "result": "…"},
       "device":             {"name": "…", "capacity": "…", "version": "…",
-                             "model_number": "…", "serial_number": "…",
-                             "chip_id": "…"},
+                             "minor": "…", "model_number": "…",
+                             "serial_number": "…", "chip_id": "…"},
       "git_pattern":        {"name": "…", "branch": "…", "sha": "…"},
       "git_common_lib_c":   {"name": "…", "branch": "…", "sha": "…"},
       "git_common_lib_cpp": {"name": "…", "branch": "…", "sha": "…"}
@@ -140,6 +140,7 @@ log 上出現。
 | 1 | 只有 `info` |
 | 2 | 加上 `sections` 與 `truncated_at` |
 | 3 | 加上 `test_result` |
+| 4 | `info.device` 加上 `minor` |
 
 **找到 0 個欄位是 `PASS` 而不是 `FAIL`** —— 那代表「這份 log 不是這個版面」，
 而腳本分不出它與「這份 log 壞了」的差別。回 FAIL 會讓使用者在前者看到一個
@@ -335,6 +336,52 @@ SECTION_RULES = (
 
 **log 在中途斷掉不是錯誤**，回應仍然是 `PASS`：那代表那次執行沒跑完，而那正是
 使用者要看的資訊。`message` 會附上「log 在 main 中斷」。
+
+### 欄位怎麼取值
+
+畫面上每一欄一條規則，寫在 `FIELD_RULES`：
+
+```python
+#  區段          群組      欄位             取值
+("front_info", "device", "name",     prefix_value("DeviceName")),
+("front_info", "device", "chip_id",  prefix_value("Chip ID")),
+```
+
+每一條都**限定到一個區段**。對整份檔案掃的話，執行紀錄那幾百行裡任何一行只要
+長得像就會被取走，而那種取錯沒有症狀 —— 畫面上是一個看起來正常的值。
+
+`prefix_value("Chip ID")` 的意思是「行首是 `Chip ID`，接著冒號，取冒號後面的
+全部」。比對時：
+
+- **不分大小寫**（大小寫在這裡不帶意義，而比對失敗是靜默的）
+- 鍵裡的空白放寬成「零或多個空白」，所以 `Chip ID` 也認得 `ChipID` 與
+  `Chip  ID` —— 同一份 log 裡 `Chip ID` 有空格、`ModelNumber` 沒有，那是排版
+  習慣不是語意
+- **半形 `:` 與全形 `：` 都收**。只認一個而猜錯的症狀是「這一欄永遠空白」，
+  沒有任何錯誤訊息；兩個都收沒有代價，因為鍵本身還是要在行首一字不差地對上
+- 值取冒號後面**整段**並去掉前後空白，所以值裡含冒號（`09:11:46`）沒問題
+
+同一段裡多行都對上時取**第一行**，並留一筆 debug 紀錄。取第一行而不是最後
+一行：這些欄位在檔頭區，重複出現比較可能是後面又提了一次，不是更正。
+
+目前進表的是 **Device Info 的 7 欄**（都在 `front_info`）：
+
+| 欄位 | 行首的鍵 |
+|---|---|
+| Name | `DeviceName` |
+| Capacity | `Capacity` |
+| Version | `Version` |
+| Minor | `Minor` |
+| Model Number | `ModelNumber` |
+| Serial Number | `SerialNumber` |
+| Chip ID | `Chip ID` |
+
+其餘 12 欄（Pattern Info / Log Info / Git Info）**規則尚未定案**，暫時沿用舊的
+「子段落標頭 + 鍵值行」猜測表，對整份檔案取值。規則一組一組進來，進來的那一組
+就從舊表搬到 `FIELD_RULES`。
+
+兩條路並存而不是等規則湊齊再一次換掉：中途全換掉的話畫面會只剩幾個有值的
+欄位，看不出哪一欄是「規則還沒給」、哪一欄是「規則給錯了」。
 
 ### `test_result`
 

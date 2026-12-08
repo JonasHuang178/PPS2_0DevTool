@@ -10,12 +10,13 @@ Execute Time    : 2026/11/19 19:37:18
 Result          : PASS
 
 [Device Info]
-Device Name     : PS5027-E27T
+DeviceName      : 0xE27T
 Capacity        : 1024 GB
 Version         : EDFMB0.1
-Model Number    : SSD-E27T-1TB
-Serial Number   : 0123456789ABCDEF
-Chip ID         : 0x98 0x3C 0x98 0xB3 0x76 0xD7
+Minor           : 000102
+ModelNumber     : SSD-E27T-1TB
+SerialNumber    : 0123456789ABCDEF
+Chip ID         : 98 3C 98 B3 76 D7 08 04
 
 [Git Info - Pattern]
 Name            : pps2_pattern

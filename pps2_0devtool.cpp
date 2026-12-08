@@ -167,6 +167,7 @@ void PPS2_0DevTool::UI_SetupSignal()
         widgets.deviceNameEdit            = ui->liDeviceNameLineEdit;
         widgets.deviceCapacityEdit        = ui->liDeviceCapacityLineEdit;
         widgets.deviceVersionEdit         = ui->liDeviceVersionLineEdit;
+        widgets.deviceMinorEdit           = ui->liDeviceMinorLineEdit;
         widgets.deviceModelNumberEdit     = ui->liDeviceModelNumberLineEdit;
         widgets.deviceSerialNumberEdit    = ui->liDeviceSerialNumberLineEdit;
         widgets.deviceChipIdEdit          = ui->liDeviceChipIdLineEdit;

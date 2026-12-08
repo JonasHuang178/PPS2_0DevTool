@@ -89,7 +89,7 @@ __all__ = ["SCHEMA_VERSION", "SECTION_ORDER", "SECTIONS", "FIELD_PATHS",
 #   1  只有 info（鍵 : 值 的扁平結果）
 #   2  加上 sections（五段切割）與 truncated_at
 #   3  加上 test_result（post 末尾結果區塊的判定與執行時間）
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 
 # ---------------------------------------------------------------------------
@@ -508,7 +508,107 @@ def parse_test_result(sections):
 
 
 # ---------------------------------------------------------------------------
-# 欄位（暫定）
+# 欄位規則表
+# ---------------------------------------------------------------------------
+#
+# 畫面上每一欄一條規則，而不是一張「鍵 → 欄位」的對照表：這份 log 的欄位
+# 分散在不同區段，取值方式也各不相同（有的是整行只有鍵值、有的要從一串字裡
+# 挖出來），共用一張對照表的話每多一種取法就得把表的形狀改一次。
+#
+# 一條規則由四格構成：
+#
+#   (區段, 群組鍵, 欄位鍵, 取值用的 matcher)
+#
+# 區段限定到 front_info / pre / main / post / back_info 其中一個 —— 對整份
+# 檔案掃的話，執行紀錄那幾百行裡任何一行只要長得像就會被取走，而那種取錯
+# 沒有症狀（畫面上是一個看起來正常的值）。
+#
+# matcher 收一行的文字，回傳取到的值，或 None 表示這一行不是它要的。
+# 新增一種取法就新增一個 matcher 工廠，表的形狀不動。
+
+# 鍵與值之間的分隔符號：半形與全形冒號都收。
+#
+# 兩個都收而不是只收一個：log 由別的程式產生，而規則是用中文輸入法打字
+# 傳過來的 —— 原文到底是哪一個冒號無法從文字確認。只認一個而猜錯的症狀是
+# 「這一欄永遠空白」，沒有任何錯誤訊息；兩個都收則沒有任何代價，因為鍵
+# 本身還是要在行首一字不差地對上。
+_SEPARATOR_CLASS = "[:\uff1a]"
+
+
+def prefix_value(key):
+    """做一個 matcher：行首是 `key`，接著冒號，取冒號後面的全部。
+
+    鍵裡的空白比對時放寬成「零或多個空白」：同一份 log 裡 `Chip ID` 與
+    `ModelNumber` 一個有空格一個沒有，而那是產生 log 的程式的排版習慣，
+    不是語意。`Chip ID` 這條規則因此也認得 `ChipID` 與 `Chip  ID`。
+
+    大小寫不分，因為大小寫在這裡從來不帶意義，而比對失敗是靜默的。
+    """
+    pattern = re.compile(
+        r"^\s*" + r"\s*".join(re.escape(part) for part in key.split())
+        + r"\s*" + _SEPARATOR_CLASS + r"\s*(?P<value>.*?)\s*$",
+        re.IGNORECASE)
+
+    def match(line):
+        hit = pattern.match(line)
+        return hit.group("value") if hit else None
+
+    # 讓規則表印得出來在找什麼 —— debug 時這比看 regex 快。
+    match.describe = "行首 %s%s 之後" % (key, "：")
+    return match
+
+
+FIELD_RULES = (
+    # 區段          群組      欄位             取值
+    ("front_info", "device", "name",          prefix_value("DeviceName")),
+    ("front_info", "device", "capacity",      prefix_value("Capacity")),
+    ("front_info", "device", "version",       prefix_value("Version")),
+    ("front_info", "device", "model_number",  prefix_value("ModelNumber")),
+    ("front_info", "device", "serial_number", prefix_value("SerialNumber")),
+    ("front_info", "device", "chip_id",       prefix_value("Chip ID")),
+    ("front_info", "device", "minor",         prefix_value("Minor")),
+)
+
+
+def parse_rule_fields(sections):
+    """照 FIELD_RULES 取值，回傳 (部分的結果結構, 找到的欄位數)。
+
+    回傳的結構只含規則表涵蓋的群組與欄位 —— 其餘欄位還在舊的猜測表那邊，
+    由呼叫端合併。
+
+    同一段裡有多行都對上時取**第一行**，並留一筆 debug。取第一行而不是
+    最後一行：這些欄位在 front_info 的檔頭區，而重複出現比較可能是後面的
+    執行紀錄又提了一次，不是更正。真的撞到時 debug 那一行是唯一的線索。
+    """
+    info = {}
+    found = 0
+
+    for section_name, group, field, matcher in FIELD_RULES:
+        info.setdefault(group, {}).setdefault(field, "")
+
+        section = sections.get(section_name)
+        if section is None or not section.present or not section.lines:
+            continue
+
+        hits = 0
+        for line in section.lines:
+            value = matcher(line)
+            if value is None:
+                continue
+            hits += 1
+            if hits == 1:
+                info[group][field] = value
+                found += 1
+
+        if hits > 1:
+            logger.debug("%s.%s 在 %s 有 %d 行對上，取第一行",
+                         group, field, section_name, hits)
+
+    return info, found
+
+
+# ---------------------------------------------------------------------------
+# 欄位（其餘欄位，暫定）
 # ---------------------------------------------------------------------------
 #
 # ⚠ 這張表與底下的 parse_fields() 是**暫定**的：欄位怎麼對應到 front_info 與
@@ -526,14 +626,6 @@ SECTIONS = {
     "log info": ("log", {
         "execute time": "execute_time",
         "result":       "result",
-    }),
-    "device info": ("device", {
-        "device name":   "name",
-        "capacity":      "capacity",
-        "version":       "version",
-        "model number":  "model_number",
-        "serial number": "serial_number",
-        "chip id":       "chip_id",
     }),
     "git info - pattern": ("git_pattern", {
         "name":   "name",
@@ -566,9 +658,17 @@ def FIELD_PATHS():
     改了 SECTIONS 卻漏改另一份的症狀是「某一欄永遠不會被處理」。
     """
     paths = []
+    seen = set()
+    # 兩張表都走：device 已經在 FIELD_RULES，其餘欄位還在 SECTIONS。
+    for section_name, group, field, _matcher in FIELD_RULES:
+        if (group, field) not in seen:
+            seen.add((group, field))
+            paths.append((group, field))
     for group, fields in SECTIONS.values():
         for field in fields.values():
-            paths.append((group, field))
+            if (group, field) not in seen:
+                seen.add((group, field))
+                paths.append((group, field))
     return paths
 
 
@@ -589,8 +689,8 @@ def empty_info():
     不會在測試用的那幾份上出現。
     """
     info = {}
-    for group, fields in SECTIONS.values():
-        info[group] = dict((key, "") for key in fields.values())
+    for group, field in FIELD_PATHS():
+        info.setdefault(group, {})[field] = ""
     return info
 
 
@@ -647,8 +747,18 @@ def parse_text(text, path="", include_lines=False):
     """解析 log 的內容，回傳可直接序列化成 JSON 的 dict。"""
     sections = split_sections(text)
 
-    # 欄位目前對整份檔案取值（規則未定案，見檔案頂端）。
+    # 欄位分兩條路：有規則的照 FIELD_RULES 在指定區段取值，還沒有規則的
+    # 暫時沿用舊的猜測表（對整份檔案掃）。規則一組一組進來，進來的那一組
+    # 就從舊表搬到新表。
+    #
+    # 兩條路並存而不是等規則湊齊再一次換掉：中途全換掉的話畫面會剩幾個
+    # 有值的欄位，看不出哪一欄是「規則還沒給」哪一欄是「規則給錯了」。
     info, found = parse_fields(text)
+
+    rule_info, rule_found = parse_rule_fields(sections)
+    for group, fields in rule_info.items():
+        info.setdefault(group, {}).update(fields)
+    found += rule_found
 
     return {
         "schema_version": SCHEMA_VERSION,

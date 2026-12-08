@@ -12,7 +12,7 @@
 | **Log list**（左） | 來源路徑該層的 `.log` 檔案清單；右下角 Export JSON 與 Export Jira Report |
 | **Pattern Info** | Author、Version |
 | **Log Info** | Execute Time、Result |
-| **Device Info** | Device Name、Capacity、Version、Model Number、Serial Number、Chip ID |
+| **Device Info** | Device Name、Capacity、Version、Minor、Model Number、Serial Number、Chip ID |
 | **Git Info** | Pattern / Common lib C / Common lib CPP 三個分頁，各有 Name、Branch、SHA |
 
 右側所有欄位都是唯讀的顯示欄位。**在左邊清單點選一份 log，右側就填上那一份
@@ -34,12 +34,13 @@ Execute Time    : 2026-12-05 14:32:07
 Result          : PASS
 
 [Device Info]
-Device Name     : PS5027-E27T
+DeviceName      : 0xE27T
 Capacity        : 1024 GB
 Version         : EDFMB0.1
-Model Number    : SSD-E27T-1TB
-Serial Number   : 0123456789ABCDEF
-Chip ID         : 0x98 0x3C 0x98 0xB3 0x76 0xD7
+Minor           : 000102
+ModelNumber     : SSD-E27T-1TB
+SerialNumber    : 0123456789ABCDEF
+Chip ID         : 98 3C 98 B3 76 D7 08 04
 
 [Git Info - Pattern]
 Name            : pps2_pattern
