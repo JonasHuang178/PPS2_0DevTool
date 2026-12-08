@@ -58,14 +58,19 @@ log 的結構
 不需要回頭找，整份檔案掃一遍就夠。
 
 ---------------------------------------------------------------------------
-尚未實作的部分
+欄位的取值規則
 ---------------------------------------------------------------------------
 
-front_info / back_info 裡的欄位（畫面上那 19 格）要怎麼對應，規則尚未定案。
-目前的 SECTIONS 是**暫定**的，而且是對**整份檔案**取值，還沒有綁到 front_info
-與 back_info 上 —— 規則定了之後，取值會縮到那兩段裡，這張表也會跟著改。
+三種形狀，各有一張表或一個函式：
 
-各段的 PASS / FAIL 判定規則也尚未定案，所以這一版不產生任何 result 欄位。
+  FIELD_RULES      一欄一行：在某一段找「行首是某個鍵 + 冒號」的那一行。
+                   Device Info 的 7 欄。
+  LINE_RULES       一行餵多欄：同一行一次填完。Git 的版本字串。
+  由 test_result   判定、執行時間、Pattern Name，以及 Author / Version ——
+  推導或另解一行   它們都在 post 的結果區塊附近，而且彼此相關。
+
+尚未定案的只剩各段自己的 PASS / FAIL 判定（整次執行的判定已經有了，來自
+post 結果區塊的 [Test Pass ] / [Test Fail ]）。
 """
 
 import collections
@@ -89,7 +94,7 @@ __all__ = ["SCHEMA_VERSION", "SECTION_ORDER", "SECTIONS", "FIELD_PATHS",
 #   1  只有 info（鍵 : 值 的扁平結果）
 #   2  加上 sections（五段切割）與 truncated_at
 #   3  加上 test_result（post 末尾結果區塊的判定與執行時間）
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 
 
 # ---------------------------------------------------------------------------
@@ -720,6 +725,72 @@ PATTERN_FIELDS_FROM_TEST_RESULT = (
 )
 
 
+# Pattern Info 的 Author / Version：post 裡的
+#
+#     PPS2_E27T_RDT-PPS2_E27T_RDT - Author : Jonas, Version : v1.1.0(g3f9a1c7d)
+#
+# 前面那一段是 pattern 名稱重複兩次。靠 `- Author` 這個**字面**切開，而不是
+# 靠「第幾個連字號」：pattern 名稱裡本來就可能有連字號（PPS2-E27T-RDT），
+# 數連字號會在那種名稱上切錯，而切錯之後 author 看起來仍然像一個正常的值。
+#
+# 括號裡的 SHA 前面同樣有一個 g（和版本字串那一行一致）。
+PATTERN_AUTHOR_RE = re.compile(
+    r"^\s*(?P<prefix>.*?)\s*-\s*Author\s*" + _SEPARATOR_CLASS + r"\s*"
+    r"(?P<author>[^,]+?)\s*,\s*"
+    r"Version\s*" + _SEPARATOR_CLASS + r"\s*"
+    r"(?P<version>[^()]+?)\s*"
+    r"\(\s*g(?P<sha>[0-9a-fA-F]+)\s*\)",
+    re.IGNORECASE)
+
+
+def parse_pattern_author(sections, test_result):
+    """從 post 取出 Pattern Info 的 Author / Version 與 pattern 的 SHA。
+
+    回傳 info["pattern"] 的部分欄位與找到的數量。
+
+    有多行對上時，**優先取開頭含有已知 pattern 名稱的那一行**（名稱來自
+    結果區塊判定下一行）。名稱是用來挑對的那一行，不是用來判定這一行算不算
+    —— 寫成硬條件的話，Pattern Name 那一行格式一變，Author 與 Version 會跟著
+    一起消失，而畫面上看起來只是「這份 log 沒有這兩欄」。
+
+    sha 只記錄不顯示。
+    """
+    fields = {"author": "", "version": "", "sha": ""}
+    found = 0
+
+    post = sections.get("post")
+    if post is None or not post.present or not post.lines:
+        return fields, found
+
+    name = test_result.get("pattern_name", "")
+    hits = []
+    for line in post.lines:
+        hit = PATTERN_AUTHOR_RE.match(_message_of(line))
+        if hit:
+            hits.append(hit)
+
+    if not hits:
+        return fields, found
+
+    chosen = hits[0]
+    if name:
+        matched = [hit for hit in hits if name in hit.group("prefix")]
+        if matched:
+            chosen = matched[0]
+        else:
+            logger.debug("Author 那一行的開頭 %r 不含 pattern 名稱 %r",
+                         chosen.group("prefix"), name)
+    if len(hits) > 1:
+        logger.debug("post 有 %d 行對上 Author / Version 的格式，取一行",
+                     len(hits))
+
+    fields["author"] = chosen.group("author")
+    fields["version"] = chosen.group("version")
+    fields["sha"] = chosen.group("sha")
+    found = sum(1 for value in fields.values() if value)
+    return fields, found
+
+
 def pattern_fields_from_result(result):
     """把 test_result 裡的 Pattern Name 轉成 info["pattern"] 的欄位。
 
@@ -757,8 +828,8 @@ def log_fields_from_result(result):
 def parse_rule_fields(sections):
     """照 FIELD_RULES 取值，回傳 (部分的結果結構, 找到的欄位數)。
 
-    回傳的結構只含規則表涵蓋的群組與欄位 —— 其餘欄位還在舊的猜測表那邊，
-    由呼叫端合併。
+    回傳的結構只含這張表涵蓋的群組與欄位 —— 其餘欄位由別的規則填，
+    呼叫端合併。
 
     同一段裡有多行都對上時取**第一行**，並留一筆 debug。取第一行而不是
     最後一行：這些欄位在 front_info 的檔頭區，而重複出現比較可能是後面的
@@ -832,12 +903,9 @@ def parse_rule_fields(sections):
 #
 # 形狀：log 的段落名稱 → (結果中的群組鍵, {log 的鍵: 結果中的欄位鍵})
 
-SECTIONS = {
-    "pattern info": ("pattern", {
-        "author":  "author",
-        "version": "version",
-    }),
-}
+# 所有欄位現在都有規則了，這張表因此是空的。留著空表而不是連機制一起刪：
+# 下一個「整行只有 [標頭]、底下是鍵值行」的 log 版面若出現，填這張表就能用。
+SECTIONS = {}
 
 # 子段落標頭：整行只有 [ ... ]。
 _SUBSECTION_RE = re.compile(r"^\s*\[([^\]]+)\]\s*$")
@@ -859,6 +927,9 @@ def FIELD_PATHS():
         seen.add(("log", field))
         paths.append(("log", field))
     for field, _source in PATTERN_FIELDS_FROM_TEST_RESULT:
+        seen.add(("pattern", field))
+        paths.append(("pattern", field))
+    for field in ("author", "version", "sha"):
         seen.add(("pattern", field))
         paths.append(("pattern", field))
     # 兩張表都走：device 已經在 FIELD_RULES，其餘欄位還在 SECTIONS。
@@ -975,6 +1046,10 @@ def parse_text(text, path="", include_lines=False):
     pattern_fields, pattern_found = pattern_fields_from_result(test_result)
     info.setdefault("pattern", {}).update(pattern_fields)
     found += pattern_found
+
+    author_fields, author_found = parse_pattern_author(sections, test_result)
+    info.setdefault("pattern", {}).update(author_fields)
+    found += author_found
 
     return {
         "schema_version": SCHEMA_VERSION,

@@ -45,3 +45,4 @@
 | `v2.8.1` | 2026-12-08 | Git Info 的 Name 改成顯示 category；`Version :` 後面那個定值移到 `component`（只記錄） |
 | `v2.9.0` | 2026-12-08 | Git Info 的 Name 不再取版本字串的 category（來源待定，畫面留空）；category 與 component 都只記錄 |
 | `v2.10.0` | 2026-12-08 | Git Info 那一欄改名為 Category 並顯示 category；新增 Pattern Name（判定下一行，只記錄到 JSON） |
+| `v2.11.0` | 2026-12-08 | Pattern Info 的 Author / Version 改從 `post` 取值，並記錄 pattern 的 SHA；舊的猜測表（`SECTIONS`）清空 |

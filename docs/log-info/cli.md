@@ -98,7 +98,7 @@ echo '{"request_version":"2.0.0","action":"parse_log","source_path":"",
 ```json
 {
   "result": "PASS",
-  "message": "找到 19 個欄位",
+  "message": "找到 20 個欄位；Test Fail，執行 00:01:45",
   "detail": "log：…/sample_pass.log",
   "data": {
     "schema_version": 3,
@@ -114,7 +114,7 @@ echo '{"request_version":"2.0.0","action":"parse_log","source_path":"",
       "duration":         "00:01:45"
     },
     "info": {
-      "pattern":            {"author": "…", "version": "…",
+      "pattern":            {"author": "…", "version": "…", "sha": "…",
                              "name": "…", "category": "…",
                              "name_line": "…"},
       "log":                {"execute_time": "…", "result": "…"},
@@ -148,6 +148,7 @@ log 上出現。
 | 8 | `git_pattern.name` 改成放 category；原本的定值移到 `component` |
 | 9 | `git_pattern.name` 不再由版本字串填值（來源待定）；`category` 鍵回來，與 `component` 並存 |
 | 10 | Git Info 那一欄改名為 **Category**（`git_pattern.name` 移除）；`info.pattern` 加上 Pattern Name 的三個鍵 |
+| 11 | `info.pattern` 的 `author` / `version` 改從 `post` 取值，並加上 `sha` |
 
 **找到 0 個欄位是 `PASS` 而不是 `FAIL`** —— 那代表「這份 log 不是這個版面」，
 而腳本分不出它與「這份 log 壞了」的差別。回 FAIL 會讓使用者在前者看到一個
@@ -226,7 +227,7 @@ scripts/log_info/samples/sample_truncated.log  43 行
   back_info   -          -                    0       -
 
   * log 在 main 中斷（沒找到它的結束標記）
-  找到 19 個欄位
+  找到 20 個欄位
 ```
 
 拿到一份新的 log、或懷疑邊界切錯時，第一件事就是跑這支看行號對不對；
@@ -383,12 +384,10 @@ SECTION_RULES = (
 | Serial Number | `SerialNumber` |
 | Chip ID | `Chip ID` |
 
-其餘 12 欄（Pattern Info / Log Info / Git Info）**規則尚未定案**，暫時沿用舊的
-「子段落標頭 + 鍵值行」猜測表，對整份檔案取值。規則一組一組進來，進來的那一組
-就從舊表搬到 `FIELD_RULES`。
+其餘欄位不是「行首鍵 + 冒號」這種形狀，各自有自己的取值方式，見底下幾節。
 
-兩條路並存而不是等規則湊齊再一次換掉：中途全換掉的話畫面會只剩幾個有值的
-欄位，看不出哪一欄是「規則還沒給」、哪一欄是「規則給錯了」。
+舊的「子段落標頭 + 鍵值行」猜測表（`SECTIONS`）已經空了 —— 所有欄位都有規則
+了。機制留著沒刪：下一份長成那樣的 log 版面若出現，填那張表就能用。
 
 #### Git Info 那三欄：post 的版本字串
 
@@ -456,6 +455,31 @@ Time : 2026/12/03 17:34:07 -> 2026/12/03 18:30:00
 格式整個對不上時 `category` 與 `name` 留空，但 **`name_line` 一定有原文**：
 對不上就不硬拆，拆錯的結果看起來像一個正常的名稱，而那沒有症狀。原文留著，
 格式改了才查得出來改成什麼。
+
+#### Pattern Info 的 Author / Version：post 的另一行
+
+```
+PPS2_E27T_RDT-PPS2_E27T_RDT - Author : Jonas, Version : v1.1.0(g3f9a1c7d)
+```
+
+| `info.pattern` 的鍵 | 內容 | 顯示 |
+|---|---|---|
+| `author` | `Author :` 到逗號之前（`Jonas`） | ✅ Author |
+| `version` | `Version :` 到左括號之前（`v1.1.0`） | ✅ Version |
+| `sha` | 括號裡 `g` 後面的十六進位（`3f9a1c7d`） | ❌ 只記錄 |
+
+開頭那一段是 pattern 名稱重複兩次。**靠 `- Author` 這個字面切開，不是靠「第幾
+個連字號」**：pattern 名稱裡本來就可能有連字號（`PPS2-E27T-RDT`），數連字號會
+在那種名稱上切錯，而切錯之後 `author` 看起來仍然像一個正常的值。
+
+有多行對上時，**優先取開頭含有已知 pattern 名稱的那一行**（名稱來自結果區塊
+判定下一行）。名稱是用來**挑**對的那一行，不是用來判定這一行算不算 —— 寫成硬
+條件的話，Pattern Name 那一行格式一變，Author 與 Version 會跟著一起消失，而
+畫面上看起來只是「這份 log 沒有這兩欄」。挑不到相符的就取第一行並留 debug。
+
+這一欄的 `sha` 與 `git_pattern.sha` 是**兩個不同的值**：這裡是 pattern 本身的
+commit，那裡是建置出來的 binary 的。兩個都記著，不合併 —— 哪天兩者不一致，
+正是要查的東西。
 
 #### Log Info 那兩欄：由 `test_result` 推導
 

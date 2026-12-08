@@ -39,20 +39,20 @@ Chip ID         : 98 3C 98 B3 76 D7 08 04
 那個 `[Device Info]` 標頭**不參與比對** —— 規則只看行首的鍵。標頭在 sample 裡
 純粹是給人看的。
 
-其餘 12 欄（Pattern Info / Log Info / Git Info）的規則**尚未定案**：
+其餘欄位的規則：
 
-| 欄位 | 現況 |
+| 欄位 | 取值方式 |
 |---|---|
-| Pattern Info 的 Author / Version | 已知**不在** `front_info`，區段待確認 |
+| Pattern Info 的 Author / Version | **已定案**：`post` 的 `…-… - Author : …, Version : …(g…)` |
 | Log Info 的 Execute Time / Result | **已定案**：Result 吃 post 結果區塊的 `[Test Pass ]` / `[Test Fail ]`，Execute Time 是 `Time : 開始 -> 結束` 相減的時長 |
 | Git Info 的 Category / Branch / SHA | **已定案**：`post` 區段裡 `Binary(…) Version : …` 那一行 |
 
-這 12 欄暫時沿用舊的「`[子段落]` 標頭 + `鍵 : 值`」猜測表，對整份檔案取值 ——
-那張表（`SECTIONS`）是**我照畫面的欄位名反推的，不是哪一支真實工具的輸出**。
-規則一組一組進來，進來的那一組就從 `SECTIONS` 搬到 `FIELD_RULES`。
+畫面上 14 欄的規則**都定案了**，細節見 [cli.md](cli.md)。另外還有幾個取到但
+不顯示的值（pattern 的 SHA 與名稱、git 的 component 與 build_date），只記錄
+在 JSON 裡。
 
-sample log 裡這 12 欄的位置也因此是暫定的（Pattern Info / Log Info 現在放在
-`back_info`，只是為了不和 Device 的 `Version` 撞）。
+舊的「`[子段落]` 標頭 + `鍵 : 值`」猜測表（`SECTIONS`）因此空了。機制留著
+沒刪：下一份長成那樣的 log 版面若出現，填那張表就能用。
 
 讀 log 的能力放在 `script_utils/` 而不是這個功能底下，因為「讀 PPS log」是
 一種技術能力，不是這個分頁的私有邏輯 —— CI、別的腳本、未來別的功能都可以
