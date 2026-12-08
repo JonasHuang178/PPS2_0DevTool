@@ -60,6 +60,22 @@ UNKNOWN_LOG_NAME = "log"
 RULES_SENTENCE = ""
 RULES_BASENAME = True          # True 只印檔名，False 印完整路徑
 
+# 整次測試的判定 —— log 自己講的那一個（post 結果區塊裡的 [Test Pass ] /
+# [Test Fail ]），不是案例判定。
+#
+# 預設不印：現有的貼用文字沒有這一行，開著會改掉已經在用的版面。想要就填，
+# 例如
+#
+#     RESULT_SENTENCE = "*測試結果* {verdict}（執行 {duration}）"
+#
+# 可用的佔位字串：{verdict}（PASS／FAIL）、{duration}（HH:MM:SS）、
+# {start_time}、{end_time}。
+#
+# 報告 JSON 裡沒有 test_result（舊版的報告產的）或那份 log 沒有結果區塊時，
+# 這一行**整個不出現** —— 印一個空的「測試結果」比不印更糟，空白會被讀成
+# 「沒過」。
+RESULT_SENTENCE = ""
+
 
 # --- 測項說明 -------------------------------------------------------------
 # 說明前面那一行小標。星號是 Confluence／Jira 的粗體標記。不想要就設成 ""。
@@ -271,6 +287,26 @@ def _section_name(report):
     return clean(section.get("name"))
 
 
+def result_lines(report):
+    """整次測試判定那一行。沒開、沒有那個鍵、或 log 裡沒有結果區塊時回 []。
+
+    三種「沒有」都回空陣列而不是回一行空的：讀貼用文字的人看到「測試結果」
+    後面是空白，會讀成「沒過」，而實際上是這份 log 看不到判定。
+    """
+    if not RESULT_SENTENCE:
+        return []
+
+    result = report.get("test_result")
+    if not isinstance(result, dict) or not result.get("present"):
+        return []
+
+    return [_fill(RESULT_SENTENCE, "RESULT_SENTENCE",
+                  verdict=clean(result.get("verdict")),
+                  duration=clean(result.get("duration")),
+                  start_time=clean(result.get("start_time")),
+                  end_time=clean(result.get("end_time")))]
+
+
 def build_paragraphs(report):
     """組出一到多區。回的是字串陣列，每個元素是一區。"""
     log_name = os.path.basename(clean(report.get("log"))) or UNKNOWN_LOG_NAME
@@ -283,6 +319,7 @@ def build_paragraphs(report):
         head.append(_fill(RULES_SENTENCE, "RULES_SENTENCE",
                           rules_source=os.path.basename(source)
                           if RULES_BASENAME else source))
+    head.extend(result_lines(report))
 
     groups = [
         head + note_lines(report.get("notes") or []),

@@ -8,33 +8,77 @@
 
 ---
 
-## 1. 三支腳本，一條流程
+## 1. 四支腳本，一條流程
 
-從 Confluence 上的規則表格，到一份可以貼進票裡的分析結果：
+從 Confluence 上的規則表格、加上一份 log，到一段可以貼進票裡的文字。
+**兩個輸入各自先變成一份 JSON，再合起來分析** —— 這是預設的跑法：
 
 | 腳本 | 做什麼 | 輸入 → 輸出 |
 |---|---|---|
 | [`collect_rules_from_confluence.py`](collect_rules_from_confluence.py) | 走頁面階層，把規則表格收下來 | Confluence → `rules.json` |
-| [`analyze_log.py`](analyze_log.py) | 依規則分析一份 log（呼叫 AI） | `rules.json` + log → 報告 |
-| [`format_report_note.py`](format_report_note.py) | 把報告排成一段可以往別處貼的文字 | 報告 JSON → 純文字 |
+| [`pps_log.py`](pps_log.py) | 把一份 log 切成五段 | log → `log.json` |
+| [`analyze_log.py`](analyze_log.py) | 兩份 JSON 合起來分析（呼叫 AI） | `log.json` + `rules.json` → `report.json` |
+| [`format_report_note.py`](format_report_note.py) | 把報告排成一段可以往別處貼的文字 | `report.json` → 純文字 |
+
+```
+      mylog.log                 Confluence
+          │                          │
+          ▼                          ▼
+    pps_log.py              collect_rules_from_confluence.py
+    --json --text                    │
+          │                          │
+          ▼                          ▼
+      log.json  ─────┐      ┌───  rules.json
+                     ▼      ▼
+                   analyze_log.py --log-json
+                           │
+                           ▼
+                      report.json
+                           │
+                           ▼
+                  format_report_note.py
+```
 
 ```bash
 python tools/collect_rules_from_confluence.py "v1.0, ssd, feat, p1"
-python tools/analyze_log.py mylog.log -o report.json
+```
+
+```bash
+python tools/pps_log.py mylog.log --json --text > log.json
+```
+
+```bash
+python tools/analyze_log.py --log-json log.json -o report.json
+```
+
+```bash
 python tools/format_report_note.py report.json
 ```
 
-第一步和第二步可以併成一次 —— `analyze_log.py` 給了 `--paths` 就會先去收規則：
+`--text` **不能省**：`log.json` 裡沒有每一段的原文，就組不出 prompt，也沒辦法把
+AI 的回答拿去跟 log 比對。忘了加會被明確擋下（見 4.8）。
+
+為什麼切段自己一步：解析 log 的規則（邊界長什麼樣、哪一行算哪一段）**只有
+`pps_log.py` 和它底下的 [`pps_log_utils.py`](../scripts/script_utils/pps_log_utils.py)
+在碰**。分析那一支看到的是已經切好的段落，不是一份它得自己再猜一次的文字 ——
+log 的版面改了只要動一邊。而且同一份 `log.json` 可以配不同的規則重跑，不必重切。
+
+> **一步也可以跑**：`analyze_log.py mylog.log` 會自己切段，結果和兩步**逐位元組
+> 相同**（見 4.8）。臨時看一份 log 用它比較快；要留中間產物、或切段和分析不在
+> 同一個時間／機器上跑，就走兩步。
+
+第一步和第三步可以併成一次 —— `analyze_log.py` 給了 `--paths` 就會先去收規則：
 
 ```bash
-python tools/analyze_log.py --paths "v1.0, ssd, feat, p1" mylog.log -o report.json
+python tools/analyze_log.py --paths "v1.0, ssd, feat, p1" --log-json log.json -o report.json
 ```
 
 | 檔案 | 是什麼 |
 |---|---|
+| `log.json` | 切好段的 log（見 4.8）。產生物，不進 git 的話自己加到 `.gitignore` |
 | `rules.json` | 收下來的規則。產生物，**不進 git**（見第 7 節） |
 | `report.json` | 一次分析的結果（見 4.4）。只有給了 `-o` 才會產生 |
-| [`test.log`](test.log) | 範例 log，不給路徑時分析的就是它。**它沒有階段邊界**，所以現在直接跑它會被擋下（見 4.6） |
+| [`test.log`](test.log) | 範例 log，不給 log 來源時分析的就是它。**它沒有階段邊界**，所以現在直接跑它會被擋下（見 4.6） |
 | [`samples/`](samples) | 三份真實版面的 log（`sample_pass` / `sample_fail` / `sample_truncated`），用來驗切段 |
 
 ---
@@ -330,16 +374,30 @@ AI_API_KEY = "PUT_YOUR_API_KEY_HERE"
 
 ### 4.2 跑
 
-**最常用的一條** —— 收規則 + 分析，一次做完：
+**最常用的兩條** —— 切段，然後收規則 + 分析：
 
 ```bash
-python tools/analyze_log.py --paths "v1.0, ssd, feat, p1" mylog.log
+python tools/pps_log.py mylog.log --json --text > log.json
+```
+
+```bash
+python tools/analyze_log.py --paths "v1.0, ssd, feat, p1" --log-json log.json
 ```
 
 規則沒變、只換 log（**完全不連線**，快）：
 
 ```bash
-python tools/analyze_log.py mylog.log
+python tools/pps_log.py other.log --json --text > log.json
+```
+
+```bash
+python tools/analyze_log.py --log-json log.json
+```
+
+同一份 log 換規則重試（連切段都不用重跑）：
+
+```bash
+python tools/analyze_log.py --rules other_rules.json --log-json log.json
 ```
 
 只收規則，先看看收到什麼：
@@ -369,6 +427,8 @@ python tools/collect_rules_from_confluence.py "v1.0, ssd, feat, p1"
 | 分析預設的 `tools/test.log` | 不給 log 參數 |
 | 指定判定哪一段 | `--phase pre`／`--phase main`／`--phase post`（見 4.6） |
 | 只看切段和 prompt，不呼叫 AI | `--dry-run` |
+| 只把 log 裡的內容撈出來（判定、每一段） | `--facts`（見 4.7） |
+| 一步跑完，不留 `log.json` | `analyze_log.py mylog.log`（結果和兩步相同，見 4.8） |
 
 `--paths` 是**轉交**給收集腳本的：路徑寫法、層數檢查（`PATH_DEPTH`）、走不到
 怎麼辦（`STRICT_PATHS`）全由那一支決定。
@@ -401,7 +461,7 @@ python tools/collect_rules_from_confluence.py "v1.0, ssd, feat, p1"
 分析腳本的 stdout **只有給人看的那段報告**。要同時留一份檔案就給 `-o`：
 
 ```bash
-python tools/analyze_log.py -o report.json mylog.log
+python tools/analyze_log.py --log-json log.json -o report.json
 ```
 
 畫面上照樣印報告，`-o` 是「**也**寫一份」，不是「改成寫檔」。資料夾不存在會自己
@@ -418,7 +478,13 @@ python tools/analyze_log.py -o report.json mylog.log
 {
   "title": "log 分析結果",
   "log": "/.../mylog.log",
+  "log_json": "",
   "rules_source": "/.../tools/rules.json",
+  "section":  { "name": "main", "lines": [20, 26], "why": "有 ERR：..." },
+  "test_result": { "present": true, "verdict": "FAIL", "passed": false,
+                   "duration": "00:01:45",
+                   "start_time": "2026/11/19 19:37:18",
+                   "end_time": "2026/11/19 19:39:03", "lines": [31, 34] },
   "notes":    [{ "text": "...", "source": "v1.0 / ssd / feat / p1" }],
   "extracts": [{ "item": "測試模式", "value": "debug mode", "text": "..." }],
   "verdict":  [{ "case_id": "CASE-001", "case_name": "...",
@@ -430,6 +496,22 @@ python tools/analyze_log.py -o report.json mylog.log
 `report` 給人看，其餘欄位給程式接下一棒 —— 兩者出自同一次分析，不會對不起來。
 AI 回的 `conds`（它選了哪幾個編號）**不寫進去**，那是過程不是報告內容。
 
+`test_result` 和 `verdict` 是**兩件不同的事**，所以分兩個鍵：
+
+| | 是什麼 | 誰說的 |
+|---|---|---|
+| `test_result` | 整次測試過不過（`PASS` / `FAIL`） | **log 自己**（post 結果區塊那一行） |
+| `verdict` | 命中哪一個已知案例 | AI 照 Confluence 上的案例清單判的 |
+
+`test_result.passed` 是布林的同一件事，給接手的程式用 —— 這樣那一端不必自己寫
+一份 `== "PASS"`，也就不會哪天和這裡分岔。**找不到結果區塊時它是 `null`，不是
+`false`**：「沒看到判定」和「沒過」是兩件事，用 `false` 表示前者會讓每一份切斷
+的 log 都變成失敗。
+
+`log_json` 是分兩步跑時（見 4.8）那份 log JSON 的路徑；直接讀 log 檔時是空字串。
+`log` 那一欄兩種情況都有值，但兩步跑的時候它只是**記錄**——log 的內容是從
+`log_json` 來的，不是從那個路徑讀的。
+
 > **寫檔失敗不會讓整支失敗**（回傳值還是 `0`），只在 stderr 印一行 `⚠️`。
 > 報告已經印出來、分析也真的做完了，為了一個寫檔權限把結果丟掉不划算 —— 但
 > 看到那行 `⚠️` 就是檔案沒寫成，不要以為有。
@@ -439,8 +521,14 @@ AI 回的 `conds`（它選了哪幾個編號）**不寫進去**，那是過程�
 [`format_report_note.py`](format_report_note.py) 吃的是 4.4 那個報告 JSON，吐的是純文字：
 
 ```bash
-python tools/analyze_log.py -o report.json mylog.log
+python tools/analyze_log.py --log-json log.json -o report.json
+```
+
+```bash
 python tools/format_report_note.py report.json
+```
+
+```bash
 python tools/format_report_note.py report.json -o note.txt
 ```
 
@@ -510,17 +598,24 @@ VERDICT_EVIDENCE = "* 判定依據：{evidence}"
 ```
 ====（72 個 =，第 1 條）     ┐
 PPS 2.0 Pattern Execute Log  │ front_info   沒有 timestamp
-====（第 2 條）              │ [Pattern/Log/Device/Git Info]
-Author : ...  Result : FAIL  │
+====（第 2 條）              │ APP Release Version、[Device Info]
+DeviceName / Capacity / ...  │
 ====（第 3 條才是結尾）      ┘
 Open device / Identify ...   ┐ pre          pre-process()
 ----> Run Pattern....        ┤ ← 這一行屬於 main
 Step 1/4 ... [ ERR ] ...     │ main         main-process()
 ----> Exit Test....          ┘ ← 這一行屬於 main
 Collect SMART / Close device ┐ post         post-process()
-====（第 4 條）              ┘
+====（第 4 條）              │ ← 結果區塊的開頭
+          [Test Fail ]       │   判定、Pattern Name、Author、Time
+====（第 5 條才是結尾）      ┘
 [Summary] Result : FAIL      ┐ back_info    沒有 timestamp
 ```
+
+`post` 的最後一段是**結果區塊**，夾在第 4、5 條分隔線之間，裡面有整次執行的判定
+（`[Test Pass ]` / `[Test Fail ]`）、Pattern Name、Author / Version 與起訖時間。
+`pps_log_utils.parse_text()` 把它解析成 `test_result`。那是**一整份**的結論，不是
+某一段的，所以挑段落用不到它（見下面的 `FAIL_LEVELS`）。
 
 切段**一行程式都不在 tools/ 裡** —— 那是
 [`script_utils/pps_log_utils.py`](../scripts/script_utils/pps_log_utils.py) 的事，
@@ -545,8 +640,11 @@ Collect SMART / Close device ┐ post         post-process()
 寫在測項頁上、屬於 main）。
 
 > ⚠️ **`FAIL_LEVELS` 是 `analyze_log.py` 自己定的，不是 log 框架的規格。**
-> `pps_log_utils.py` 明寫「各段的 PASS / FAIL 判定規則也尚未定案，所以這一版不
-> 產生任何 result 欄位」。真的規則來了只改那一行。
+> `pps_log_utils.py` 明寫「尚未定案的只剩各段自己的 PASS / FAIL 判定」。真的規則
+> 來了只改那一行。
+>
+> 它的 `test_result.verdict` 不是替代品 —— 那是整次執行的 `PASS` / `FAIL`，三段
+> 會得到同一個答案，而這裡要挑的是「哪一段壞的」。
 
 比 `level` 欄位而不是整行搜 `"ERROR"`：`level` 是解析出來的欄位，所以訊息本文裡
 出現 error 字樣的行（`no error`、`error handling test`）不會被誤判。
@@ -559,14 +657,16 @@ python tools/analyze_log.py samples/sample_fail.log --dry-run
 
 ```
 切段     : 五段完整
-  front_info  1 - 34          34 行
-  pre         35 - 38          4 行
-  main        39 - 45          7 行  ←判定
-  post        46 - 48          3 行
-  back_info   49 - 52          4 行
+  front_info  1 - 15          15 行
+  pre         16 - 19          4 行
+  main        20 - 26          7 行  ←判定
+  post        27 - 35          9 行
+  back_info   36 - 39          4 行
 判定段落 : main（有 ERR：Mismatch at LBA 0x000A3F00, expected 0x5）
-prompt   : 6305 字元（送進去的是 整份 log，判定限第 39 - 45 行）
-案例     : 3 個（CASE-001、CASE-002、CASE-003），來自 cases，只回一筆
+測試結果 : Test Fail（第 31 - 34 行，執行 00:01:45，2026/11/19 19:37:18 → 2026/11/19 19:39:03）
+  pattern  : PPS2_E21T_RDT（E21T）
+prompt   : 6476 字元（送進去的是 整份 log，判定限第 20 - 26 行）
+案例     : 3 個（CASE-001、CASE-002、CASE-003），來自 cases，只回一筆（清單順序＝優先順序）
 ```
 
 不想讓它自己挑就用 `--phase`：
@@ -577,8 +677,8 @@ python tools/analyze_log.py samples/sample_fail.log --phase pre
 
 ```
 判定段落 : pre（--phase 指定）
-prompt   : 1712 字元（送進去的是 pre 段的第 35 - 38 行）
-案例     : 2 個（PRE-001、PRE-002），來自 phase_cases.pre，只回一筆
+prompt   : 1712 字元（送進去的是 pre 段的第 16 - 19 行）
+案例     : 2 個（PRE-001、PRE-002），來自 phase_cases.pre，只回一筆（清單順序＝優先順序）
 ```
 
 #### 送進 prompt 的範圍，兩種階段不一樣
@@ -640,7 +740,7 @@ log 分析結果（sample_fail.log）
 
 ```
 這份 log 裡找不到階段邊界 —— 連第一段都沒切出來，所以 pre／main／post 一段都沒有。
-期望的邊界是 72 個 '=' 的分隔線（要 4 條）、「----> Run Pattern....」、
+期望的邊界是 72 個 '=' 的分隔線（要 5 條）、「----> Run Pattern....」、
 「----> Exit Test....」，而且要一字不差。
 （tools/pps_log.py <log> --markers 會印出檔案裡長得像邊界的每一行，並指出差在哪裡）
 ```
@@ -649,7 +749,200 @@ log 分析結果（sample_fail.log）
 看起來正常。最常見的成因不是「log 跑到一半掛了」，而是邊界字串差一個空白、少一個
 點、`=` 不是 72 個 —— 那些肉眼看一行 log 看不出來，所以 `--markers` 印 `repr`。
 
-> `tools/pps_log.py` 在 `claude/add-log-info-tab` 分支上，不在這個分支。
+### 4.7 從 log 直接拿到的內容：判定、每一段
+
+案例判定是 AI 的**推論**。但有些東西 log 自己就講了，不需要推 —— 這一節是那一類。
+
+#### 整次測試過不過
+
+`post` 末尾的結果區塊裡有一行 `[Test Pass ]` / `[Test Fail ]`，那是 log 直接講的
+事實。它會出現在三個地方：
+
+```
+測試結果 : Test Fail（第 31 - 34 行，執行 00:01:45，2026/11/19 19:37:18 → 2026/11/19 19:39:03）
+  pattern  : PPS2_E21T_RDT（E21T）
+```
+
+1. `--dry-run` / 正常執行的診斷（stderr，就是上面那兩行）
+2. 報告的「測試結果：」那一行（`SUMMARY_TEST_RESULT`）
+3. `report.json` 的 `test_result` 區塊（見 4.4）
+
+> **它不參與挑段落。** 它講的是一整份的成敗，拿它挑段落的話三段會得到同一個
+> 答案，而要挑的是「哪一段壞的」—— 那仍然是 `FAIL_LEVELS` 的事（見 4.6）。
+
+兩邊對不上的時候會警告一句，但**不改行為**：
+
+| 狀況 | 做什麼 |
+|---|---|
+| log 說 `PASS`，但某一段有 `ERR` | 警告；判定照那一段走（它確實有 `ERR`） |
+| log 說 `FAIL`，但三段都沒有 `ERR` | 警告；照預設判 `main` |
+| 兩邊一致，或 log 裡沒有結果區塊 | 不警告 |
+
+```
+⚠️ log 說整份 FAIL，但 pre／main／post 三段都沒有 ERR —— 失敗的跡象不是 ERR，
+所以 FAIL_LEVELS 這一條漏了它，案例會拿 main 去判。
+```
+
+第二種值得看一眼：它表示這份 log 的失敗跡象不是 `ERR`，而 `FAIL_LEVELS` 漏了
+它 —— 不警告的話，案例會安靜地拿 `main` 去判，而結果看起來完全正常。
+不想要這兩句就把設定區的 `WARN_ON_VERDICT_MISMATCH` 設成 `False`。
+
+#### 每一段的內容：`--facts`
+
+`--facts` 只把從 log 讀到的東西印成 JSON 就結束 —— 不讀規則、不挑段落、不呼叫
+AI，連沒有階段邊界的 log 也照吐（那時候 `sections` 會是空的，而那正是你想看的）：
+
+```bash
+python tools/analyze_log.py --log-json log.json --facts > facts.json
+```
+
+```json
+{
+  "schema_version": 12,
+  "log": "/.../sample_fail.log",
+  "line_count": 39,
+  "truncated_at": null,
+  "verdict": "FAIL", "verdict_text": "Test Fail", "passed": false,
+  "duration": "00:01:45", "duration_seconds": 105.0,
+  "start_time": "2026/11/19 19:37:18", "end_time": "2026/11/19 19:39:03",
+  "result_block_lines": [31, 34],
+  "info": {
+    "log":         { "result": "FAIL", "execute_time": "00:01:45" },
+    "device":      { "name": "0x5021", "capacity": "512 GB", "minor": "000057", ... },
+    "pattern":     { "name": "PPS2_E21T_RDT", "author": "Wendy Lin", "version": "v1.3.9", ... },
+    "git_pattern": { "branch": "feature/e21t-retry", "sha": "0011223344556677-dirty", ... }
+  },
+  "sections": {
+    "front_info": { "present": true, "complete": true, "lines": [1, 15],
+                    "line_count": 15, "entry_count": null, "text": "…整段原文…" },
+    "pre":        { "lines": [16, 19], "text": "…pre 那四行…", ... },
+    "main":       { "lines": [20, 26], ... },
+    "post":       { "lines": [27, 35], "text": "…post 那九行…", ... },
+    "back_info":  { "lines": [36, 39], ... }
+  },
+  "fail_scan": {
+    "fail_levels": ["ERR"],
+    "failed": { "main": "有 ERR：Mismatch at LBA 0x000A3F00, expected 0x5" }
+  }
+}
+```
+
+三種來源在 JSON 上是分開的，混在一起的話接手的人分不出哪一個是 log 直接講的、
+哪一個是這支腳本推的：
+
+| 鍵 | 誰算的 |
+|---|---|
+| `verdict` / `duration` / `info` | **log 自己講的**，由 `pps_log_utils.py` 解析 |
+| `sections` | 切段的結果，同樣來自 `pps_log_utils.py` |
+| `fail_scan` | **這支腳本掃的**（`FAIL_LEVELS`），不是 log 的規格 |
+
+`info` 的欄位分組由設定區的 `FACTS_INFO_GROUPS` 決定 —— 列出來而不是把
+`pps_log_utils` 的 `info` 整個倒出來，這樣上游多一組欄位不會無聲地改變這裡的
+輸出形狀。
+
+#### 想看給人讀的版面：`pps_log.py`
+
+[`pps_log.py`](pps_log.py) 是**開發用**的切段檢視器，不參與分析：
+
+```bash
+python tools/pps_log.py mylog.log               # 切段摘要 + 測試結果
+python tools/pps_log.py mylog.log --json        # pps_log_utils 的完整 JSON
+python tools/pps_log.py mylog.log --json --text # 同上，每段多帶原文（見 4.8）
+python tools/pps_log.py mylog.log --lines       # 摘要 + 每段的前後幾行
+python tools/pps_log.py mylog.log --markers     # 某一段切不開時看邊界差在哪
+```
+
+兩支的分工：
+
+| 想要 | 用哪一支 |
+|---|---|
+| 人眼確認切段對不對、邊界差在哪 | `pps_log.py`（`--lines` / `--markers`） |
+| 餵回 `analyze_log.py` 的那一份 | `pps_log.py --json --text`（見 4.8） |
+| 給**別人**接的扁平摘要 | `analyze_log.py --facts` |
+| `pps_log_utils.parse_file()` 的原始輸出 | `pps_log.py --json`（**不含**每段原文） |
+
+> `--facts` 和 `--json --text` 是**兩種形狀**，不要搞混：`--facts` 是給下游讀的
+> 摘要（扁平、`verdict` 在最上層），`--json --text` 是 `pps_log_utils` 的原始
+> 輸出。把 `--facts` 的檔案餵給 `--log-json` 會被認出來並擋下，附上該用哪一個。
+
+> 這一支是從 `claude/add-log-info-tab` 拿過來的，只多了一個 `--text`
+> （三行：一個 argparse 參數、`parse_file()` 多傳一個 `include_lines`、docstring
+> 多幾行）。其餘逐字相同，所以兩個分支合併時衝突只會落在那三行上。
+
+### 4.8 兩步：切段、分析
+
+這是預設的跑法（第 1 節那條流程），這一節講細節。
+
+```bash
+# 第一步：切段 → log.json（不碰規則、不連線、不呼叫 AI）
+python tools/pps_log.py mylog.log --json --text > log.json
+
+# 第二步：log.json + rules.json → report.json
+python tools/analyze_log.py --log-json log.json -o report.json
+```
+
+`--text` 是**必要的**：JSON 裡沒有每一段的原文，就組不出 prompt，也沒辦法把 AI
+的回答拿去跟 log 比對（那是五層守門的前兩層）。忘了加會被明確擋下：
+
+```
+log.json 的 front_info 段沒有 text —— 這份 JSON 是 `pps_log.py --json` 產的，少了 `--text`。
+沒有原文就組不出 prompt，也沒辦法把 AI 的回答拿去跟 log 比對，所以不能只靠行號跑。
+重跑一次：pps_log.py <log> --json --text
+```
+
+#### 兩條路的結果一模一樣
+
+```bash
+python tools/analyze_log.py mylog.log       --dry-run > a.txt
+python tools/analyze_log.py --log-json log.json --dry-run > b.txt
+diff a.txt b.txt          # 沒有差異
+```
+
+送進 AI 的 prompt 逐位元組相同 —— 兩條路在 `main()` 裡匯合成同樣的三樣東西
+（切好的 `doc`、log 原文、log 的路徑），底下每一步都只看那三個，所以不會有
+「JSON 那條路少走了某個檢查」。
+
+> 唯一的差別是診斷那一行印的字元數會少 1：JSON 裡的原文是一行一行存的，併回來
+> 之後結尾少一個換行。`--dry-run` 的 prompt、所有守門、報告都不受影響。
+
+#### 那份 JSON 是自足的
+
+第二步**不會**回頭讀 log 檔。JSON 裡的 `source.path` 只用來在報告上顯示，所以
+兩步可以不在同一台機器、不在同一個時間跑，中間那個 log 檔被改了也不會讓兩邊看到
+不同的內容。
+
+#### 餵錯東西會被擋下來
+
+| 餵進去的 | 訊息 |
+|---|---|
+| `pps_log.py --json`（少 `--text`） | 指出少了 `--text`，附上重跑的指令 |
+| `analyze_log.py --facts` 的輸出 | 認出是摘要，附上該用 `--json --text` |
+| `--log-json` 和 log 路徑都給 | 擋下 —— 兩份不保證是同一個檔案的內容 |
+| 少了 `source` / `sections` / `truncated_at` 任一個 | 指出少了哪一個 |
+| 行號沒鋪滿整個檔案 | 指出第幾行沒有任何一段收它 |
+| `schema_version` 和現在的 `pps_log_utils` 不同 | **只警告，照跑**（見下） |
+
+`schema_version` 不同時只警告不擋：版號累加的理由是「欄位增刪或改名」，而這支
+腳本只用 `sections`、`source`、`truncated_at`、`test_result` 這幾塊，版號不同不
+表示這幾塊變了。想改成擋下來就把設定區的 `STRICT_LOG_JSON_VERSION` 設成 `True`。
+
+```
+⚠️ log.json 的 schema_version 是 3，這支腳本配的 pps_log_utils 是 12：照跑，但某一段讀不到的話先想這件事。
+```
+
+#### 什麼時候一步跑就好
+
+一步跑（`analyze_log.py mylog.log`，不給 `--log-json`）會自己切段，結果相同。
+差別只在要不要留中間那份 JSON：
+
+| 情況 | 走哪一條 |
+|---|---|
+| 臨時看一份 log 判什麼 | **一步** —— 少打一個指令 |
+| 同一份 log 要配不同的規則試好幾次 | **兩步** —— 切段只做一次，規則改了重跑第二步 |
+| 切段和分析不在同一台機器／同一個時間 | **兩步** —— JSON 自足，傳一個檔案就夠 |
+| 要先人眼確認切段對不對 | **兩步** —— 先 `pps_log.py --lines` 看，確認了再用同一份 JSON 分析 |
+| log 很大而規則還在調 | **兩步** —— 第二步不必重讀、重切那份 log |
+| 要留下「這份報告是配哪一份 log 出來的」 | **兩步** —— `report.json` 的 `log_json` 會記下路徑 |
 
 ---
 
@@ -690,10 +983,14 @@ python tools/collect_rules_from_confluence.py "v1.0, ssd, feat, p1"
 
 走得到 → 收集這一段整個是好的，剩下的問題在 AI 那一端。
 
-**五、AI 端點通不通** —— 分析範例 log（不給路徑時用的就是 `tools/test.log`）：
+**五、AI 端點通不通** —— 拿一份 sample log 跑完整兩步：
 
 ```bash
-python tools/analyze_log.py
+python tools/pps_log.py tools/samples/sample_fail.log --json --text > log.json
+```
+
+```bash
+python tools/analyze_log.py --log-json log.json
 ```
 
 回得出報告 → 端點、shareCode、金鑰都通。
