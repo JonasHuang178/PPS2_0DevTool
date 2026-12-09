@@ -96,7 +96,7 @@ def _print_test_result(result):
     print("  測試結果")
     if not result["present"]:
         print("    （找不到結果區塊：post 的最後一行不是分隔線，"
-              "或它上面沒有另一條）")
+              "或它後面沒有另一條）")
         return
 
     print("    行號     : %d - %d" % tuple(result["lines"]))
@@ -177,9 +177,16 @@ def _print_markers(doc, path):
     print("期望的邊界：")
     for text, label in expected.items():
         print("  %-18s %r" % (label, text))
-    print("  %-18s %d 個 '='；第 3 條結束 front_info，"
-          "第 4 條開啟結果區塊，第 5 條結束 post"
+    print("  %-18s %d 個 '='；第 3 條結束 front_info，第 4 條結束 post。"
+          "之後有幾條不固定 —— 結果區塊是靠判定那一行找的，不是數第幾條"
           % ("分隔線", len(pps_log_utils.SEPARATOR)))
+
+    # 結果區塊實際夾在哪兩行之間（可能找不到）。
+    block_open = block_close = None
+    result = doc["test_result"]
+    if result["present"]:
+        block_open = result["lines"][0] - 1
+        block_close = result["lines"][1] + 1
 
     print("")
     print("檔案裡長得像邊界的行：")
@@ -203,10 +210,14 @@ def _print_markers(doc, path):
                 separators += 1
                 # 分隔線要數第幾條，因為 front_info 自己內含兩條。只說
                 # 「相符」的話，看不出來它是不是**該**結束某一段的那一條。
+                # 前 4 條的角色是固定的；之後哪一條夾住結果區塊，照
+                # 實際找到的位置標，不照序號猜。
                 role = {3: "（結束 front_info）",
-                        4: "（結果區塊的開頭）",
-                        5: "（結束 post，也是結果區塊的結尾）"}.get(
-                    separators, "")
+                        4: "（結束 post）"}.get(separators, "")
+                if number == block_open:
+                    role += "（結果區塊的開頭）"
+                elif number == block_close:
+                    role += "（結果區塊的結尾）"
                 verdict = "相符：第 %d 條%s" % (separators, role)
             else:
                 verdict = ("不符：%d 個 '='，期望 %d 個"
@@ -234,12 +245,15 @@ def _print_markers(doc, path):
 
     if not hits:
         print("  （一行都沒有：這份 log 裡沒有 '---->' 也沒有整行的 '='）")
-    elif separators < 5:
+    elif separators < 4:
         print("")
-        print("  只有 %d 條符合的分隔線；完整的 log 應該有 5 條"
-              "（front_info 內含 2 條、第 3 條結束它、"
-              "第 4、5 條夾住 post 末尾的結果區塊）"
+        print("  只有 %d 條符合的分隔線；至少要有 4 條"
+              "（front_info 內含 2 條、第 3 條結束它、第 4 條結束 post）"
               % separators)
+    elif block_open is None:
+        print("")
+        print("  找不到結果區塊：post 之後沒有 [Test Pass ] / [Test Fail ]，"
+              "或它上下沒有分隔線夾住")
     print("")
 
 
