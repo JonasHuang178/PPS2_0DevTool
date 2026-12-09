@@ -8,7 +8,7 @@
 
 ---
 
-## 1. 四支腳本，一條流程
+## 1. 五支腳本，一條流程
 
 從 Confluence 上的規則表格、加上一份 log，到一段可以貼進票裡的文字。
 **兩個輸入各自先變成一份 JSON，再合起來分析** —— 這是預設的跑法：
@@ -19,6 +19,7 @@
 | [`pps_log.py`](pps_log.py) | 把一份 log 切成五段 | log → `log.json` |
 | [`analyze_log.py`](analyze_log.py) | 兩份 JSON 合起來分析（呼叫 AI） | `log.json` + `rules.json` → `report.json` |
 | [`format_report_note.py`](format_report_note.py) | 把報告排成一段可以往別處貼的文字 | `report.json` → 純文字 |
+| [`run_all.py`](run_all.py) | 一個 log，三步跑完（收規則 → 分析 → 組文字） | log → `rules.json` + `report.json` + `note.txt` |
 
 ```
       mylog.log                 Confluence
@@ -58,6 +59,66 @@ python tools/format_report_note.py report.json
 `--text` **不能省**：`log.json` 裡沒有每一段的原文，就組不出 prompt，也沒辦法把
 AI 的回答拿去跟 log 比對。忘了加會被明確擋下（見 4.8）。
 
+### 一個指令跑完：`run_all.py`
+
+平常的跑法是一個 log 進去、一段可以貼的文字出來，中間三步不必自己接：
+
+```bash
+python tools/run_all.py mylog.log
+```
+
+```
+log    : /…/mylog.log
+產出   : /…/PPS2_0DevTool/tools
+
+=== 1/3 收規則 ===
+（collect_rules_from_confluence.py --all 的輸出）
+
+=== 2/3 分析 log ===
+（analyze_log.py 的輸出）
+
+=== 3/3 組貼上用的文字 ===
+（format_report_note.py 的輸出，也就是要貼的那一段）
+
+三步都過了，產出：
+  規則   : /…/tools/rules.json
+  報告   : /…/tools/report.json
+  貼上用 : /…/tools/note.txt
+```
+
+| 它做的事 | |
+|---|---|
+| 第一步 | `collect_rules_from_confluence.py --all -o rules.json` |
+| 第二步 | `analyze_log.py <log> --rules rules.json -o report.json` |
+| 第三步 | `format_report_note.py report.json -o note.txt` |
+| 切段 | 走一步的那條路（`analyze_log.py` 自己切），不產 `log.json` |
+| 三支的輸出 | 照原樣流出來，不攔不改 —— 訊息和單獨跑那一支完全一樣 |
+
+| 參數 | |
+|---|---|
+| `--out-dir DIR` | 三個產出寫到這裡。不給就是 `tools/`，也就是那三支腳本的預設位置 |
+| `--demo` | 第一步用內建假頁面，不連線、不需要 `requests` |
+| `--skip-collect` | 不收規則，用產出資料夾裡現成的 `rules.json`（Confluence 連不上的時候） |
+| `--phase pre\|main\|post` | 轉交給 `analyze_log.py`，指定判哪一段 |
+
+| 回傳值 | |
+|---|---|
+| `0` | 三步都過了 |
+| `1` | 某一步失敗。失敗的那一步自己已經印出原因，後面的步驟不跑 |
+| `2` | 參數就不對（log 找不到、`--out-dir` 建不出來、`--skip-collect` 但沒有 `rules.json`） |
+
+收集腳本回 `1` 是「有格式問題但 JSON 照產」—— 那個照跑，只是把警告再喊一次；
+回 `2` 是「什麼都沒產」，那就停。哪一步的哪個回傳值算過，寫在它設定區的 `STEPS`。
+
+> **每一步開始前會先把自己的產出刪掉。** 不刪的話，那一步失敗時留在原地的是
+> **上一次**的 `report.json`，而內容看不出來它是舊的 —— 不管是人還是下一步，
+> 讀到的都是對不上這次 log 的東西。
+
+> **它開三個行程，不是把那三支 import 進來。** 那三支各有自己的設定區、
+> argparse 和全域狀態（`analyze_log.py` 在同一個行程裡只載一次規則），串成
+> 一個行程要嘛複製它們的 `main()`、要嘛去動它們的全域變數 —— 兩種都會讓
+> 「單獨跑」和「串起來跑」慢慢長出差異，而那種差異只在出事的時候才被發現。
+
 為什麼切段自己一步：解析 log 的規則（邊界長什麼樣、哪一行算哪一段）**只有
 `pps_log.py` 和它底下的 [`pps_log_utils.py`](../scripts/script_utils/pps_log_utils.py)
 在碰**。分析那一支看到的是已經切好的段落，不是一份它得自己再猜一次的文字 ——
@@ -77,7 +138,8 @@ python tools/analyze_log.py --paths "v1.0, ssd, feat, p1" --log-json log.json -o
 |---|---|
 | `log.json` | 切好段的 log（見 4.8）。產生物，不進 git 的話自己加到 `.gitignore` |
 | `rules.json` | 收下來的規則。產生物，**不進 git**（見第 7 節） |
-| `report.json` | 一次分析的結果（見 4.4）。只有給了 `-o` 才會產生 |
+| `report.json` | 一次分析的結果（見 4.4）。只有給了 `-o` 才會產生。產生物，**不進 git** |
+| `note.txt` | `run_all.py` 第三步寫出來的那段文字（就是要貼的內容）。產生物，**不進 git** |
 | [`test.log`](test.log) | 範例 log，不給 log 來源時分析的就是它。**它沒有階段邊界**，所以現在直接跑它會被擋下（見 4.6） |
 | [`samples/`](samples) | 六份真實版面的 log，用來驗切段：`sample_pass`、`sample_fail`（main 判定 FAIL）、`sample_pre_fail`（pre 就 FAIL，整段沒有 main）、`sample_post_fail`（main PASS，post 的 Create Server Result FAIL）、`sample_partial`（段落之間有一行誰都不屬於）、`sample_truncated`（檔案斷在 main） |
 
