@@ -656,7 +656,7 @@ PROMPT_TEMPLATE = """你是一個 log 分析助手。請對下面這份 log 做�
 4. 「多筆處理」寫「只取第一個」的，命中幾次都只輸出一筆，取 log 裡第一次出現的那一個；寫「全部列出」的，命中幾次就輸出幾筆，依在 log 裡出現的順序。
 5. **不要自己寫句子。** 句子由程式照規則裡的樣板組，你只要回「哪幾條成立」的編號，放進 conds 陣列：
    a. 該條有「輸出條件」時，**每一條都要判斷過**，把所有成立的編號都放進 conds，不要只回第一個、不要因為前面已經成立就跳過後面。條件可能是在講取到的值，也可能是在講整份 log 裡有沒有某個字串，兩種都要照字面判斷，不要自己加條件也不要自己放寬。
-   b. 所有條件都不成立（或該條沒有「輸出條件」）時，conds 給 ["{cond_default}"]。
+   b. 所有條件都不成立（或該條沒有「輸出條件」）時，conds 給 ["{cond_default}"] —— 句子就用該條「輸出」裡編號 {cond_default} 那一句。**不要因為沒有條件成立就不輸出這一筆，也不要挑一個最接近的編號湊上去，更不要自己改寫編號 {cond_default} 那一句。**
    c. 該條一次都沒命中，而且沒有任何針對「沒命中」的條件成立時，conds 給 ["{cond_missing}"]。
    d. "{cond_default}" 與 "{cond_missing}" 都只能單獨出現 —— 有任何一條編號成立時，就不要再放這兩個。conds 不可以是空陣列。
 6. extracts 的每一筆是一個物件，只有這 {extract_count} 個鍵，不要多也不要少：
@@ -689,6 +689,8 @@ PROMPT_TEMPLATE = """你是一個 log 分析助手。請對下面這份 log 做�
 
 === 輸出範例（形狀參考，內容請照這份 log 實際填） ===
 {example}
+
+{example_note}
 
 === 要分析的 log ===
 {log}
@@ -728,28 +730,34 @@ PROMPT_TEMPLATE_CASES_ONLY = """你是一個 log 分析助手。下面這一段�
 {log}
 """
 
-OUTPUT_EXAMPLE = """{
-  "extracts": [
-    {"item": "測試模式", "value": "debug mode", "conds": ["1"]},
-    {"item": "連接裝置", "value": "COM7", "conds": ["0"]},
-    {"item": "連接裝置", "value": "COM8", "conds": ["0"]},
-    {"item": "失敗的測項", "value": "", "conds": ["X"]},
-    {"item": "套件版本", "value": ["1.4.2", "PPS-1234"], "conds": ["0"]}
-  ],
-  "verdict": [
-    {"case_id": "CASE-001", "evidence": "（log 裡的完整一行，整行照抄）"}
-  ]
-}"""
+# ===========================================================================
+# 輸出範例。**由實際載入的規則組出來**（render_example()），不是寫死的一份。
+#
+# 寫死的那一份會列到這份規則集裡根本不存在的項目名稱，也會給某一條規則用不到
+# 的條件編號 —— 例如清單裡只有三條、都沒有「輸出條件」，範例卻示範了一筆
+# item 是「失敗的測項」、一筆 conds 是 ["1"]。範例和清單打架時 AI 照的是範例，
+# 於是回來的 item 不在清單裡、conds 不是合法編號，被擋下、重問，重問用完就整
+# 次失敗；就算沒失敗，看起來也像「AI 不照規則走」。組出來的範例永遠一致。
+#
+# 範例裡的值一律用佔位字串。寫成看起來像真值的字（"debug mode"）會被 AI 照抄
+# 進 value，然後在「值必須出自 log」那一關被擋下 —— 同樣是一次沒必要的重問。
+# ===========================================================================
 
-# PROMPT_TEMPLATE_CASES_ONLY 用的範例。extracts 是空陣列 —— 範例裡放一筆的話，
-# AI 會照著填一筆回來，然後在 _check_names_are_defined() 被擋下（那個階段一個
-# 項目名稱都沒定義），變成一次沒有必要的重問。
-OUTPUT_EXAMPLE_CASES_ONLY = """{
-  "extracts": [],
-  "verdict": [
-    {"case_id": "PRE-001", "evidence": "（這一段裡的完整一行，整行照抄）"}
-  ]
-}"""
+# 「多筆處理」寫了這四個字的規則，範例給兩筆。
+ALL_MATCHES_PHRASE = "全部列出"
+
+EXAMPLE_VALUE = "（照抄 log 裡取到的原文）"
+EXAMPLE_VALUE_MORE = "（同一條命中的下一個，照抄原文）"
+EXAMPLE_EVIDENCE = "（log 裡的完整一行，整行照抄）"
+EXAMPLE_EVIDENCE_SECTION = "（這一段裡的完整一行，整行照抄）"
+
+# 範例每一筆的 conds 都寫編號 0（所有輸出條件都不成立）：那是最常見的情形，
+# 也是最容易被 AI 自己改掉的那一種。範例只能示範一種，所以底下這一句把
+# 「實際要照哪幾條成立來放」補完。
+EXAMPLE_NOTE = ('範例裡每一筆的 conds 都寫成 ["%s"]，那只是「這一條的輸出條件'
+                '一條都不成立」時的樣子 —— 實際上有哪幾條成立就放哪幾個編號，'
+                '一條都不成立才給 ["%s"]。範例裡的值是佔位字串，請換成 log 裡'
+                '真正取到的原文。')
 
 # ===========================================================================
 # summary：最後印在畫面上給人看的那一段字。
@@ -863,6 +871,7 @@ _CASE_HEADER = "[案例 "
 _COND_HEADER = "輸出條件："
 _OUTPUT_FIELD = "輸出："
 _ITEM_FIELD = "項目名稱："
+_MULTI_FIELD = "多筆處理："
 
 
 def _split_numbered(line):
@@ -931,7 +940,8 @@ def _parse_extract_rules():
 
         if line.startswith(_EXTRACT_HEADER) and line.endswith("]"):
             current = {"ident": line[len(_EXTRACT_HEADER):-1].strip(),
-                       "item": "", "conditions": {}, "outputs": {}}
+                       "item": "", "multiple": "",
+                       "conditions": {}, "outputs": {}}
             rules.append(current)
             section = None
             continue
@@ -969,6 +979,10 @@ def _parse_extract_rules():
 
         if line.startswith(_ITEM_FIELD):
             current["item"] = line[len(_ITEM_FIELD):].strip()
+        elif line.startswith(_MULTI_FIELD):
+            # 只有輸出範例用得到（「全部列出」的規則要示範兩筆）。這一欄的
+            # 內容本身是給 AI 看的，照原樣送出去；除了這一件事，程式不讀它。
+            current["multiple"] = line[len(_MULTI_FIELD):].strip()
         elif line.startswith(_OUTPUT_FIELD):
             # 單行寫法 "輸出：<句子>"，等於編號 0。
             current["outputs"][0] = line[len(_OUTPUT_FIELD):].strip()
@@ -1982,18 +1996,89 @@ def render_extracts():
             continue
 
         if stripped == _OUTPUT_FIELD:
-            lines.append("輸出（編號和上面的輸出條件對應，編號 %s 是所有條件都"
-                         "不成立時用的那一句）：" % COND_DEFAULT)
+            lines.append("輸出（編號和上面的輸出條件對應；上面那些條件**一條都"
+                         "不成立**時用編號 %s 那一句，conds 給 [\"%s\"]）："
+                         % (COND_DEFAULT, COND_DEFAULT))
             continue
 
         if stripped.startswith(_OUTPUT_FIELD):
-            lines.append("輸出（編號 %s，所有條件都不成立時用這一句）：%s"
+            lines.append("輸出（這一條沒有輸出條件，所以 conds 一律給 [\"%s\"]，"
+                         "句子就是這一句）：%s"
                          % (COND_DEFAULT, stripped[len(_OUTPUT_FIELD):].strip()))
             continue
 
         lines.append(line)
 
     return "\n".join(lines)
+
+
+def _example_parts(rule):
+    """這一條規則的「要取什麼」要取幾個值 —— 看它的句子樣板用到第幾段。
+
+    樣板裡出現 <取到的內容2> 就是要兩段，value 在範例裡就要寫成陣列。單值規則
+    的樣板只會有不帶序號的那個佔位字串，所以回一段。
+    """
+    templates = [rule["default"]] + [cond["template"] for cond in rule["conds"]]
+    count = 1
+    while any(VALUE_PLACEHOLDER_INDEXED % (count + 1) in one for one in templates):
+        count += 1
+    return count
+
+
+def _example_rows():
+    """範例的 extracts：一條規則一筆，conds 一律編號 0。
+
+    「全部列出」的規則給兩筆（item 相同、value 不同），因為那是它唯一特別的
+    地方；一筆的範例看不出「同一條可以有好幾筆」。
+    """
+    rows = []
+    for rule in EXTRACT_RULES:
+        count = _example_parts(rule)
+        value = ([EXAMPLE_VALUE] * count) if count > 1 else EXAMPLE_VALUE
+        row = {"item": rule["item"], "value": value, "conds": [COND_DEFAULT]}
+        rows.append(row)
+        if ALL_MATCHES_PHRASE in rule.get("multiple", ""):
+            more = dict(row)
+            more["value"] = (([EXAMPLE_VALUE_MORE] * count) if count > 1
+                             else EXAMPLE_VALUE_MORE)
+            rows.append(more)
+    return rows
+
+
+def _example_json(rows, case_id, evidence):
+    """把範例排成每一筆一行的 JSON —— 縮排版的話，一份範例就幾十行。"""
+    body = ",\n".join("    " + json.dumps(
+        {key: row[key] for key in AI_EXTRACT_KEYS}, ensure_ascii=False)
+        for row in rows)
+    verdict = json.dumps({"case_id": case_id, "evidence": evidence},
+                         ensure_ascii=False)
+    extracts = ('[\n%s\n  ]' % body) if rows else "[]"
+    return ('{\n  "extracts": %s,\n  "verdict": [\n    %s\n  ]\n}'
+            % (extracts, verdict))
+
+
+def _example_case_id():
+    """範例的 case_id：合法編號裡的第一個（和 prompt 裡那一行列的順序相同）。
+
+    寫死的話，判 post 的時候範例會給 PRE-001，而那一次的合法編號只有
+    POST-xxx —— AI 照著範例填就被擋下、重問。
+    """
+    return sorted(CASE_TABLE)[0] if CASE_TABLE else UNKNOWN_CASE_ID
+
+
+def render_example():
+    """PROMPT_TEMPLATE 用的範例：一條規則一筆。"""
+    return _example_json(_example_rows(), _example_case_id(), EXAMPLE_EVIDENCE)
+
+
+def render_example_cases_only():
+    """PROMPT_TEMPLATE_CASES_ONLY 用的範例。
+
+    extracts 是空陣列 —— 範例裡放一筆的話，AI 會照著填一筆回來，然後在
+    _check_names_are_defined() 被擋下（那個階段一個項目名稱都沒定義），變成
+    一次沒有必要的重問。
+    """
+    return _example_json([], _example_case_id(), EXAMPLE_EVIDENCE_SECTION)
 
 
 def _key_doc(schema):
@@ -2032,7 +2117,7 @@ def build_prompt(log_text, name="", first=0, last=0):
 
     if not EXTRACT_RULES:
         return _fill(PROMPT_TEMPLATE_CASES_ONLY, "PROMPT_TEMPLATE_CASES_ONLY",
-                     example=OUTPUT_EXAMPLE_CASES_ONLY, **common)
+                     example=render_example_cases_only(), **common)
 
     section_rule = SECTION_RULE_NONE
     if name and first:
@@ -2049,7 +2134,8 @@ def build_prompt(log_text, name="", first=0, last=0):
         missing_rule=MISSING_RULE_ON if REPORT_MISSING else MISSING_RULE_OFF,
         section_rule=section_rule,
         extracts=render_extracts(),
-        example=OUTPUT_EXAMPLE,
+        example=render_example(),
+        example_note=EXAMPLE_NOTE % (COND_DEFAULT, COND_DEFAULT),
         **common)
 
 
