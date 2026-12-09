@@ -194,7 +194,7 @@ def main():
                         help="要分析的 log 檔")
     parser.add_argument("--out-dir", metavar="資料夾",
                         help="三個產出寫到這裡；不給就用設定區的 OUT_DIR"
-                             "（預設是 tools/）")
+                             "（預設是這個檔案所在的資料夾）")
     parser.add_argument("--demo", action="store_true",
                         help="第一步用收集腳本的內建假頁面，不連線、"
                              "不需要 requests")

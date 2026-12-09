@@ -1,0 +1,446 @@
+#!/usr/bin/env python3
+"""把這一整套打包成**一個** .py —— 給「只能上傳一個檔案」的系統用。
+
+    python tools/build_single_file.py
+
+產出 tools/pps_log_all_in_one.py：一個檔案，沒有任何專案內的 import，
+把 log 丟給它就吐出要貼的那段文字。
+
+    python pps_log_all_in_one.py mylog.log
+
+**它是產生物，不要手改。** 要改行為就改 tools/ 與 scripts/script_utils/ 底下
+那九支來源，再跑一次這一支。產出的檔頭也寫著同一句話。
+
+怎麼打包的
+----------
+不是把九支的程式碼接成一大塊 —— 那會立刻撞名（`_fill`、`_HERE`、`main` 在好
+幾支裡都有，意思還不一樣）。做法是把每一支的原始碼**原封不動**存成一個字串，
+執行時各自 exec 進自己的模組命名空間，再註冊到 sys.modules：
+
+    sys.modules["script_utils"]          ← 假的套件，掛著下面那幾支
+    sys.modules["script_utils.logger"]
+    sys.modules["analyze_log"]           ← `from script_utils import …` 照樣找得到
+
+所以每一支在單一檔裡看到的命名空間，和它單獨被 import 時**一模一樣**：不必改
+一個字，撞名也不可能發生。
+
+三步的流程本身**不重寫**。單一檔把 run_all.py 也包進去，只把它那一行
+`subprocess.call([python, 腳本, …])` 換成「找出對應的模組、改好 sys.argv、
+呼叫它的 main()」。所以流程、訊息、回傳值、刪舊檔那些規矩都是 run_all.py 那
+一份，不會有第二份慢慢飄掉。
+
+回傳值
+------
+    0   產出寫好了
+    1   來源有問題（少檔案、含 ''' 不能內嵌、compile 不過）
+"""
+
+import io
+import os
+import sys
+
+
+# ===========================================================================
+# 設定區
+# ===========================================================================
+
+# 產出的檔名，寫在 tools/ 底下。
+OUT_NAME = "pps_log_all_in_one.py"
+
+# 要內嵌的來源，**順序就是相依順序**（被依賴的排前面）。
+#   (模組名, 路徑（相對於專案根）, 在不在 script_utils 這個套件底下)
+SOURCES = (
+    ("logger", "scripts/script_utils/logger.py", True),
+    ("http_utils", "scripts/script_utils/http_utils.py", True),
+    ("pps_log_utils", "scripts/script_utils/pps_log_utils.py", True),
+    ("ai_utils", "scripts/script_utils/ai_utils.py", True),
+    ("confluence_utils", "scripts/script_utils/confluence_utils.py", True),
+    ("collect_rules_from_confluence", "tools/collect_rules_from_confluence.py", False),
+    ("analyze_log", "tools/analyze_log.py", False),
+    ("format_report_note", "tools/format_report_note.py", False),
+    ("run_all", "tools/run_all.py", False),
+)
+
+# 進來就先 exec 的那幾支（不碰 requests、也不讀檔，所以早載沒有副作用）。
+EAGER = ("logger", "http_utils", "pps_log_utils", "ai_utils", "confluence_utils")
+
+# 真的要用到才 exec 的那幾支。analyze_log 一被 import 就會去載 rules.json
+# （它自己那段 `if __name__ != "__main__"`），所以它一定要等第一步收完規則。
+LAZY = ("collect_rules_from_confluence", "analyze_log", "format_report_note",
+        "run_all")
+
+# 腳本檔名 → 模組名。run_all 把腳本路徑交給 subprocess，內嵌版靠這張表換回模組。
+BY_SCRIPT = {
+    "collect_rules_from_confluence.py": "collect_rules_from_confluence",
+    "analyze_log.py": "analyze_log",
+    "format_report_note.py": "format_report_note",
+}
+
+# 產出檔最上面那個設定區：變數名 → 它住在哪一支的設定區。
+# 使用者只改產出檔最上面那一段，這張表負責把值搬到真正在用它的那一支。
+SETTINGS = (
+    ("CONFLUENCE_URL", "collect_rules_from_confluence",
+     "Confluence 站台根網址，例如 https://wiki.example.com"),
+    ("CONFLUENCE_TOKEN", "collect_rules_from_confluence",
+     "Confluence 的 personal access token（和 Jira 的 PAT 不能互用）"),
+    ("ROOT_PAGE", "collect_rules_from_confluence",
+     "版本頁（v1.0、v2.0…）的共同父頁面，數字 id 或網址。--all 要從這裡起步"),
+    ("SPACE_KEY", "collect_rules_from_confluence",
+     "空間代號。只在沒填 ROOT_PAGE、改用「空間＋標題」找第一層時用到"),
+    ("AI_CONNECTION", "analyze_log",
+     "AI 連線字串，格式 provider:endpoint:shareCode"),
+    ("AI_API_KEY", "analyze_log", "AI 的 API key"),
+)
+
+# 三個引號的 r 字串當容器：內嵌的程式碼在產出檔裡**看得見原文**，不是 base64。
+# 來源裡出現這三個字就包不起來，所以打包時會擋下來。
+QUOTE = "'" * 3
+
+# ===========================================================================
+
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_ROOT = os.path.dirname(_HERE)
+
+
+HEADER = '''#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""一個 log 進去，一段可以貼的文字出來。整套工具打包在這一個檔案裡。
+
+    python @@OUT@@ mylog.log
+    python @@OUT@@ mylog.log --out-dir ./out
+    python @@OUT@@ mylog.log --demo          # 不連線，用內建的假頁面
+    python @@OUT@@ mylog.log --skip-collect  # 用現成的 rules.json
+    python @@OUT@@ mylog.log --phase pre     # 指定判哪一段
+
+依序做三件事，和分開跑那三支腳本完全一樣：
+
+    1. 走 Confluence 的頁面階層收規則（--all）  →  rules.json
+    2. 切段、組 prompt、問 AI、四道守門、組報告  →  report.json
+    3. 把報告排成要貼的那一段文字              →  note.txt
+
+要連線的話先 pip install requests，再填下面那個設定區。
+
+===========================================================================
+ 這個檔案是**產生物，不要手改**。
+ 它由 tools/build_single_file.py 把下面這九支的原始碼原封不動包起來：
+
+@@LISTING@@
+
+ 改行為請改那幾支，再跑一次 `python tools/build_single_file.py`。
+ 手改這個檔案的話，下一次打包就把你的修改蓋掉。
+===========================================================================
+"""
+
+import os
+import sys
+import types
+
+
+# ===========================================================================
+# 設定區：要填的就這幾個。空字串＝不覆寫，用內嵌那一份的預設值。
+#
+# 每一個都會被搬到真正在用它的那一支的設定區（見 _SETTING_HOME）。名字打錯
+# 不會悄悄沒效果 —— 搬不過去會印一行警告。
+#
+# 其餘幾十個設定（句子樣板、版面、要不要印哪一行）都在內嵌的原始碼裡，各支的
+# 設定區照原樣存在。要改那些就改來源再重新打包。
+# ===========================================================================
+
+@@SETTINGS@@
+# ===========================================================================
+'''
+
+
+MIDDLE = '''
+
+# 變數名 → 它住在哪一支的設定區。
+_SETTING_HOME = {
+@@HOMES@@}
+
+# 進來就 exec 的那幾支。
+_EAGER = (@@EAGER@@)
+
+# 在 script_utils 這個（假的）套件底下的那幾支。
+_IN_PACKAGE = (@@IN_PACKAGE@@)
+
+# 腳本檔名 → 模組名。run_all 交給 subprocess 的是腳本路徑，這張表換回模組。
+_BY_SCRIPT = {
+@@BY_SCRIPT@@}
+
+_PACKAGE = "script_utils"
+
+_loaded = {}
+
+
+def _package():
+    """假的 script_utils 套件。
+
+    `from script_utils import ai_utils` 會先看 sys.modules 有沒有
+    "script_utils.ai_utils"，再看套件上有沒有同名的屬性 —— 兩個都由這裡掛上，
+    所以內嵌的程式碼一個字都不用改。__path__ 給空的：這個套件沒有檔案系統上的
+    位置，而留著這個屬性才算一個套件。
+    """
+    pkg = sys.modules.get(_PACKAGE)
+    if pkg is None:
+        pkg = types.ModuleType(_PACKAGE)
+        pkg.__path__ = []
+        pkg.__doc__ = "內嵌於 %s 的 script_utils" % os.path.basename(
+            os.path.abspath(__file__))
+        # 還沒 exec 的那幾支，靠這個在被 import 的那一刻才載進來（PEP 562）。
+        # 有了它，誰先誰後都無所謂 —— _EAGER 只是讓順序明確、問題早點浮出來，
+        # 正確性不靠它。
+        pkg.__getattr__ = _package_attr
+        sys.modules[_PACKAGE] = pkg
+    return pkg
+
+
+def _package_attr(name):
+    """script_utils.<名字> 被要到、而那一支還沒載的時候走這裡。"""
+    if name in _IN_PACKAGE:
+        return _module(name)
+    raise AttributeError("內嵌的 script_utils 裡沒有 %s" % name)
+
+
+def _apply_settings(name, mod):
+    """把最上面那個設定區的值搬進這一支。空字串＝不覆寫。"""
+    for key, home in sorted(_SETTING_HOME.items()):
+        if home != name:
+            continue
+        value = globals().get(key, "")
+        if value == "" or value is None:
+            continue
+        if not hasattr(mod, key):
+            print("⚠️ 設定 %s 搬不過去：%s 裡沒有這個名字（來源改過了？）"
+                  % (key, name), file=sys.stderr)
+            continue
+        setattr(mod, key, value)
+
+
+def _module(name):
+    """把某一支 exec 進它自己的命名空間，回那個模組。只會 exec 一次。
+
+    註冊 sys.modules 在 exec **之前**：內嵌的程式碼在 import 的途中又被 import
+    回來時（相依成環、或 import 自己）才不會 exec 第二次。
+    """
+    if name in _loaded:
+        return _loaded[name]
+
+    # 假的套件要先在 sys.modules 裡 —— 內嵌的程式碼第一行 import 就可能是
+    # `from script_utils import …`，而那一步會先去找 script_utils 本身。
+    _package()
+
+    source = _SOURCES[name]
+    where = os.path.abspath(__file__)
+
+    mod = types.ModuleType(name)
+    # __file__ 指到這個單一檔。內嵌的那幾支拿它算 _HERE，所以 rules.json、
+    # report.json、test.log 這些預設路徑就落在這個檔案旁邊 —— 正是要的。
+    mod.__file__ = where
+    mod.__doc__ = None
+
+    sys.modules[name] = mod
+    if name in _IN_PACKAGE:
+        sys.modules["%s.%s" % (_PACKAGE, name)] = mod
+        setattr(_package(), name, mod)
+    _loaded[name] = mod
+
+    # compile 的檔名會出現在 traceback 裡 —— 寫清楚是哪一支的第幾行，不然
+    # 所有的錯都指到這個單一檔的同一行。
+    code = compile(source, "<%s 內嵌於 %s>" % (name, os.path.basename(where)),
+                   "exec")
+    exec(code, mod.__dict__)
+
+    _apply_settings(name, mod)
+    return mod
+
+
+def _run_main(mod, argv, label):
+    """改好 sys.argv 再呼叫那一支的 main()，回它的回傳值。
+
+    那幾支都是 argparse + `return 整數` 的寫法，所以這樣叫和跑子行程等價。
+    SystemExit 要自己接：它們有些致命錯誤是 `raise SystemExit("訊息")`，在子
+    行程裡那會印訊息、回 1，這裡要把同樣的事做出來。
+    """
+    old_argv = sys.argv
+    sys.argv = [label] + list(argv)
+    try:
+        code = mod.main()
+    except SystemExit as exc:
+        code = exc.code
+        if isinstance(code, str):
+            print(code, file=sys.stderr)
+            code = 1
+    finally:
+        sys.argv = old_argv
+
+    if code is None:
+        return 0
+    try:
+        return int(code)
+    except (TypeError, ValueError):
+        return 1
+
+
+class _InProcess(object):
+    """頂掉 run_all 的 subprocess。
+
+    run_all 送進來的是 [python, <腳本路徑>, …]。這裡把腳本換成內嵌的模組、
+    直接呼叫它的 main()，所以流程那一份程式碼完全不用動 —— 單一檔和分開跑
+    的差別，就只有這一個類別。
+    """
+
+    def call(self, command):
+        script = os.path.basename(command[1])
+        name = _BY_SCRIPT.get(script)
+        if name is None:
+            print("內嵌版認不得這一支腳本：%s" % script, file=sys.stderr)
+            return 127
+        return _run_main(_module(name), command[2:], script)
+
+
+def main():
+    for name in _EAGER:
+        _module(name)
+
+    runner = _module("run_all")
+    # 名字在呼叫的時候才查，所以 exec 完再換也來得及。
+    runner.subprocess = _InProcess()
+    return runner.main()
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+'''
+
+
+def _render(template, values):
+    """把樣板裡的 @@名字@@ 換掉。
+
+    不用 % 或 .format()：樣板內容就是程式碼，裡面滿滿的 %s 和大括號 —— 用那兩
+    種的話每一個都要跳脫，而漏跳脫的症狀是「打包時莫名的 TypeError」。
+    """
+    text = template
+    for token, value in values.items():
+        if token not in text:
+            raise SystemExit("樣板裡沒有 %s —— 樣板和這裡對不上了" % token)
+        text = text.replace(token, value)
+    left = [one for one in text.split("@@")[1::2] if one.isupper()]
+    if left:
+        raise SystemExit("樣板裡還有沒換掉的佔位字串：%s"
+                         % "、".join("@@%s@@" % one for one in left))
+    return text
+
+
+def _read(path):
+    full = os.path.join(_ROOT, path)
+    if not os.path.isfile(full):
+        raise SystemExit("找不到來源：%s" % full)
+    with io.open(full, "r", encoding="utf-8") as handle:
+        return handle.read()
+
+
+def _check(name, path, source):
+    """內嵌得起來嗎。擋下來的兩種都會讓產出檔語法壞掉，而且錯誤訊息很難看。"""
+    if QUOTE in source:
+        raise SystemExit(
+            "%s（%s）裡出現了 %s —— 內嵌用的就是這個引號，包不起來。\n"
+            "把那幾個字改掉，或改 build_single_file.py 的 QUOTE。" % (name, path, QUOTE))
+    if source.rstrip("\n").endswith("\\"):
+        raise SystemExit("%s（%s）最後一行以反斜線結尾，r字串不能這樣結尾" % (name, path))
+    try:
+        compile(source, path, "exec")
+    except SyntaxError as exc:
+        raise SystemExit("%s（%s）自己就 compile 不過：%s" % (name, path, exc))
+
+
+def _settings_block():
+    lines = []
+    for key, _home, note in SETTINGS:
+        lines.append("# %s" % note)
+        lines.append('%s = ""' % key)
+        lines.append("")
+    return "\n".join(lines)
+
+
+def _listing():
+    width = max(len(name) for name, _path, _pkg in SOURCES)
+    return "\n".join("     %-*s  %s" % (width, name, path)
+                     for name, path, _pkg in SOURCES)
+
+
+def build():
+    sources = []
+    for name, path, in_package in SOURCES:
+        source = _read(path)
+        _check(name, path, source)
+        sources.append((name, path, in_package, source))
+
+    out = [_render(HEADER, {
+        "@@OUT@@": OUT_NAME,
+        "@@LISTING@@": _listing(),
+        "@@SETTINGS@@": _settings_block(),
+    })]
+
+    out.append("\n\n# ====== 內嵌的原始碼（原封不動，一個字都沒改）======\n")
+    out.append("_SOURCES = {}\n")
+    for name, path, _in_package, source in sources:
+        out.append("\n# --- %s（來源：%s，%d 行）---\n"
+                   % (name, path, len(source.splitlines())))
+        out.append("_SOURCES[%r] = r%s%s%s\n" % (name, QUOTE, source, QUOTE))
+
+    out.append(_render(MIDDLE, {
+        "@@HOMES@@": "".join('    %r: %r,\n' % (key, home)
+                             for key, home, _note in SETTINGS),
+        "@@EAGER@@": ", ".join("%r" % name for name in EAGER) + ",",
+        "@@IN_PACKAGE@@": ", ".join("%r" % name
+                                    for name, _path, in_package in SOURCES
+                                    if in_package) + ",",
+        "@@BY_SCRIPT@@": "".join('    %r: %r,\n' % (script, name)
+                                 for script, name in sorted(BY_SCRIPT.items())),
+    }))
+
+    text = "".join(out)
+
+    try:
+        compile(text, OUT_NAME, "exec")
+    except SyntaxError as exc:
+        raise SystemExit("打包出來的檔案 compile 不過（第 %s 行）：%s"
+                         % (exc.lineno, exc.msg))
+
+    return text, sources
+
+
+def main():
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+    except AttributeError:
+        pass
+
+    try:
+        text, sources = build()
+    except SystemExit as exc:
+        print(exc, file=sys.stderr)
+        return 1
+
+    out_path = os.path.join(_HERE, OUT_NAME)
+    with io.open(out_path, "w", encoding="utf-8", newline="\n") as handle:
+        handle.write(text)
+
+    width = max(len(name) for name, _p, _k, _s in sources)
+    for name, path, _in_package, source in sources:
+        print("  %-*s  %5d 行  %s" % (width, name, len(source.splitlines()), path))
+    print("")
+    print("寫出 : %s" % out_path)
+    print("共   : %d 行、%d 字元（九支來源 %d 行）"
+          % (len(text.splitlines()), len(text),
+             sum(len(source.splitlines()) for _n, _p, _k, source in sources)))
+    print("")
+    print("這一個檔案就是要上傳的東西。試跑：")
+    print("  python %s <log 路徑> --demo" % OUT_NAME)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

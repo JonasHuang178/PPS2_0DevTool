@@ -8,7 +8,7 @@
 
 ---
 
-## 1. 五支腳本，一條流程
+## 1. 六支腳本，一條流程
 
 從 Confluence 上的規則表格、加上一份 log，到一段可以貼進票裡的文字。
 **兩個輸入各自先變成一份 JSON，再合起來分析** —— 這是預設的跑法：
@@ -20,6 +20,7 @@
 | [`analyze_log.py`](analyze_log.py) | 兩份 JSON 合起來分析（呼叫 AI） | `log.json` + `rules.json` → `report.json` |
 | [`format_report_note.py`](format_report_note.py) | 把報告排成一段可以往別處貼的文字 | `report.json` → 純文字 |
 | [`run_all.py`](run_all.py) | 一個 log，三步跑完（收規則 → 分析 → 組文字） | log → `rules.json` + `report.json` + `note.txt` |
+| [`build_single_file.py`](build_single_file.py) | 把整套打包成**一個** .py | 九支來源 → `pps_log_all_in_one.py` |
 
 ```
       mylog.log                 Confluence
@@ -118,6 +119,72 @@ log    : /…/mylog.log
 > argparse 和全域狀態（`analyze_log.py` 在同一個行程裡只載一次規則），串成
 > 一個行程要嘛複製它們的 `main()`、要嘛去動它們的全域變數 —— 兩種都會讓
 > 「單獨跑」和「串起來跑」慢慢長出差異，而那種差異只在出事的時候才被發現。
+
+### 只能放一個檔案的時候：`build_single_file.py`
+
+要把這套東西放到「只收一個 .py」的系統上，就打包成一個檔案：
+
+```bash
+python tools/build_single_file.py
+```
+
+```
+  logger                            89 行  scripts/script_utils/logger.py
+  http_utils                       194 行  scripts/script_utils/http_utils.py
+  pps_log_utils                   1503 行  scripts/script_utils/pps_log_utils.py
+  ai_utils                         739 行  scripts/script_utils/ai_utils.py
+  confluence_utils                 989 行  scripts/script_utils/confluence_utils.py
+  collect_rules_from_confluence   1809 行  tools/collect_rules_from_confluence.py
+  analyze_log                     2964 行  tools/analyze_log.py
+  format_report_note               442 行  tools/format_report_note.py
+  run_all                          291 行  tools/run_all.py
+
+寫出 : /…/tools/pps_log_all_in_one.py
+共   : 9290 行、298389 字元（九支來源 9020 行）
+```
+
+`pps_log_all_in_one.py` 就是要上傳的那一個檔案。它沒有任何專案內的 import，
+命令列和 `run_all.py` 一模一樣：
+
+```bash
+python pps_log_all_in_one.py mylog.log
+```
+
+#### 它是怎麼變成一個檔案的
+
+**不是把九支接成一大塊** —— 那會立刻撞名（`_fill`、`_HERE`、`main` 在好幾支裡
+都有，意思還不一樣）。做法是把每一支的原始碼**原封不動**存成一個字串，執行時
+各自 `exec` 進自己的模組命名空間，再註冊到 `sys.modules`：
+
+```
+sys.modules["script_utils"]            ← 假的套件（__getattr__ 負責延遲載入）
+sys.modules["script_utils.logger"]
+sys.modules["analyze_log"]             ← `from script_utils import …` 照樣找得到
+```
+
+所以每一支在單一檔裡看到的命名空間，和它單獨被 import 時**一模一樣**：來源
+不必改一個字，撞名也不可能發生。traceback 也還指得準（`<analyze_log 內嵌於
+pps_log_all_in_one.py>` 第幾行），不是全部指到同一行。
+
+三步的流程**沒有第二份**。單一檔把 `run_all.py` 也包進去，只把它那一行
+`subprocess.call([python, 腳本, …])` 換成「查出對應的模組、改好 `sys.argv`、
+呼叫它的 `main()`」—— 一個十行的類別。所以流程、訊息、回傳值、刪舊檔那些規矩
+都是 `run_all.py` 那一份。
+
+| | |
+|---|---|
+| 要填的設定 | 單一檔**最上面**那個設定區：`CONFLUENCE_URL`、`CONFLUENCE_TOKEN`、`ROOT_PAGE`、`SPACE_KEY`、`AI_CONNECTION`、`AI_API_KEY`。空字串＝不覆寫 |
+| 其餘幾十個設定 | 在內嵌的原始碼裡，各支的設定區照原樣存在。要改那些就改來源再重新打包 |
+| 產出位置 | 預設和單一檔同一個資料夾（`rules.json`、`report.json`、`note.txt`）。唯讀的話用 `--out-dir` |
+| 還要裝什麼 | 只有 `requests`（第 2 節）。`--demo` 連它都不用 |
+
+> **單一檔是產生物，不要手改。** 檔頭也寫著同一句。要改行為就改 `tools/` 與
+> `scripts/script_utils/` 底下那九支，再跑一次打包。它**不進 git**（見第 7 節）
+> —— 同一份程式碼有兩份在版控裡，遲早會有人改錯那一份。
+
+打包前會先擋三件事：來源裡出現內嵌用的那組引號（包不起來）、最後一行以反斜線
+結尾（r 字串不能這樣結尾）、來源自己 `compile` 不過。產出也會再 `compile`
+一次才寫檔，所以不會寫出一個語法壞掉的檔案。
 
 為什麼切段自己一步：解析 log 的規則（邊界長什麼樣、哪一行算哪一段）**只有
 `pps_log.py` 和它底下的 [`pps_log_utils.py`](../scripts/script_utils/pps_log_utils.py)
@@ -1299,9 +1366,15 @@ python tools/analyze_log.py --log-json log.json
 
 ---
 
-## 7. rules.json 不進 git
+## 7. 產生物不進 git
 
-它是產生物，而且內容是公司內部的測試規則，所以在 `.gitignore` 裡。
+`.gitignore` 裡有這幾個，都是產生物：
+
+| | 為什麼 |
+|---|---|
+| `tools/rules.json` | 內容是公司內部的測試規則 |
+| `tools/report.json`、`tools/note.txt`、`tools/log.json` | 某一份 log 的分析結果，一次一次換 |
+| `tools/pps_log_all_in_one.py` | 打包出來的單一檔。同一份程式碼有兩份在版控裡，遲早會有人改錯那一份 —— 要就跑一次 `python tools/build_single_file.py` |
 
 要帶著走就自己複製一份，或用 `-o` 寫到別的地方：
 
