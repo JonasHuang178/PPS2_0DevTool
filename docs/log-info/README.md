@@ -43,9 +43,12 @@ Chip ID         : 98 3C 98 B3 76 D7 08 04
 
 | 欄位 | 取值方式 |
 |---|---|
-| Pattern Info 的 Author / Version | **已定案**：`post` 的 `…-… - Author : …, Version : …(g…)` |
-| Log Info 的 Execute Time / Result | **已定案**：Result 吃 post 結果區塊的 `[Test Pass ]` / `[Test Fail ]`，Execute Time 是 `Time : 開始 -> 結束` 相減的時長 |
-| Git Info 的 Category / Branch / SHA | **已定案**：`post` 區段裡 `Binary(…) Version : …` 那一行 |
+| Pattern Info 的 Author / Version | **已定案**：`…-… - Author : …, Version : …(g…)` 那一行 |
+| Log Info 的 Execute Time / Result | **已定案**：Result 吃結果區塊的 `[Test Pass ]` / `[Test Fail ]`，Execute Time 是 `Time : 開始 -> 結束` 相減的時長 |
+| Git Info 的 Category / Branch / SHA | **已定案**：`Binary(…) Version : …` 那一行 |
+
+上面三條搜的範圍是 `post` **加上它後面的結果區塊** —— 那幾行落在「結束 `post`
+的那條分隔線」的哪一側沒有意義，而只搜 `post` 的話落在後面的會整批取不到。
 
 畫面上 14 欄的規則**都定案了**，細節見 [cli.md](cli.md)。另外還有幾個取到但
 不顯示的值（pattern 的 SHA 與名稱、git 的 component 與 build_date），只記錄

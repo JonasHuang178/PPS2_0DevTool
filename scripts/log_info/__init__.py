@@ -18,7 +18,7 @@ __all__ = ["FEATURE_NAME", "FEATURE_VERSION", "SOURCE_SUFFIX"]
 # 這個功能的畫面產出不會脫離產生它的環境，所以版號沒有一份報告可以承載 ——
 # 入口腳本因此在開始時把它記進診斷輸出，那是唯一看得到它的地方。
 FEATURE_NAME = "Log Info"
-FEATURE_VERSION = "v2.12.0"
+FEATURE_VERSION = "v2.13.0"
 
 # 這個功能挑選的檔案類型。
 SOURCE_SUFFIX = ".log"

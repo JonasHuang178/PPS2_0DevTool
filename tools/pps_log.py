@@ -86,7 +86,7 @@ def _print_test_result(result):
     print("  測試結果")
     if not result["present"]:
         print("    （找不到結果區塊：post 的最後一行不是分隔線，"
-              "或它上面沒有另一條）")
+              "或它後面沒有另一條）")
         return
 
     print("    行號     : %d - %d" % tuple(result["lines"]))
@@ -168,7 +168,7 @@ def _print_markers(doc, path):
     for text, label in expected.items():
         print("  %-18s %r" % (label, text))
     print("  %-18s %d 個 '='；第 3 條結束 front_info，"
-          "第 4 條開啟結果區塊，第 5 條結束 post"
+          "第 4 條結束 post（也是結果區塊的開頭），第 5 條結束結果區塊"
           % ("分隔線", len(pps_log_utils.SEPARATOR)))
 
     print("")
@@ -194,8 +194,8 @@ def _print_markers(doc, path):
                 # 分隔線要數第幾條，因為 front_info 自己內含兩條。只說
                 # 「相符」的話，看不出來它是不是**該**結束某一段的那一條。
                 role = {3: "（結束 front_info）",
-                        4: "（結果區塊的開頭）",
-                        5: "（結束 post，也是結果區塊的結尾）"}.get(
+                        4: "（結束 post，也是結果區塊的開頭）",
+                        5: "（結果區塊的結尾）"}.get(
                     separators, "")
                 verdict = "相符：第 %d 條%s" % (separators, role)
             else:
@@ -227,8 +227,8 @@ def _print_markers(doc, path):
     elif separators < 5:
         print("")
         print("  只有 %d 條符合的分隔線；完整的 log 應該有 5 條"
-              "（front_info 內含 2 條、第 3 條結束它、"
-              "第 4、5 條夾住 post 末尾的結果區塊）"
+              "（front_info 內含 2 條、第 3 條結束它、第 4 條結束 post、"
+              "第 4 與第 5 條夾住結果區塊）"
               % separators)
     print("")
 

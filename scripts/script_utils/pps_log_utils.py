@@ -94,7 +94,7 @@ __all__ = ["SCHEMA_VERSION", "SECTION_ORDER", "SECTIONS", "FIELD_PATHS",
 #   1  只有 info（鍵 : 值 的扁平結果）
 #   2  加上 sections（五段切割）與 truncated_at
 #   3  加上 test_result（post 末尾結果區塊的判定與執行時間）
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13
 
 
 # ---------------------------------------------------------------------------
@@ -215,7 +215,7 @@ SECTION_RULES = (
     ("front_info", _is_separator,                3, INCLUSIVE),
     ("pre",        _marker(MARKER_RUN_PATTERN),  1, EXCLUSIVE),
     ("main",       _marker(MARKER_EXIT_TEST),    1, INCLUSIVE),
-    ("post",       _is_separator,                2, INCLUSIVE),
+    ("post",       _is_separator,                1, INCLUSIVE),
     ("back_info",  None,                         0, INCLUSIVE),  # 到檔案結尾
 )
 
@@ -368,16 +368,18 @@ def truncated_at(sections):
 # 測試結果（post 末尾的結果區塊）
 # ---------------------------------------------------------------------------
 #
-# post 的最後一行是一條分隔線；從那一行往上找到上一條分隔線，兩條之間就是
-# 這次測試的結果區塊：
+# post 結束在 `----> Exit Test....` 之後的**第一條**分隔線，而那一條就是結果
+# 區塊的開頭；區塊的結尾是再下一條分隔線。所以區塊整個落在 post 之後：
 #
+#     ← post 的最後一行
 #     ========================================================================
 #                                  [Test Pass ]
+#     E27T, PPS2_E27T_RDT - PPS2_E27T_RDT
 #     Time : 2026/12/03 17:34:07 -> 2026/12/03 18:30:00
 #     ========================================================================
 #
-# 往上找而不是往下找，是因為區塊的**結尾**位置是確定的（post 的最後一行），
-# 開頭不是 —— post 裡可能有任意多行訊息，而其中沒有別的分隔線。
+# 從 post 的最後一行往**下**找。兩端的位置都是確定的（post 的結束分隔線、
+# 再下一條分隔線），不必猜 —— 中間有多少行訊息都不影響。
 
 # 判定：[Test Pass ] / [Test Fail ]。
 #
@@ -442,37 +444,49 @@ def empty_test_result():
     }
 
 
-def find_result_block(section):
-    """在 post 區段裡找出結果區塊，回傳 (起, 迄) 的行號；找不到回傳 None。
+def find_result_block(sections):
+    """找出結果區塊，回傳 (起, 迄, 那幾行) ；找不到回傳 None。
 
     行號是**檔案裡從 1 開始**的絕對行號，且是兩條分隔線**之間**的範圍
     （不含分隔線本身）—— 要的是「這兩個 = 內的資訊」。
 
-    找不到的情況都回傳 None 而不是拋例外：這一段可能根本沒跑到（log 中斷）、
-    或這份 log 不是這個版面，兩者都不是程式的錯誤。
+    結果區塊**在 post 之後**：post 結束在 `----> Exit Test....` 之後的第一條
+    分隔線，而那一條就是區塊的開頭；區塊的結尾是再下一條分隔線。所以這裡
+    往**下**找，起點是 post 的最後一行。
+
+    往下找而不是在 post 裡往上找：post 的結束條件只數到第一條分隔線，區塊
+    因此整個落在 back_info 的開頭。在 post 裡找永遠找不到，而「找不到」在
+    這裡是靜默的 —— 畫面上只是判定與執行時間空白。
+
+    找不到的情況都回傳 None 而不是拋例外：log 可能根本沒跑到這裡、或這份
+    log 不是這個版面，兩者都不是程式的錯誤。
     """
-    if section is None or not section.present or not section.lines:
+    post = sections.get("post")
+    if post is None or not post.present or not post.lines:
         return None
 
-    # 最後一行必須是分隔線。不是的話代表 post 沒有正常結束，往上找只會
-    # 找到不相干的東西。
-    if not _is_separator(section.lines[-1]):
+    # post 的最後一行必須是分隔線（也就是區塊的開頭）。不是的話代表 post
+    # 沒有正常結束，往下找只會找到不相干的東西。
+    if not _is_separator(post.lines[-1]):
         return None
 
-    # 從倒數第二行往上找上一條分隔線。
-    for offset in range(len(section.lines) - 2, -1, -1):
-        if _is_separator(section.lines[offset]):
-            inner_start = section.start_line + offset + 1
-            inner_end = section.end_line - 1
+    following = sections.get("back_info")
+    if following is None or not following.present or not following.lines:
+        return None
+
+    for offset, line in enumerate(following.lines):
+        if _is_separator(line):
+            inner_start = following.start_line
+            inner_end = following.start_line + offset - 1
             if inner_start > inner_end:
                 return None          # 兩條分隔線相鄰，中間沒有東西
-            return (inner_start, inner_end)
+            return (inner_start, inner_end, following.lines[:offset])
 
     return None
 
 
 def parse_test_result(sections):
-    """從 post 的結果區塊取出判定與執行時間。
+    """從結果區塊（post 之後那兩條分隔線之間）取出判定與執行時間。
 
     回傳 empty_test_result() 的形狀；找不到區塊時 present 為 False。
 
@@ -482,16 +496,11 @@ def parse_test_result(sections):
     """
     result = empty_test_result()
 
-    post = sections.get("post")
-    block = find_result_block(post)
+    block = find_result_block(sections)
     if block is None:
         return result
 
-    inner_start, inner_end = block
-    # 把絕對行號換算回 post.lines 裡的位置。
-    offset = inner_start - post.start_line
-    count = inner_end - inner_start + 1
-    lines = post.lines[offset:offset + count]
+    inner_start, inner_end, lines = block
 
     result["present"] = True
     result["lines"] = [inner_start, inner_end]
@@ -674,9 +683,40 @@ def git_version_fields(message):
     }
 
 
+# 規則可以指定的「區段」裡多一個**衍生區域**：post 加上它後面的結果區塊。
+#
+# 為什麼要它：版本字串、Author / Version 那幾行就在「`----> Exit Test....`
+# 之後、結果區塊結束之前」這一帶，而那一帶中間剛好有一條分隔線 —— 也就是
+# post 的結束位置。某一行落在那條線之前還是之後，從規則的角度沒有意義，但
+# 只搜 post 的話，落在後面的那幾行會整批取不到，而症狀只是「畫面上這幾欄
+# 空白」，看起來像這份 log 沒有這些資訊。
+#
+# 所以這幾條規則搜的是整個區域，不是單一區段。這幾個 regex 都夠具體（要有
+# `- Author`、要有 `Binary(...) Version`），多掃幾行不會掃到別的東西。
+RESULT_REGION = "post_and_result"
+
+
+def region_lines(sections, name):
+    """規則要搜的那幾行。普通區段就是它自己，RESULT_REGION 是衍生區域。"""
+    if name != RESULT_REGION:
+        section = sections.get(name)
+        if section is None or not section.present or not section.lines:
+            return []
+        return list(section.lines)
+
+    post = sections.get("post")
+    lines = list(post.lines) if (post is not None and post.present
+                                 and post.lines) else []
+
+    block = find_result_block(sections)
+    if block is not None:
+        lines += list(block[2])
+    return lines
+
+
 LINE_RULES = (
     # (區段, 這一條會填哪些欄位, matcher)
-    ("post",
+    (RESULT_REGION,
      (("git_pattern", "branch"),
       ("git_pattern", "sha"),
       ("git_pattern", "category"),
@@ -751,7 +791,11 @@ PATTERN_AUTHOR_RE = re.compile(
 
 
 def parse_pattern_author(sections, test_result):
-    """從 post 取出 Pattern Info 的 Author / Version 與 pattern 的 SHA。
+    """取出 Pattern Info 的 Author / Version 與 pattern 的 SHA。
+
+    搜的是 post 加上它後面的結果區塊（RESULT_REGION）—— 這一行落在 post 的
+    結束分隔線之前還是之後，從規則的角度沒有意義。
+
 
     回傳 info["pattern"] 的部分欄位與找到的數量。
 
@@ -765,13 +809,13 @@ def parse_pattern_author(sections, test_result):
     fields = {"author": "", "version": "", "sha": ""}
     found = 0
 
-    post = sections.get("post")
-    if post is None or not post.present or not post.lines:
+    lines = region_lines(sections, RESULT_REGION)
+    if not lines:
         return fields, found
 
     name = test_result.get("pattern_name", "")
     hits = []
-    for line in post.lines:
+    for line in lines:
         hit = PATTERN_AUTHOR_RE.match(_message_of(line))
         if hit:
             hits.append(hit)
@@ -788,7 +832,7 @@ def parse_pattern_author(sections, test_result):
             logger.debug("Author 那一行的開頭 %r 不含 pattern 名稱 %r",
                          chosen.group("prefix"), name)
     if len(hits) > 1:
-        logger.debug("post 有 %d 行對上 Author / Version 的格式，取一行",
+        logger.debug("有 %d 行對上 Author / Version 的格式，取一行",
                      len(hits))
 
     fields["author"] = chosen.group("author")
@@ -848,12 +892,12 @@ def parse_rule_fields(sections):
     for section_name, group, field, matcher in FIELD_RULES:
         info.setdefault(group, {}).setdefault(field, "")
 
-        section = sections.get(section_name)
-        if section is None or not section.present or not section.lines:
+        lines = region_lines(sections, section_name)
+        if not lines:
             continue
 
         hits = 0
-        for line in section.lines:
+        for line in lines:
             # 比對的是**訊息部分**，不是整行：pre / main / post 的每一行前面
             # 都有 timestamp 與 level，把它們算進去的話「行首是某個鍵」永遠
             # 不會成立。front_info / back_info 沒有 timestamp，_message_of()
@@ -875,12 +919,12 @@ def parse_rule_fields(sections):
         for group, field in paths:
             info.setdefault(group, {}).setdefault(field, "")
 
-        section = sections.get(section_name)
-        if section is None or not section.present or not section.lines:
+        lines = region_lines(sections, section_name)
+        if not lines:
             continue
 
         hits = 0
-        for line in section.lines:
+        for line in lines:
             values = matcher(_message_of(line))
             if values is None:
                 continue
