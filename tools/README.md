@@ -19,7 +19,7 @@
 | [`pps_log.py`](pps_log.py) | 把一份 log 切成五段 | log → `log.json` |
 | [`analyze_log.py`](analyze_log.py) | 兩份 JSON 合起來分析（呼叫 AI） | `log.json` + `rules.json` → `report.json` |
 | [`format_report_note.py`](format_report_note.py) | 把報告排成一段可以往別處貼的文字 | `report.json` → 純文字 |
-| [`run_all.py`](run_all.py) | 一個 log，三步跑完（收規則 → 分析 → 組文字） | log → `rules.json` + `report.json` + `note.txt` |
+| [`run_all.py`](run_all.py) | 一個 log，四步跑完（讀 log → 收規則 → 分析 → 組文字） | log → `log.json` + `rules.json` + `report.json` + `note.txt` |
 | [`build_single_file.py`](build_single_file.py) | 把 `tools/` 那四支打包成**一個** .py | 四支來源 → `add_note.py` |
 
 ```
@@ -62,51 +62,111 @@ AI 的回答拿去跟 log 比對。忘了加會被明確擋下（見 4.8）。
 
 ### 一個指令跑完：`run_all.py`
 
-平常的跑法是一個 log 進去、一段可以貼的文字出來，中間三步不必自己接：
+平常的跑法是一個 log 進去、一段可以貼的文字出來，中間四步不必自己接：
 
 ```bash
 python tools/run_all.py mylog.log
 ```
 
 ```
-log    : /…/mylog.log
-產出   : /…/PPS2_0DevTool/tools
+log      : /…/mylog.log
+產出     : /…/PPS2_0DevTool/tools
 
-=== 1/3 收規則 ===
-（collect_rules_from_confluence.py --all 的輸出）
+=== 1/4 讀 log ===
+解析     : 51 行，五段完整，找到 21 個欄位
+  APP Release Version : v1.0
+  Category            : E27T
+  Pattern Name        : PPS2_E27T_RDT
+路徑     : valition / v1.0 / E27T / PPS2_E27T_RDT
+寫出     : /…/tools/log.json
 
-=== 2/3 分析 log ===
-（analyze_log.py 的輸出）
+=== 2/4 收規則 ===
+（collect_rules_from_confluence.py "valition, v1.0, E27T, PPS2_E27T_RDT" 的輸出）
 
-=== 3/3 組貼上用的文字 ===
+=== 3/4 分析 log ===
+（analyze_log.py --log-json log.json 的輸出）
+
+=== 4/4 組貼上用的文字 ===
 （format_report_note.py 的輸出，也就是要貼的那一段）
 
-三步都過了，產出：
-  規則   : /…/tools/rules.json
-  報告   : /…/tools/report.json
-  貼上用 : /…/tools/note.txt
+四步都過了，產出：
+  log JSON : /…/tools/log.json
+  規則     : /…/tools/rules.json
+  報告     : /…/tools/report.json
+  貼上用   : /…/tools/note.txt
 ```
+
+#### 去 Confluence 哪一條路徑，是 log 自己決定的
+
+第一步解析完 log 之後，四層路徑就組好了：
+
+| 層 | 從哪裡來 | 範例 |
+|---|---|---|
+| 第一層 | **固定**，設定區最上面的 `PATH_LEVEL_1` | `valition` |
+| 第二層 | log 裡的 **APP Release Version** | `v1.0` |
+| 第三層 | **Category** | `E27T` |
+| 第四層 | **Pattern Name** | `PPS2_E27T_RDT` |
+
+所以同一支工具對不同的 log 會去收不同的規則 —— 規則跟著測項走，不跟著工具走。
+二、三、四層各取解析結果 `info` 底下的哪一個欄位，寫在設定區的 `PATH_FIELDS`：
+
+```python
+PATH_FIELDS = (
+    ("pattern", "tool_version"),   # 第二層：APP Release Version
+    ("pattern", "category"),       # 第三層：Category
+    ("pattern", "name"),           # 第四層：Pattern Name
+)
+```
+
+那張表寫成設定而不是寫死：哪個欄位對應階層的哪一層，是「Confluence 上那棵樹
+怎麼長的」的問題，不是解析 log 的問題。樹改了只要動這三行。
+
+**缺值的時候**：
+
+| | |
+|---|---|
+| log 裡沒有 APP Release Version | 第二層用 `PATH_LEVEL_2_WHEN_MISSING`（預設 `develop`）—— 還沒出版的 pattern 跑在那條分支上，那是正常狀況 |
+| 有 APP Release Version，但 Confluence 上沒有那一頁 | **停**，回 `1`。收集腳本自己會印「哪一層走不下去、那一層有哪些頁面」，`run_all.py` 再補一句「這條路徑是照這份 log 組出來的」 |
+| Category 或 Pattern Name 取不到 | **停**，回 `2`，並說哪一層缺了 |
+
+第三、四層刻意**沒有退路**：category 和 pattern 名稱是「這份 log 是哪一個測項」
+的唯一依據。隨便挑一個或退到某個預設值，等於去收別人的規則 —— 而收到的規則
+看起來完全正常，分析也會照跑，最後給出一份有自信但張冠李戴的報告。停在這裡、
+說哪一層缺了，比那個便宜得多。
+
+要繞過這一段（驗規則、Confluence 的樹還沒長好）就用 `--path` 指一條，或把設定
+區的 `COLLECT_ARGS` 改成 `["--all"]` 整棵收完。
 
 | 它做的事 | |
 |---|---|
-| 第一步 | `collect_rules_from_confluence.py --all -o rules.json` |
-| 第二步 | `analyze_log.py <log> --rules rules.json -o report.json` |
-| 第三步 | `format_report_note.py report.json -o note.txt` |
-| 切段 | 走一步的那條路（`analyze_log.py` 自己切），不產 `log.json` |
+| 第一步 | `pps_log_utils.parse_file(log, include_lines=True)` → `log.json`，並組出四層路徑 |
+| 第二步 | `collect_rules_from_confluence.py "<四層路徑>" -o rules.json` |
+| 第三步 | `analyze_log.py --log-json log.json --rules rules.json -o report.json` |
+| 第四步 | `format_report_note.py report.json -o note.txt` |
+| 切段 | 第一步就切好了，第三步吃 `log.json`，**不會再讀一次 log** |
 | 三支的輸出 | 照原樣流出來，不攔不改 —— 訊息和單獨跑那一支完全一樣 |
+
+第一步在同一個行程裡做（它只是呼叫共用模組，沒有設定區也沒有全域狀態），後面
+三步各開一個行程。
+
+> **log 只解析一次。** 第一步那一份 JSON 既拿來組路徑，也直接交給第三步 ——
+> 所以「決定去收哪些規則」和「送進 AI 的內容」看到的是同一份切段結果。各解析
+> 一次的話，兩次之間沒有任何東西保證結果一樣，而不一樣的症狀是「路徑對、分析
+> 的卻是別的東西」。
 
 | 參數 | |
 |---|---|
-| `--out-dir DIR` | 三個產出寫到這裡。不給就是 `tools/`，也就是那三支腳本的預設位置 |
-| `--demo` | 第一步用內建假頁面，不連線、不需要 `requests` |
+| `--out-dir DIR` | 四個產出寫到這裡。不給就是 `tools/`，也就是那三支腳本的預設位置 |
+| `--demo` | 收規則那一步用內建假頁面，不連線、不需要 `requests` |
 | `--skip-collect` | 不收規則，用產出資料夾裡現成的 `rules.json`（Confluence 連不上的時候） |
 | `--phase pre\|main\|post` | 轉交給 `analyze_log.py`，指定判哪一段 |
+| `--path "a, b, c, d"` | 不照 log 組路徑，直接用這一條（驗規則、或樹還沒長好時用） |
 
 | 回傳值 | |
 |---|---|
-| `0` | 三步都過了 |
+| `0` | 四步都過了 |
 | `1` | 某一步失敗。失敗的那一步自己已經印出原因，後面的步驟不跑 |
-| `2` | 參數就不對（log 找不到、`--out-dir` 建不出來、`--skip-collect` 但沒有 `rules.json`） |
+| `2` | 還沒開始就不成立（log 找不到或讀不了、`--out-dir` 建不出來、`--skip-collect` 但沒有 `rules.json`、log 裡沒有 Category／Pattern Name） |
 
 收集腳本回 `1` 是「有格式問題但 JSON 照產」—— 那個照跑，只是把警告再喊一次；
 回 `2` 是「什麼都沒產」，那就停。哪一步的哪個回傳值算過，寫在它設定區的 `STEPS`。
@@ -115,7 +175,7 @@ log    : /…/mylog.log
 > **上一次**的 `report.json`，而內容看不出來它是舊的 —— 不管是人還是下一步，
 > 讀到的都是對不上這次 log 的東西。
 
-> **它開三個行程，不是把那三支 import 進來。** 那三支各有自己的設定區、
+> **後面三步是三個行程，不是把那三支 import 進來。** 那三支各有自己的設定區、
 > argparse 和全域狀態（`analyze_log.py` 在同一個行程裡只載一次規則），串成
 > 一個行程要嘛複製它們的 `main()`、要嘛去動它們的全域變數 —— 兩種都會讓
 > 「單獨跑」和「串起來跑」慢慢長出差異，而那種差異只在出事的時候才被發現。
@@ -132,10 +192,10 @@ python tools/build_single_file.py
   collect_rules_from_confluence   1809 行  tools/collect_rules_from_confluence.py
   analyze_log                     2964 行  tools/analyze_log.py
   format_report_note               442 行  tools/format_report_note.py
-  run_all                          291 行  tools/run_all.py
+  run_all                          498 行  tools/run_all.py
 
 寫出 : /…/tools/add_note.py
-共   : 5797 行、189693 字元（4 支來源 5506 行）
+共   : 6012 行、196793 字元（4 支來源 5713 行）
 ```
 
 `add_note.py` 就是要上傳的那一個檔案。命令列和 `run_all.py` 一模一樣：
@@ -204,7 +264,8 @@ sys.modules["format_report_note"]
 
 | | |
 |---|---|
-| 要填的設定 | 單一檔**最上面**那個設定區：`UTILS_PATH`、`CONFLUENCE_URL`、`CONFLUENCE_TOKEN`、`ROOT_PAGE`、`SPACE_KEY`、`AI_CONNECTION`、`AI_API_KEY`。空字串＝不覆寫 |
+| 要填的設定 | 單一檔**最上面**那個設定區：`UTILS_PATH`、`PATH_LEVEL_1`、`PATH_LEVEL_2_WHEN_MISSING`、`CONFLUENCE_URL`、`CONFLUENCE_TOKEN`、`ROOT_PAGE`、`SPACE_KEY`、`AI_CONNECTION`、`AI_API_KEY`。空字串＝不覆寫 |
+| 那兩個路徑設定 | 最上面直接寫著**現在的值**（`PATH_LEVEL_1 = "valition"`），不是空字串 —— 那是常要改的東西，寫空的話得翻到五千行下面才知道預設是什麼。值是打包時從來源讀的，不會有第二份會過期的複本 |
 | 其餘幾十個設定 | 在內嵌的原始碼裡，各支的設定區照原樣存在。要改那些就改來源再重新打包 |
 | 產出位置 | 預設和單一檔同一個資料夾（`rules.json`、`report.json`、`note.txt`）。唯讀的話用 `--out-dir` |
 | 旁邊要有什麼 | `script_utils/`（或填 `UTILS_PATH`） |

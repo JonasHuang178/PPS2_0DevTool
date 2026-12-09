@@ -86,7 +86,16 @@ BY_SCRIPT = {
 
 # 產出檔最上面那個設定區：變數名 → 它住在哪一支的設定區。
 # 使用者只改產出檔最上面那一段，這張表負責把值搬到真正在用它的那一支。
+#
+# 第四個欄位 True＝把來源裡那一行**現在的值**原樣抄到產出檔最上面，而不是留
+# 空字串。給那種「本來就有一個有意義的預設、而且使用者常常要改」的設定用：
+# 留空字串的話，使用者在最上面看到的是 `PATH_LEVEL_1 = ""`，得翻到五千行下面
+# 才知道預設是什麼。值是打包時從來源讀的，所以不會有第二份會過期的複本。
 SETTINGS = (
+    ("PATH_LEVEL_1", "run_all",
+     "頁面階層第一層的頁面名稱（固定不變的那一層）", True),
+    ("PATH_LEVEL_2_WHEN_MISSING", "run_all",
+     "log 裡沒有 APP Release Version 時，第二層用這個字串", True),
     ("CONFLUENCE_URL", "collect_rules_from_confluence",
      "Confluence 站台根網址，例如 https://wiki.example.com"),
     ("CONFLUENCE_TOKEN", "collect_rules_from_confluence",
@@ -403,11 +412,34 @@ def _check(name, path, source):
         raise SystemExit("%s（%s）自己就 compile 不過：%s" % (name, path, exc))
 
 
+def _source_default(home, key):
+    """從來源裡讀出 `key = …` 那一行的右手邊，原樣回傳。
+
+    只認頂層、單行、第一次出現的那一個 —— 設定區就是那樣寫的。找不到就當成
+    空字串並喊一聲：那表示 SETTINGS 和來源對不上了（改了名字或搬走了）。
+    """
+    for name, path, _pkg in SOURCES:
+        if name != home:
+            continue
+        for line in _read(path).splitlines():
+            if line.startswith("%s = " % key):
+                return line.split(" = ", 1)[1].strip()
+        break
+    print("⚠️ %s 裡找不到頂層的 %s —— 產出檔最上面會留空字串"
+          % (home, key), file=sys.stderr)
+    return '""'
+
+
 def _settings_block():
     lines = []
-    for key, _home, note in SETTINGS:
+    for entry in SETTINGS:
+        key, home, note = entry[:3]
+        inline = len(entry) > 3 and entry[3]
         lines.append("# %s" % note)
-        lines.append('%s = ""' % key)
+        if inline:
+            lines.append("%s = %s" % (key, _source_default(home, key)))
+        else:
+            lines.append('%s = ""' % key)
         lines.append("")
     return "\n".join(lines)
 
@@ -446,8 +478,8 @@ def build():
         out.append("_SOURCES[%r] = r%s%s%s\n" % (name, QUOTE, source, QUOTE))
 
     out.append(_render(MIDDLE, {
-        "@@HOMES@@": "".join('    %r: %r,\n' % (key, home)
-                             for key, home, _note in SETTINGS),
+        "@@HOMES@@": "".join('    %r: %r,\n' % (entry[0], entry[1])
+                             for entry in SETTINGS),
         "@@EAGER@@": _names(EAGER),
         "@@IN_PACKAGE@@": _names([name for name, _path, in_package in SOURCES
                                   if in_package]),

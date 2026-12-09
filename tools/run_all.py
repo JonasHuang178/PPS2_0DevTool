@@ -1,11 +1,29 @@
 #!/usr/bin/env python3
-"""一個 log，三步跑完：收規則 → 分析 → 組成貼上用的文字。
+"""一個 log，四步跑完：讀 log → 收規則 → 分析 → 組成貼上用的文字。
 
-這一支自己不做事，它只是照順序呼叫另外三支，把產出接給下一步：
+    1. pps_log_utils.parse_file(log)            →  log.json
+       （切好段、帶每一段的原文；解析結果同時決定下一步要走哪一條路徑）
+    2. collect_rules_from_confluence.py <路徑>  →  rules.json
+    3. analyze_log.py --log-json log.json
+                      --rules rules.json        →  report.json
+    4. format_report_note.py report.json        →  note.txt
 
-    1. collect_rules_from_confluence.py --all   →  rules.json
-    2. analyze_log.py <log> --rules rules.json  →  report.json
-    3. format_report_note.py report.json        →  note.txt
+第一步在這個行程裡做 —— 它只是呼叫共用模組，沒有設定區也沒有全域狀態。後面
+三步各開一個行程。
+
+log 只解析一次：第一步的那一份 JSON 既拿來組路徑，也直接交給第三步（`--log-json`），
+所以「決定去收哪些規則」和「送進 AI 的內容」看到的是同一份切段結果。
+
+四層路徑是怎麼來的
+------------------
+    第一層   固定不變，設定區最上面的 PATH_LEVEL_1
+    第二層   log 裡的 APP Release Version
+    第三層   Category
+    第四層   Pattern Name
+
+所以同一支工具對不同的 log 會去收不同的規則 —— 規則跟著測項走，不跟著工具走。
+第二層在 log 裡找不到時退到 PATH_LEVEL_2_WHEN_MISSING（預設 "develop"）；第三、
+四層沒有退路，缺了就停（為什麼，見 derive_path 的說明）。
 
 用法：
 
@@ -14,9 +32,11 @@
     python tools/run_all.py mylog.log --demo          # 不連線，用內建的假頁面
     python tools/run_all.py mylog.log --skip-collect  # 用現成的 rules.json
     python tools/run_all.py mylog.log --phase pre     # 指定判哪一段
+    python tools/run_all.py mylog.log --path "v1.0, ssd, feat, p1"
+                                                      # 不照 log 組，用這一條
 
-三支腳本的畫面輸出照原樣流出來，不攔不改 —— 哪一步出事、訊息長什麼樣，和單獨
-跑那一支完全一樣。這一支只在每一步前面加一行標題，最後把三個檔案的位置列出來。
+那三支腳本的畫面輸出照原樣流出來，不攔不改 —— 哪一步出事、訊息長什麼樣，和單獨
+跑那一支完全一樣。這一支只在每一步前面加一行標題，最後把產出的位置列出來。
 
 **為什麼是三個獨立的行程，不是 import 進來呼叫**：那三支各自有自己的設定區、
 自己的 argparse、自己的全域狀態（規則、案例表），而且 analyze_log.py 在同一個
@@ -28,34 +48,75 @@
 ------
     0   三步都過了
     1   某一步失敗（失敗的那一步自己已經把原因印出來了）
-    2   命令列參數就不對（log 找不到、--out-dir 建不出來）
+    2   還沒開始就不成立：log 找不到或讀不了、--out-dir 建不出來、
+        log 裡沒有 Category／Pattern Name（組不出路徑）
 
 哪一步的哪個回傳值算過，寫在設定區的 STEPS 裡。收集腳本回 1 是「有格式問題但
 JSON 照產」—— 那個照跑，只是把警告再喊一次；回 2 是「什麼都沒產」，那就停。
 """
 
 import argparse
+import json
 import os
 import subprocess
 import sys
 import unicodedata
+
+# 讓 `from script_utils import pps_log_utils` 找得到。打包成單一檔的時候，
+# 這一行指到的路徑不存在也無妨 —— 那時路徑已經由單一檔自己掛好了。
+sys.path.insert(0, os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts"))
+
+from script_utils import pps_log_utils     # noqa: E402  （掛好路徑才 import）
 
 
 # ===========================================================================
 # 設定區
 # ===========================================================================
 
+# ---------------------------------------------------------------------------
+# 去 Confluence 收規則時走的那四層路徑
+# ---------------------------------------------------------------------------
+
+# 【第一層，固定不變】版本頁底下那一層的頁面名稱。要改就改這一行。
+PATH_LEVEL_1 = "valition"
+
+# 第二層是 log 裡的 APP Release Version。log 裡沒有那一行（或那一行是空的）時
+# 用這個字串 —— 還沒出版的 pattern 就是跑在那條分支上。
+PATH_LEVEL_2_WHEN_MISSING = "develop"
+
+# 第二、三、四層各取 pps_log_utils 解析結果 info 底下的哪一個欄位。
+#   (群組, 欄位)，順序就是第二、三、四層。
+#
+# 這張表寫成設定而不是寫死：哪一個欄位對應頁面階層的哪一層，是 Confluence 上
+# 那棵樹怎麼長的問題，不是解析 log 的問題。樹改了只要動這三行。
+PATH_FIELDS = (
+    ("pattern", "tool_version"),   # 第二層：APP Release Version
+    ("pattern", "category"),       # 第三層：Category（E27T 這種）
+    ("pattern", "name"),           # 第四層：Pattern Name（PPS2_E27T_RDT 這種）
+)
+
+# 畫面上印這三層時用的標籤，順序和 PATH_FIELDS 相同。
+PATH_FIELD_LABELS = ("APP Release Version", "Category", "Pattern Name")
+
+# 四層之間用什麼隔開。要和收集腳本設定區的 PATH_SEPARATOR 一致 —— 那一支拿到
+# 的是一個字串，由它自己切開。
+PATH_SEPARATOR = ","
+
+# ---------------------------------------------------------------------------
+
 # 三支腳本的檔名。和這一支放在同一個資料夾。
 COLLECT_SCRIPT = "collect_rules_from_confluence.py"
 ANALYZE_SCRIPT = "analyze_log.py"
 FORMAT_SCRIPT = "format_report_note.py"
 
-# 第一步固定帶的參數。預設是 --all（從 ROOT_PAGE 一路往下收完），要改成只收
-# 某幾支就把它換成 ["v1.0, ssd, feat, p1"] 這種路徑字串。
-COLLECT_ARGS = ["--all"]
+# 收規則那一步除了路徑以外還要帶的參數。平常空的；要改成不挑路徑、整棵收完，
+# 就填 ["--all"]（那時路徑不會送出去）。
+COLLECT_ARGS = []
 
-# 三個產出的檔名。預設和那三支腳本設定區裡的預設同名，所以之後想單獨再跑一次
-# 其中一支，不給參數也讀得到同一份。
+# 四個產出的檔名。後三個和那三支腳本設定區裡的預設同名，所以之後想單獨再跑一
+# 次其中一支，不給參數也讀得到同一份。
+LOG_NAME = "log.json"
 RULES_NAME = "rules.json"
 REPORT_NAME = "report.json"
 NOTE_NAME = "note.txt"
@@ -75,12 +136,16 @@ STEPS = (
 # 每一步前面那一行標題的樣子。{index}／{total}／{title}
 STEP_BANNER = "=== {index}/{total} {title} ==="
 
+# 第一步（在這個行程裡做的那一步）的標題。
+PARSE_TITLE = "讀 log"
+
 # 跑完最後那一段。
-DONE_LEAD = "三步都過了，產出："
+DONE_LEAD = "四步都過了，產出："
 DONE_LINE = "  {label}: {path}"
 
 # 標籤對齊到幾個半形字寬。中文字算兩個寬 —— 用 %-8s 補的話，中文標籤會短一半。
-LABEL_WIDTH = 7
+# 最長的是 "log JSON"（八個半形字寬）。
+LABEL_WIDTH = 9
 
 # 用哪一個 python 跑那三支。空字串＝跑這一支的那一個（sys.executable），
 # 所以虛擬環境、python3 的位置都不用再操心。
@@ -124,6 +189,93 @@ def _clear(path):
     except (IOError, OSError) as exc:
         print("⚠️ 刪不掉上一次的 %s（%s）—— 這一步要是失敗，留在那裡的會是舊檔"
               % (path, getattr(exc, "strerror", exc)), file=sys.stderr)
+
+
+def _field(doc, group, field):
+    """解析結果裡的某一個欄位，一律回字串。
+
+    pps_log_utils 保證回來的是**完整**的結構（缺的欄位是空字串，不是鍵不
+    存在），所以這裡的 get 只是防著「哪天多了一個群組」而已。
+    """
+    return ((doc.get("info") or {}).get(group) or {}).get(field) or ""
+
+
+def derive_path(doc):
+    """照解析結果組出四層路徑，回 (四層, 第二層是不是退回預設值, 缺哪幾層)。
+
+    第二層（APP Release Version）找不到時退到 PATH_LEVEL_2_WHEN_MISSING ——
+    還沒出版的 pattern 跑在那條分支上，那是正常狀況，不是錯誤。
+
+    第三、四層**沒有退路**：category 和 pattern 名稱是「這份 log 是哪一個測項」
+    的唯一依據。隨便挑一個或退到某個預設值，等於去收別人的規則 —— 而收到的
+    規則看起來完全正常，分析也會照跑，最後給出一份有自信但張冠李戴的報告。
+    停在這裡、說哪一層缺了，比那個便宜得多。
+    """
+    levels = [PATH_LEVEL_1]
+    fallback = False
+    missing = []
+
+    for index, (group, field) in enumerate(PATH_FIELDS):
+        value = _field(doc, group, field).strip()
+        if not value:
+            if index == 0:
+                value = PATH_LEVEL_2_WHEN_MISSING
+                fallback = True
+            else:
+                missing.append("第 %d 層 %s（info[%r][%r]）"
+                               % (index + 2, PATH_FIELD_LABELS[index],
+                                  group, field))
+        levels.append(value)
+
+    return levels, fallback, missing
+
+
+def _sections_line(doc):
+    """切段那一行：五段都在，還是斷在哪一段。"""
+    if doc.get("truncated_at"):
+        return "斷在 %s" % doc["truncated_at"]
+    skipped = doc.get("skipped_sections") or []
+    if skipped:
+        return "少了 %s" % "、".join(skipped)
+    return "五段完整"
+
+
+def write_log_json(doc, path):
+    """把解析結果寫成 JSON，給第三步的 --log-json 吃。
+
+    寫不出來就停，不像那三支那樣「印個警告照樣往下」—— 下一步的輸入就是這個
+    檔案，沒有它第三步只能回頭自己再讀一次 log，那就變成同一份 log 解析兩次，
+    而兩次之間沒有任何東西保證結果一樣。
+    """
+    try:
+        with open(path, "w", encoding="utf-8", newline="\n") as handle:
+            json.dump(doc, handle, ensure_ascii=False, indent=2)
+            handle.write("\n")
+    except (IOError, OSError, ValueError) as exc:
+        print("寫不出 %s（%s）" % (path, getattr(exc, "strerror", exc)),
+              file=sys.stderr)
+        return False
+    return True
+
+
+def _why_path_failed(levels, fallback):
+    """收規則那一步失敗之後，補一句「這條路徑是怎麼來的」。
+
+    收集腳本自己已經把「哪一層走不下去、那一層有哪些頁面」印出來了，這裡不重複
+    它 —— 只補它不可能知道的那一件事：這四層不是誰手打的，是從這份 log 讀出來
+    的，所以「頁面不存在」的意思是 Confluence 上還沒有這個測項的那一頁。
+    """
+    print("", file=sys.stderr)
+    print("那一條路徑是照這份 log 組出來的：%s" % " / ".join(levels),
+          file=sys.stderr)
+    if fallback:
+        print("第二層是 %r —— 這份 log 裡沒有 APP Release Version，照設定退到"
+              "這個值。" % levels[1], file=sys.stderr)
+    else:
+        print("第二層 %r 是 log 裡的 APP Release Version。Confluence 上走不到"
+              "的話，就是那一頁還沒建。" % levels[1], file=sys.stderr)
+    print("要先驗規則、不想被路徑卡住，可以用 --path 指一條現成的，"
+          "或把設定區的 COLLECT_ARGS 改成 [\"--all\"]。", file=sys.stderr)
 
 
 def run_step(index, total, title, argv, ok_codes, warn_codes):
@@ -188,15 +340,16 @@ def main():
         pass
 
     parser = argparse.ArgumentParser(
-        description="一個 log，三步跑完：收規則 → 分析 → 組成貼上用的文字",
+        description="一個 log，四步跑完：讀 log → 收規則 → 分析 → "
+                    "組成貼上用的文字",
         epilog="例：%(prog)s mylog.log --out-dir ./out")
     parser.add_argument("log", metavar="log 路徑",
                         help="要分析的 log 檔")
     parser.add_argument("--out-dir", metavar="資料夾",
-                        help="三個產出寫到這裡；不給就用設定區的 OUT_DIR"
+                        help="四個產出寫到這裡；不給就用設定區的 OUT_DIR"
                              "（預設是這個檔案所在的資料夾）")
     parser.add_argument("--demo", action="store_true",
-                        help="第一步用收集腳本的內建假頁面，不連線、"
+                        help="收規則那一步用收集腳本的內建假頁面，不連線、"
                              "不需要 requests")
     parser.add_argument("--skip-collect", action="store_true",
                         help="不收規則，直接用產出資料夾裡現成的 %s"
@@ -205,6 +358,9 @@ def main():
                         choices=("pre", "main", "post"),
                         help="指定分析哪一段（pre／main／post）；"
                              "不給就讓 analyze_log.py 自己挑")
+    parser.add_argument("--path", metavar="四層路徑",
+                        help="不照 log 的解析結果組路徑，直接用這一條，"
+                             '逗號分隔，例如 "v1.0, ssd, feat, p1"')
     args = parser.parse_args()
 
     log_path = os.path.abspath(args.log)
@@ -224,6 +380,7 @@ def main():
                   % (out_dir, getattr(exc, "strerror", exc)), file=sys.stderr)
             return 2
 
+    log_json_path = os.path.join(out_dir, LOG_NAME)
     rules_path = os.path.join(out_dir, RULES_NAME)
     report_path = os.path.join(out_dir, REPORT_NAME)
     note_path = os.path.join(out_dir, NOTE_NAME)
@@ -233,13 +390,57 @@ def main():
     print("%s: %s" % (_pad("log"), log_path))
     print("%s: %s" % (_pad("產出"), out_dir))
 
-    total = len(STEPS)
+    total = 1 + len(STEPS)
 
-    # ---- 1. 收規則 -------------------------------------------------------
+    # ---- 1. 讀 log -------------------------------------------------------
+    print("")
+    print(STEP_BANNER.format(index=1, total=total, title=PARSE_TITLE))
+    _clear(log_json_path)
+    try:
+        doc = pps_log_utils.parse_file(log_path, include_lines=True)
+    except pps_log_utils.PpsLogError as exc:
+        print("讀不了這份 log：%s" % exc, file=sys.stderr)
+        return 2
+
+    print("%s: %d 行，%s，找到 %d 個欄位"
+          % (_pad("解析"), doc["source"]["line_count"],
+             _sections_line(doc), doc["found"]))
+
+    levels, fallback, missing = derive_path(doc)
+    width = max(len(one) for one in PATH_FIELD_LABELS)
+    for index, label in enumerate(PATH_FIELD_LABELS):
+        group, field = PATH_FIELDS[index]
+        value = _field(doc, group, field).strip()
+        print("  %-*s : %s" % (width, label, value or "（log 裡沒有）"))
+
+    if fallback:
+        print("  ↑ 第二層沒有，照設定用 %r" % PATH_LEVEL_2_WHEN_MISSING)
+
+    if missing and not args.path:
+        print("", file=sys.stderr)
+        print("組不出路徑：%s —— 這幾層沒有退路。" % "、".join(missing),
+              file=sys.stderr)
+        print("這份 log 的結果區塊裡應該有一行「Category, Pattern Name」。"
+              "先用 analyze_log.py <log> --facts 看看解析到了什麼。",
+              file=sys.stderr)
+        return 2
+
+    if args.path:
+        levels = [one.strip() for one in args.path.split(PATH_SEPARATOR)]
+        print("%s: %s（--path 指定的，不是照 log 組的）"
+              % (_pad("路徑"), " / ".join(levels)))
+    else:
+        print("%s: %s" % (_pad("路徑"), " / ".join(levels)))
+
+    if not write_log_json(doc, log_json_path):
+        return 1
+    print("%s: %s" % (_pad("寫出"), log_json_path))
+
+    # ---- 2. 收規則 -------------------------------------------------------
     title, script, ok_codes, warn_codes = STEPS[0]
     if args.skip_collect:
         print("")
-        print(STEP_BANNER.format(index=1, total=total, title=title))
+        print(STEP_BANNER.format(index=2, total=total, title=title))
         print("--skip-collect：不收規則，用現成的 %s" % rules_path)
         if not os.path.isfile(rules_path):
             print("", file=sys.stderr)
@@ -248,38 +449,44 @@ def main():
                   file=sys.stderr)
             return 2
     else:
-        argv = [_script(script)] + list(COLLECT_ARGS) + ["-o", rules_path]
+        argv = [_script(script)] + list(COLLECT_ARGS)
+        if "--all" not in COLLECT_ARGS:
+            argv.append(("%s " % PATH_SEPARATOR).join(levels))
+        argv += ["-o", rules_path]
         if args.demo:
             argv.append("--demo")
         _clear(rules_path)
-        if not run_step(1, total, title, argv, ok_codes, warn_codes):
+        if not run_step(2, total, title, argv, ok_codes, warn_codes):
+            _why_path_failed(levels, fallback)
             return 1
         if not _produced(rules_path, "規則 JSON"):
             return 1
 
-    # ---- 2. 分析 ---------------------------------------------------------
+    # ---- 3. 分析 ---------------------------------------------------------
     title, script, ok_codes, warn_codes = STEPS[1]
-    argv = [_script(script), log_path, "--rules", rules_path, "-o", report_path]
+    argv = [_script(script), "--log-json", log_json_path,
+            "--rules", rules_path, "-o", report_path]
     if args.phase:
         argv += ["--phase", args.phase]
     _clear(report_path)
-    if not run_step(2, total, title, argv, ok_codes, warn_codes):
+    if not run_step(3, total, title, argv, ok_codes, warn_codes):
         return 1
     if not _produced(report_path, "報告 JSON"):
         return 1
 
-    # ---- 3. 組文字 -------------------------------------------------------
+    # ---- 4. 組文字 -------------------------------------------------------
     title, script, ok_codes, warn_codes = STEPS[2]
     argv = [_script(script), report_path, "-o", note_path]
     _clear(note_path)
-    if not run_step(3, total, title, argv, ok_codes, warn_codes):
+    if not run_step(4, total, title, argv, ok_codes, warn_codes):
         return 1
     if not _produced(note_path, "貼上用的文字"):
         return 1
 
     print("")
     print(DONE_LEAD)
-    for label, path in (("規則", rules_path),
+    for label, path in (("log JSON", log_json_path),
+                        ("規則", rules_path),
                         ("報告", report_path),
                         ("貼上用", note_path)):
         print(DONE_LINE.format(label=_pad(label), path=path))
