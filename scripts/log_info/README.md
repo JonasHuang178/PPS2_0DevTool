@@ -14,12 +14,16 @@
 「讀 PPS log」是一種技術能力，不是這個分頁的私有邏輯，CI 與別的腳本都會
 想要同一個東西。這個目錄裡的入口腳本只是把它接到請求／回應上。
 
-`samples/` 三份的**五段結構（front_info / pre / main / post / back_info）
-是照真實規格寫的**；`sample_truncated.log` 刻意在 main 中途結束，用來驗證
-不完整的 log 不會讓解析爆掉。
+`samples/` 四份都照真實規格寫，各自蓋一種情況：
 
-> **各段裡的欄位版面仍是暫定的** —— 欄位怎麼對應到 front_info 與 back_info
-> 的規則尚未定案。改的時候只改 `pps_log_utils.py` 的 `SECTIONS`。
+| 檔案 | 蓋到的情況 |
+|---|---|
+| `sample_pass.log` | 五段完整、四個小區域都在、每一階段都 Pass |
+| `sample_fail.log` | 同上但 main 判定 Fail，git SHA 帶 `-dirty` |
+| `sample_truncated.log` | 在 main 中途結束 —— 驗證不完整的 log 不會讓解析爆掉 |
+| `sample_partial.log` | **區段之間有空隙**（進 `gaps`）、**Create Server Result 整段沒跑**（`present` 為 false）、`exit_test` 判定 Fail |
+
+後兩份是刻意的壞資料：每次跑都會驗到「缺東西」那條路，不是只在手動測試裡成立。
 
 兩個匯出動作（Export JSON / Export Jira Report）的需求尚未定案。
 
@@ -49,3 +53,4 @@
 | `v2.12.0` | 2026-12-08 | 記錄 `pattern.tool_version`：`front_info` 的 `APP Release Version`（只進 JSON，畫面不顯示） |
 | `v2.13.0` | 2026-12-09 | 修正 `post` 的邊界：結束在 `----> Exit Test....` 之後的**第一條** 72 `=`。結果區塊因此落在 `post` 之後，取值範圍改成 `post` 加結果區塊 |
 | `v2.14.0` | 2026-12-09 | 結果區塊改以判定那一行為錨點（`post` 之後最後一對分隔線，中間可夾 Dump register / Local log 等區塊）；取值範圍改成 `post` 到檔案結尾 |
+| `v3.0.0` | 2026-12-09 | **重新定義五段的邊界**：改用 `----> Start Test....` / `----> Run Pattern....` / `----> Exit Test....` 等階段標記，分隔線不再是邊界。新增階段判定 `verdict`、`post` 的四個小區域（`regions`）與 `gaps`；新增 `sample_partial.log` |

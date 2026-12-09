@@ -40,9 +40,9 @@ from script_utils import pps_log_utils
 def _print_summary(doc, path):
     print("%s  %d 行" % (path, doc["source"]["line_count"]))
     print("")
-    print("  %-11s %-10s %-14s %7s %7s"
-          % ("section", "present", "lines", "行數", "entry"))
-    print("  " + "-" * 54)
+    print("  %-11s %-10s %-14s %7s %7s %6s"
+          % ("section", "present", "lines", "行數", "entry", "判定"))
+    print("  " + "-" * 62)
 
     for name in pps_log_utils.SECTION_ORDER:
         section = doc["sections"][name]
@@ -63,10 +63,33 @@ def _print_summary(doc, path):
             state = "yes"
             lines = "%d - %d *" % tuple(section["lines"])
 
-        print("  %-11s %-10s %-14s %7s %7s"
+        print("  %-11s %-10s %-14s %7s %7s %6s"
               % (name, state, lines,
                  section["line_count"],
-                 section.get("entry_count", "-")))
+                 section.get("entry_count", "-"),
+                 section.get("verdict", "") or "-"))
+
+        # post 底下四個小區域縮排列出來。
+        for region_name, region in (section.get("regions") or {}).items():
+            if not region["present"]:
+                region_lines = "-"
+            elif region["lines"] is None:
+                region_lines = "（空）"
+            else:
+                region_lines = "%d - %d%s" % (region["lines"][0],
+                                              region["lines"][1],
+                                              "" if region["complete"] else " *")
+            extra = " ".join("%s=%s" % (key, region[key])
+                             for key in ("value", "folder", "file")
+                             if key in region)
+            # 小區域自己一種格式，不硬塞進上面那張表的欄位 —— 名稱比
+            # 區段長，硬塞會被截掉，而截掉的名字看不出是哪一個。
+            print("    └ %-22s %-14s %4s 行  %-5s %s"
+                  % (region_name,
+                     region_lines,
+                     region["line_count"],
+                     region.get("verdict", "") or "-",
+                     extra))
 
     print("")
     if doc["truncated_at"] is None:
@@ -76,6 +99,15 @@ def _print_summary(doc, path):
         print("    → 用 --markers 看檔案裡長得像邊界的行差在哪裡")
 
     print("  找到 %d 個欄位" % doc["found"])
+
+    gaps = doc.get("gaps") or []
+    if gaps:
+        print("")
+        print("  不屬於任何區段的行：")
+        for gap in gaps:
+            print("    第 %d - %d 行（%d 行），在 %s 與 %s 之間"
+                  % (gap["lines"][0], gap["lines"][1], gap["line_count"],
+                     gap["after"] or "檔案開頭", gap["before"]))
 
     print("")
     _print_test_result(doc["test_result"])
@@ -158,17 +190,28 @@ def _print_markers(doc, path):
     with open(path, "r", encoding="utf-8-sig", errors="replace") as handle:
         lines = handle.read().splitlines()
 
-    expected = {
-        pps_log_utils.MARKER_RUN_PATTERN: "main 的第一行",
-        pps_log_utils.MARKER_EXIT_TEST:   "main 的最後一行",
-    }
+    expected = {}
+    for marker, label in (
+            (pps_log_utils.MARKER_START_TEST,     "pre 的第一行"),
+            (pps_log_utils.MARKER_RUN_PATTERN,    "main 的第一行"),
+            (pps_log_utils.MARKER_EXIT_TEST,      "Exit Test 的第一行"),
+            (pps_log_utils.MARKER_CREATE_SERVER,  "Create Server Result 的第一行")):
+        if marker == pps_log_utils.MARKER_EXIT_TEST:
+            # Exit Test 的開頭同時是 post 的開頭；它的結尾只結束這個小區域，
+            # post 要到分隔線才結束。標錯的話會讓人以為 post 切在這裡。
+            label = "Exit Test 的第一行（也是 post 的第一行）"
+        expected[marker] = label
+        for suffix in pps_log_utils.VERDICT_SUFFIXES:
+            base = label.split("（")[0].replace("第一行", "最後一行")
+            expected[marker + suffix] = "%s（判定 %s）" % (base, suffix.upper())
+    expected[pps_log_utils.MARKER_PATTERN_RESULT] = "Pattern Result（這一行就是整段）"
+    expected[pps_log_utils.MARKER_COPY_RESULT] = "Copy Result 的第一行"
 
     print("")
     print("期望的邊界：")
-    for text, label in expected.items():
-        print("  %-18s %r" % (label, text))
-    print("  %-18s %d 個 '='；第 3 條結束 front_info，第 4 條結束 post。"
-          "之後有幾條不固定 —— 結果區塊是靠判定那一行找的，不是數第幾條"
+    for text, label in sorted(expected.items(), key=lambda pair: pair[1]):
+        print("  %-34s %r" % (label, text))
+    print("  %-34s %d 個 '='；**不決定區段邊界**，只有結果區塊是靠它夾出來的"
           % ("分隔線", len(pps_log_utils.SEPARATOR)))
 
     # 結果區塊實際夾在哪兩行之間（可能找不到）。
@@ -200,10 +243,9 @@ def _print_markers(doc, path):
                 separators += 1
                 # 分隔線要數第幾條，因為 front_info 自己內含兩條。只說
                 # 「相符」的話，看不出來它是不是**該**結束某一段的那一條。
-                # 前 4 條的角色是固定的；之後哪一條夾住結果區塊，照
-                # 實際找到的位置標，不照序號猜。
-                role = {3: "（結束 front_info）",
-                        4: "（結束 post）"}.get(separators, "")
+                # 分隔線不再決定區段邊界，所以不照序號給角色；只標出
+                # 實際夾住結果區塊的那兩條。
+                role = ""
                 if number == block_open:
                     role += "（結果區塊的開頭）"
                 elif number == block_close:
@@ -215,6 +257,12 @@ def _print_markers(doc, path):
             shown = "%d 個 '='" % len(stripped)
         elif stripped in expected:
             verdict = "相符（%s）" % expected[stripped]
+            shown = repr(message)
+        elif stripped.startswith(pps_log_utils.MARKER_PATTERN_RESULT):
+            verdict = "相符（%s）" % expected[pps_log_utils.MARKER_PATTERN_RESULT]
+            shown = repr(message)
+        elif stripped.startswith(pps_log_utils.MARKER_COPY_RESULT):
+            verdict = "相符（%s）" % expected[pps_log_utils.MARKER_COPY_RESULT]
             shown = repr(message)
         else:
             verdict = "不符：沒有任何一個期望的字串與它一字不差"
@@ -237,8 +285,8 @@ def _print_markers(doc, path):
         print("  （一行都沒有：這份 log 裡沒有 '---->' 也沒有整行的 '='）")
     elif separators < 4:
         print("")
-        print("  只有 %d 條符合的分隔線；至少要有 4 條"
-              "（front_info 內含 2 條、第 3 條結束它、第 4 條結束 post）"
+        print("  只有 %d 條符合的分隔線。分隔線**不再決定區段邊界**（邊界是"
+              "階段標記），但 post 之後至少要有一條才找得到結果區塊"
               % separators)
     elif block_open is None:
         print("")

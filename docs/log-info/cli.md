@@ -152,6 +152,7 @@ log 上出現。
 | 12 | `info.pattern` 加上 `tool_version`（`front_info` 的 `APP Release Version`） |
 | 13 | `post` 改成結束在**第一條**分隔線；結果區塊因此落在 `post` 之後（`sections.post` 與 `test_result.lines` 的行號都變了） |
 | 14 | 結果區塊改成以判定那一行為錨點（不再數分隔線）；取值範圍改成 `post` 到檔案結尾 |
+| 15 | **重新定義五段的邊界**（改用 `----> Start Test....` 等階段標記，分隔線不再是邊界）；加上階段判定 `verdict`、`post.regions`（四個小區域）與 `gaps` |
 
 **找到 0 個欄位是 `PASS` 而不是 `FAIL`** —— 那代表「這份 log 不是這個版面」，
 而腳本分不出它與「這份 log 壞了」的差別。回 FAIL 會讓使用者在前者看到一個
@@ -242,47 +243,128 @@ stdout（AUTHORING 3.8），入口腳本不准有自訂的命令列參數（禁�
 
 ## log 的五段結構
 
-`pps_log_utils` 認得的 log 由**五個區段組成，順序固定**：
+`pps_log_utils` 認得的 log 由**五個區段組成，順序固定**，邊界由**階段標記**
+決定（72 個 `=` 的分隔線**不再是邊界**，只是內容）：
 
 ```
-行 1                ┐
-====（72 個）       │ ← 第 1 條，屬於這一段
-                    │ front_info          無 timestamp
-====（72 個）       │ ← 第 2 條，屬於這一段
-                    │
-====（72 個）       ┘ ← 第 3 條才是結尾
-                    ┐
-                    │ pre                 每行有 timestamp
-                    ┘ ← 在標記的前一行結束
-----> Run Pattern....┐ ← 這一行屬於 main
-                    │ main                每行有 timestamp
-----> Exit Test.... ┘ ← 這一行屬於 main，結束這一段
-                    ┐
-                    │ post                每行有 timestamp
-====（72 個）       ┘ ← 第 4 條，結束這一段
-                    ┐
-    Dump register   │ back_info           無 timestamp
-====（72 個）       │
-    Local log ： …  │
-====（72 個）       │ ← 結果區塊的開頭
-    [Test Fail ]    │
-    CATEGORY, …     │
-    Time : 開始 -> 結束
-====（72 個）       │ ← 結果區塊的結尾
-    [Summary] …     │
-EOF                 ┘
+行 1                                       ┐
+  ====（72 個）                            │
+  PPS 2.0 …                                │
+  ====（72 個）                            │ ① front_info      無 timestamp
+  APP Release Version ： v1.0              │
+  DeviceName ： 0x5027 …                   │
+  ====（72 個）                            │
+                                           ┘ ← 在 Start Test 的前一行結束
+
+----> Start Test....                       ┐ ← 含這一行
+  …                                        │ ② pre             每行有 timestamp
+----> Start Test....Pass ／ Fail           ┘ ← 含這一行；判定在這裡
+
+----> Run Pattern....                      ┐ ← 含這一行
+  Step 1/4 …                               │ ③ main            每行有 timestamp
+----> Run Pattern....Pass ／ Fail          ┘ ← 含這一行；判定在這裡
+
+----> Exit Test....                        ┐ ← 含這一行    ┐
+  …                                        │ 4-1 exit_test │
+----> Exit Test....Pass ／ Fail            ┘ ← 判定在這裡  │
+                                                           │
+----> Create Server Result....             ┐               │ ④ post
+  …                                        │ 4-2 create_…  │   每行有
+----> Create Server Result....Pass ／ Fail ┘ ← 判定在這裡  │   timestamp
+                                                           │
+---->Pattern Result = …                    ← 4-3 只有這一行│
+                                                           │
+---->Copy Result info log folder = …       ┐ 4-4 兩行      │
+Copy Result File(…)                        ┘               ┘ ← 在分隔線的前一行結束
+
+====（72 個）                              ┐ ← 含這一行，是這一段的第一行
+  Dump register …                          │
+  ====（72 個）                            │
+  Local log ： …                           │ ⑤ back_info       無 timestamp
+  ====（72 個）                            │ ← 結果區塊的開頭
+    [Test Fail ]                           │
+    CATEGORY, …                            │
+    Time : 開始 -> 結束                    │
+  ====（72 個）                            │ ← 結果區塊的結尾
+  [Summary] …                              │
+EOF                                        ┘
 ```
 
-結束那一行**屬於哪一段要逐段看**：分隔線與 `----> Exit Test....` 屬於它們
-結束的那一段，而 `----> Run Pattern....` 屬於**下一段**（`main` 的第一行）
-—— `pre` 在它的前一行就結束了。
+每一段（除了 `front_info`）**自己去找自己的開頭**，所以區段之間可能有行誰都
+不屬於 —— 那些行進 `gaps`，見下面。
 
-`front_info` 自己內含兩條分隔線，**第 3 條**才是它的結尾；`post` 遇到
-`----> Exit Test....` 之後的**第一條**分隔線（整份檔案的第 4 條）就結束。所以
-結束條件除了「長什麼樣」還有「第幾次」，兩者都寫在 `SECTION_RULES` 裡：
+```python
+#   (區段名稱, 開始判定, 結束判定, 結束那一行算不算這一段)
+SECTION_RULES = (
+    ("front_info", None,                        _true_when(_marker(MARKER_START_TEST)), EXCLUSIVE),
+    ("pre",        _marker(MARKER_START_TEST),   _stage_end(MARKER_START_TEST),          INCLUSIVE),
+    ("main",       _marker(MARKER_RUN_PATTERN),  _stage_end(MARKER_RUN_PATTERN),         INCLUSIVE),
+    ("post",       _marker(MARKER_EXIT_TEST),    _true_when(_is_separator),              EXCLUSIVE),
+    ("back_info",  _is_separator,                None,                                   INCLUSIVE),
+)
+```
 
-**第 4 條之後還有幾條分隔線不固定** —— 收尾那一帶被切成好幾個區塊（Dump
-register、Local log、結果區塊），而那些都在 `back_info` 裡。所以：
+`EXCLUSIVE` 表示結束那一行屬於**下一段**。`post` 因此在分隔線的前一行結束，
+而那條線是 `back_info` 的第一行 —— 同一個邊界，兩段共用一個判定。
+
+**`post` 的結尾綁在分隔線上，不綁在 Copy Result 的第二行**：那一步沒跑到的話
+（上傳失敗、中途中斷），綁在 Copy Result 上會讓整段 `post` 都不見；綁在分隔線
+上則是「缺哪一個小區域」由小區域自己的 `present` 表達，`post` 的範圍不受影響。
+
+### `post` 裡的四個小區域
+
+`sections.post.regions` 底下，順序固定：
+
+| 區域 | 開始 | 結束 | 取到的值 |
+|---|---|---|---|
+| `exit_test` | `----> Exit Test....` | `…Pass` / `…Fail` | `verdict` |
+| `create_server_result` | `----> Create Server Result....` | `…Pass` / `…Fail` | `verdict` |
+| `pattern_result` | `---->Pattern Result = ` | 同一行 | `value`（`= ` 後面全部） |
+| `copy_result` | `---->Copy Result info log` | **固定兩行** | `folder`、`file` |
+
+每一個都有自己的 `present` / `complete` / `lines`，所以缺一個不影響其他的。
+`copy_result` 只有一行時 `complete` 是 `false`，`folder` 仍然取得到、`file`
+是缺的 —— 行數不足就是那次執行沒寫完，不是程式的錯。
+
+### 階段判定（`verdict`）
+
+`pre`、`main`、`exit_test`、`create_server_result` 的結束標記**本身就帶
+Pass / Fail**，所以每一段都有自己的判定：
+
+```json
+"sections": {
+  "pre":  { "verdict": "PASS", … },
+  "main": { "verdict": "FAIL", … },
+  "post": { "regions": { "exit_test": { "verdict": "PASS", … } } }
+}
+```
+
+判定與「這一行是結束標記」是**同一次比對**決定的，不是先切段再回頭找判定：
+分兩次比對就有兩套字串常數，而改了一邊沒改另一邊是靜默的。
+
+這四段的 `verdict` 鍵**一定在**（沒抓到就是空字串）—— 不然呼叫端分不出
+「這一段沒有判定這回事」與「這一段的判定沒抓到」。
+
+整次執行的判定是另一回事，在 `test_result.verdict`（結果區塊的
+`[Test Pass ]` / `[Test Fail ]`）。
+
+### `gaps`：不屬於任何區段的行
+
+每一段自己找自己的開頭，所以中間可能有行落在所有區段之外：
+
+```json
+"gaps": [
+  { "after": "pre", "before": "main", "lines": [18, 18], "line_count": 1 }
+]
+```
+
+這些行**不會靜靜消失**。漏掉的行如果不出現在任何地方，之後沒人會發現 ——
+而「某一段少了幾行」正是邊界規則出錯時的第一個徵兆。
+
+### 收尾那一帶
+
+`post` 之後的分隔線**有幾條不固定**：收尾被切成好幾個區塊（Dump register、
+Local log、結果區塊），全部在 `back_info` 裡。所以：
 
 - **結果區塊不靠數分隔線找**，靠判定那一行當錨點（見下面的 `test_result`）
 - 版本字串、`Author / Version` 那幾行落在哪一個區塊裡沒有意義，所以那些規則
@@ -290,38 +372,19 @@ register、Local log、結果區塊），而那些都在 `back_info` 裡。所�
 
 範圍開得寬是刻意的：那幾個 regex 都夠具體，多掃幾十行不會掃到別的東西；而且
 每條規則取**第一個**對上的，`post` 的行排在前面，所以同一種字串在收尾又出現
-一次時，取到的仍然是 `post` 裡那一個。綁死在單一區段的話，版面一改那幾行就
-整批取不到，而症狀只是「畫面上這幾欄空白」。
-
-```python
-#   (區段名稱, 這一行是不是結束標記, 第幾次出現才算結束, 那一行算不算這一段)
-SECTION_RULES = (
-    ("front_info", _is_separator,                3, INCLUSIVE),
-    ("pre",        _marker(MARKER_RUN_PATTERN),  1, EXCLUSIVE),
-    ("main",       _marker(MARKER_EXIT_TEST),    1, INCLUSIVE),
-    ("post",       _is_separator,                1, INCLUSIVE),
-    ("back_info",  None,                         0, INCLUSIVE),  # 到檔案結尾
-)
-```
-
-`EXCLUSIVE` 表示結束那一行屬於**下一段**。
-
-計數是**從每一段的開頭重新起算**，不是整份檔案累計 —— 每一段只管自己看到
-幾次。少了這個次數，`front_info` 會在第 1 條就被切斷，而後面四段全部跟著
-錯位；那種錯位不會報錯，只會讓每一段的行號都不對。
-
-切段是**循序走一遍**，不是「找標頭」。整份檔案掃一遍就夠。
+一次時，取到的仍然是 `post` 裡那一個。
 
 ### 邊界的比對規則
 
 | | 規則 |
 |---|---|
-| `====` | 精確 **72** 個 `=`；帶不帶 timestamp 都認。前 2 條在 `front_info` 裡面，第 3 條結束 `front_info`，第 4 條結束 `post`。**之後有幾條不固定**，收尾那一帶被它們切成多個區塊 |
-| `----> Run Pattern....` | **完全相符，區分大小寫**（**四個點**）；比對的是 message 部分，不是整行。這一行是 `main` 的第一行，不屬於 `pre` |
-| `----> Exit Test....` | 同上 |
+| 階段標記 | **完全相符，區分大小寫**；比對的是 message 部分（前後空白會去掉），不是整行 |
+| 結束標記 | 開始標記 + `Pass` 或 `Fail`。只認這兩個字，大小寫也要一樣 |
+| `---->Pattern Result = ` / `---->Copy Result info log` | ⚠ **箭頭後面沒有空格**（其他四個有）。照 log 原樣寫 —— 寫錯一個空格那一段就永遠比對不到，而症狀只是它的 `present` 永遠是 `false`，看起來像「這次執行沒跑到那一步」 |
+| `====` | 精確 **72** 個 `=`；帶不帶 timestamp 都認。**不決定區段邊界**，只有 `post` 的結尾／`back_info` 的開頭、以及結果區塊靠它 |
 
 比對 message 而不是整行，是為了讓「log 裡印出一句提到這個標記的訊息」不會
-提早切段。兩個標記在一份 log 裡各只出現一次，狀態機取第一次。
+提早切段。
 
 ### 一行 log 的結構
 
@@ -601,6 +664,7 @@ Time : 2026/12/03 17:34:07 -> 2026/12/03 18:30:00
 | `source` | 這份結果是從哪裡來的 |
 | `sections` | 五段各自切在哪幾行、切完整了沒有 |
 | `truncated_at` | log 在**哪一段**斷掉；五段完整時 `null` |
+| `gaps` | 不屬於任何區段的行（區段之間的空隙）。空的時候是 `[]` |
 | `test_result` | post 末尾結果區塊的完整解析（判定、時間、pattern 名稱） |
 | `found` | **找到幾個值**（不是幾個欄位）。含只記錄不顯示的。0 代表「這份 log 不是這個版面」 |
 | `info` | **畫面在吃的那一份。** Qt 只讀這裡 |
@@ -621,6 +685,8 @@ Time : 2026/12/03 17:34:07 -> 2026/12/03 18:30:00
 | `lines` | `[起, 迄]`，**從 1 開始的閉區間**，與編輯器和 `grep -n` 對得起來。不存在或空的段落是 `null` —— 給 0 或 -1 的話，照著去取行會拿到別的東西 |
 | `line_count` | 這一段幾行 |
 | `entry_count` | 帶 timestamp 的行數，**只有 `pre` / `main` / `post` 有**。與 `line_count` 的差值＝有幾行不是 entry 的形狀，格式悄悄改了時那是唯一的徵兆 |
+| `verdict` | 這一階段的判定（`PASS` / `FAIL`），來自結束標記的後綴。只有 `pre` / `main` / `exit_test` / `create_server_result` 有 |
+| `regions` | **只有 `post` 有**：裡面四個小區域，形狀與區段相同 |
 | `text` | 整段的原始行，**只有 `include_lines=True` 時才有**。預設不給：main 動輒上千行，塞進回應會讓 JSON 比 log 本身還大 |
 
 #### `test_result`

@@ -173,8 +173,9 @@ PPS2_0DevTool/
 │       │                     issue 查詢／建立／ensure、留言、描述更新、附件
 │       ├── ai_utils.py       AI 服務：提問、重試與退避、回覆解析與重問
 │       │                     （為特定一家地端服務寫的，不是通用抽象）
-│       └── pps_log_utils.py  PPS log 檔案的**讀取與解析**：五段切割（SECTION_RULES）
-│                             與欄位取值（SECTIONS，暫定）
+│       └── pps_log_utils.py  PPS log 檔案的**讀取與解析**：五段切割
+│                             （SECTION_RULES）、post 的四個小區域、階段判定，
+│                             與欄位取值（FIELD_RULES / LINE_RULES）
 │
 └── openspec/                 規格與設計決策
     ├── specs/                現行行為契約（五個 capability）
