@@ -20,7 +20,7 @@
 | [`analyze_log.py`](analyze_log.py) | 兩份 JSON 合起來分析（呼叫 AI） | `log.json` + `rules.json` → `report.json` |
 | [`format_report_note.py`](format_report_note.py) | 把報告排成一段可以往別處貼的文字 | `report.json` → 純文字 |
 | [`run_all.py`](run_all.py) | 一個 log，三步跑完（收規則 → 分析 → 組文字） | log → `rules.json` + `report.json` + `note.txt` |
-| [`build_single_file.py`](build_single_file.py) | 把整套打包成**一個** .py | 九支來源 → `pps_log_all_in_one.py` |
+| [`build_single_file.py`](build_single_file.py) | 把 `tools/` 那四支打包成**一個** .py | 四支來源 → `add_note.py` |
 
 ```
       mylog.log                 Confluence
@@ -129,42 +129,73 @@ python tools/build_single_file.py
 ```
 
 ```
-  logger                            89 行  scripts/script_utils/logger.py
-  http_utils                       194 行  scripts/script_utils/http_utils.py
-  pps_log_utils                   1503 行  scripts/script_utils/pps_log_utils.py
-  ai_utils                         739 行  scripts/script_utils/ai_utils.py
-  confluence_utils                 989 行  scripts/script_utils/confluence_utils.py
   collect_rules_from_confluence   1809 行  tools/collect_rules_from_confluence.py
   analyze_log                     2964 行  tools/analyze_log.py
   format_report_note               442 行  tools/format_report_note.py
   run_all                          291 行  tools/run_all.py
 
-寫出 : /…/tools/pps_log_all_in_one.py
-共   : 9290 行、298389 字元（九支來源 9020 行）
+寫出 : /…/tools/add_note.py
+共   : 5797 行、189693 字元（4 支來源 5506 行）
 ```
 
-`pps_log_all_in_one.py` 就是要上傳的那一個檔案。它沒有任何專案內的 import，
-命令列和 `run_all.py` 一模一樣：
+`add_note.py` 就是要上傳的那一個檔案。命令列和 `run_all.py` 一模一樣：
 
 ```bash
-python pps_log_all_in_one.py mylog.log
+python add_note.py mylog.log
 ```
+
+#### 共用模組層不打包進去
+
+`scripts/script_utils/` **不在**那個檔案裡。那一層是給所有功能用的，在機器上裝
+一份就好 —— 每個功能各帶一份複本，等於同一段程式碼有好幾個版本在線上跑。所以
+上傳的那一台要長這樣：
+
+```
+add_note.py          ← 上傳這一個
+script_utils/        ← 放在它旁邊
+```
+
+放別的地方也行，填 `add_note.py` 最上面那個設定：
+
+```python
+# script_utils 這個資料夾的**上一層**。留空＝它就在這個檔案旁邊。
+UTILS_PATH = ""
+```
+
+**為什麼要這個設定，不靠「放旁邊」就好**：當腳本跑的時候 Python 會把這個檔案
+的目錄放進 `sys.path`，所以放旁邊湊巧會動；但那個系統如果是把這個檔案
+**import** 進去而不是當腳本跑，就沒有那一條，`from script_utils import …` 直接
+`ModuleNotFoundError`。`add_note.py` 自己算出該掛哪個目錄，兩種叫法都過。
+
+找不到的時候不會丟 traceback，會說它該在哪：
+
+```
+找不到 script_utils —— 它要在這個資料夾底下：
+  /opt/…/plugins
+把 script_utils 整個資料夾放到那裡，或填這個檔案最上面的 UTILS_PATH。
+```
+
+要連 `script_utils` 一起包進去也可以：`build_single_file.py` 的 `SOURCES` 每一
+筆第三個欄位就是「在不在 `script_utils` 底下」，把那一層加回去並填 `True`，產出
+檔會自己造一個假的 `script_utils` 套件頂上去。現在刻意不這麼做。
 
 #### 它是怎麼變成一個檔案的
 
-**不是把九支接成一大塊** —— 那會立刻撞名（`_fill`、`_HERE`、`main` 在好幾支裡
-都有，意思還不一樣）。做法是把每一支的原始碼**原封不動**存成一個字串，執行時
-各自 `exec` 進自己的模組命名空間，再註冊到 `sys.modules`：
+**不是把四支接成一大塊** —— 那會立刻撞名：`main` 四支都有，`_fill`、`_HERE`、
+`_REPO_ROOT`、`REPORT_JSON` 也各有兩三支，意思還不一樣。做法是把每一支的原始碼
+**原封不動**存成一個字串，執行時各自 `exec` 進自己的模組命名空間，再註冊到
+`sys.modules`：
 
 ```
-sys.modules["script_utils"]            ← 假的套件（__getattr__ 負責延遲載入）
-sys.modules["script_utils.logger"]
-sys.modules["analyze_log"]             ← `from script_utils import …` 照樣找得到
+sys.modules["collect_rules_from_confluence"]
+sys.modules["analyze_log"]             ← run_all 要的就是這個名字
+sys.modules["format_report_note"]
 ```
 
 所以每一支在單一檔裡看到的命名空間，和它單獨被 import 時**一模一樣**：來源
-不必改一個字，撞名也不可能發生。traceback 也還指得準（`<analyze_log 內嵌於
-pps_log_all_in_one.py>` 第幾行），不是全部指到同一行。
+不必改一個字，撞名也不可能發生。`from script_utils import …` 不被攔，直接走到
+機器上裝好的那一份。traceback 也還指得準（`<analyze_log 內嵌於 add_note.py>`
+第幾行），不是全部指到同一行。
 
 三步的流程**沒有第二份**。單一檔把 `run_all.py` 也包進去，只把它那一行
 `subprocess.call([python, 腳本, …])` 換成「查出對應的模組、改好 `sys.argv`、
@@ -173,14 +204,15 @@ pps_log_all_in_one.py>` 第幾行），不是全部指到同一行。
 
 | | |
 |---|---|
-| 要填的設定 | 單一檔**最上面**那個設定區：`CONFLUENCE_URL`、`CONFLUENCE_TOKEN`、`ROOT_PAGE`、`SPACE_KEY`、`AI_CONNECTION`、`AI_API_KEY`。空字串＝不覆寫 |
+| 要填的設定 | 單一檔**最上面**那個設定區：`UTILS_PATH`、`CONFLUENCE_URL`、`CONFLUENCE_TOKEN`、`ROOT_PAGE`、`SPACE_KEY`、`AI_CONNECTION`、`AI_API_KEY`。空字串＝不覆寫 |
 | 其餘幾十個設定 | 在內嵌的原始碼裡，各支的設定區照原樣存在。要改那些就改來源再重新打包 |
 | 產出位置 | 預設和單一檔同一個資料夾（`rules.json`、`report.json`、`note.txt`）。唯讀的話用 `--out-dir` |
+| 旁邊要有什麼 | `script_utils/`（或填 `UTILS_PATH`） |
 | 還要裝什麼 | 只有 `requests`（第 2 節）。`--demo` 連它都不用 |
 
-> **單一檔是產生物，不要手改。** 檔頭也寫著同一句。要改行為就改 `tools/` 與
-> `scripts/script_utils/` 底下那九支，再跑一次打包。它**不進 git**（見第 7 節）
-> —— 同一份程式碼有兩份在版控裡，遲早會有人改錯那一份。
+> **單一檔是產生物，不要手改。** 檔頭也寫著同一句。要改行為就改 `tools/` 底下
+> 那四支，再跑一次打包。它**不進 git**（見第 7 節）—— 同一份程式碼有兩份在版控
+> 裡，遲早會有人改錯那一份。
 
 打包前會先擋三件事：來源裡出現內嵌用的那組引號（包不起來）、最後一行以反斜線
 結尾（r 字串不能這樣結尾）、來源自己 `compile` 不過。產出也會再 `compile`
@@ -1374,7 +1406,7 @@ python tools/analyze_log.py --log-json log.json
 |---|---|
 | `tools/rules.json` | 內容是公司內部的測試規則 |
 | `tools/report.json`、`tools/note.txt`、`tools/log.json` | 某一份 log 的分析結果，一次一次換 |
-| `tools/pps_log_all_in_one.py` | 打包出來的單一檔。同一份程式碼有兩份在版控裡，遲早會有人改錯那一份 —— 要就跑一次 `python tools/build_single_file.py` |
+| `tools/add_note.py` | 打包出來的單一檔。同一份程式碼有兩份在版控裡，遲早會有人改錯那一份 —— 要就跑一次 `python tools/build_single_file.py` |
 
 要帶著走就自己複製一份，或用 `-o` 寫到別的地方：
 

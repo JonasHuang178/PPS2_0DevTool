@@ -1,33 +1,45 @@
 #!/usr/bin/env python3
-"""把這一整套打包成**一個** .py —— 給「只能上傳一個檔案」的系統用。
+"""把 tools 底下那四支打包成**一個** .py —— 給「只能上傳一個檔案」的系統用。
 
     python tools/build_single_file.py
 
-產出 tools/pps_log_all_in_one.py：一個檔案，沒有任何專案內的 import，
-把 log 丟給它就吐出要貼的那段文字。
+產出 tools/add_note.py：一個檔案，把 log 丟給它就吐出要貼的那段文字。
 
-    python pps_log_all_in_one.py mylog.log
+    python add_note.py mylog.log
 
-**它是產生物，不要手改。** 要改行為就改 tools/ 與 scripts/script_utils/ 底下
-那九支來源，再跑一次這一支。產出的檔頭也寫著同一句話。
+**它要和 script_utils 一起才跑得動。** 共用模組層不打包進去 —— 那一層是給所有
+功能用的，在機器上裝一份就好，不該每個功能各帶一份複本：
+
+    add_note.py          ← 上傳這一個
+    script_utils/        ← 放在它旁邊（或填 add_note.py 最上面的 UTILS_PATH）
+
+還要 `pip install requests`。沒裝不會在匯入階段爆，會跑到第 2 步問 AI 時才說。
+
+**它是產生物，不要手改。** 要改行為就改 tools/ 底下那四支來源，再跑一次這一
+支。產出的檔頭也寫著同一句話。
 
 怎麼打包的
 ----------
-不是把九支的程式碼接成一大塊 —— 那會立刻撞名（`_fill`、`_HERE`、`main` 在好
-幾支裡都有，意思還不一樣）。做法是把每一支的原始碼**原封不動**存成一個字串，
-執行時各自 exec 進自己的模組命名空間，再註冊到 sys.modules：
+不是把四支的程式碼接成一大塊 —— 那會立刻撞名：`main` 四支都有，`_fill`、
+`_HERE`、`_REPO_ROOT`、`REPORT_JSON` 也各有兩三支，意思還不一樣。做法是把每一
+支的原始碼**原封不動**存成一個字串，執行時各自 exec 進自己的模組命名空間，再
+註冊到 sys.modules：
 
-    sys.modules["script_utils"]          ← 假的套件，掛著下面那幾支
-    sys.modules["script_utils.logger"]
-    sys.modules["analyze_log"]           ← `from script_utils import …` 照樣找得到
+    sys.modules["analyze_log"]           ← run_all 要的是這個名字
+    sys.modules["format_report_note"]
 
-所以每一支在單一檔裡看到的命名空間，和它單獨被 import 時**一模一樣**：不必改
-一個字，撞名也不可能發生。
+所以每一支在單一檔裡看到的命名空間，和它單獨被 import 時**一模一樣**：來源不
+必改一個字，撞名也不可能發生。`from script_utils import …` 不被攔，直接走到機
+器上裝好的那一份。
 
 三步的流程本身**不重寫**。單一檔把 run_all.py 也包進去，只把它那一行
 `subprocess.call([python, 腳本, …])` 換成「找出對應的模組、改好 sys.argv、
 呼叫它的 main()」。所以流程、訊息、回傳值、刪舊檔那些規矩都是 run_all.py 那
 一份，不會有第二份慢慢飄掉。
+
+script_utils 要不要一起包得進來？SOURCES 每一筆的第三個欄位就是「在不在
+script_utils 底下」，填 True 就會連那一層一起內嵌（產出檔會自己造一個假的
+script_utils 套件頂上去）。現在刻意不這麼做：共用層裝在機器上，一份。
 
 回傳值
 ------
@@ -45,24 +57,20 @@ import sys
 # ===========================================================================
 
 # 產出的檔名，寫在 tools/ 底下。
-OUT_NAME = "pps_log_all_in_one.py"
+OUT_NAME = "add_note.py"
 
 # 要內嵌的來源，**順序就是相依順序**（被依賴的排前面）。
 #   (模組名, 路徑（相對於專案根）, 在不在 script_utils 這個套件底下)
 SOURCES = (
-    ("logger", "scripts/script_utils/logger.py", True),
-    ("http_utils", "scripts/script_utils/http_utils.py", True),
-    ("pps_log_utils", "scripts/script_utils/pps_log_utils.py", True),
-    ("ai_utils", "scripts/script_utils/ai_utils.py", True),
-    ("confluence_utils", "scripts/script_utils/confluence_utils.py", True),
     ("collect_rules_from_confluence", "tools/collect_rules_from_confluence.py", False),
     ("analyze_log", "tools/analyze_log.py", False),
     ("format_report_note", "tools/format_report_note.py", False),
     ("run_all", "tools/run_all.py", False),
 )
 
-# 進來就先 exec 的那幾支（不碰 requests、也不讀檔，所以早載沒有副作用）。
-EAGER = ("logger", "http_utils", "pps_log_utils", "ai_utils", "confluence_utils")
+# 進來就先 exec 的那幾支。現在是空的：四支都有副作用（analyze_log 一被 import
+# 就去載 rules.json），所以全部延後，誰要用了才 exec。
+EAGER = ()
 
 # 真的要用到才 exec 的那幾支。analyze_log 一被 import 就會去載 rules.json
 # （它自己那段 `if __name__ != "__main__"`），所以它一定要等第一步收完規則。
@@ -105,7 +113,7 @@ _ROOT = os.path.dirname(_HERE)
 
 HEADER = '''#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""一個 log 進去，一段可以貼的文字出來。整套工具打包在這一個檔案裡。
+"""一個 log 進去，一段可以貼的文字出來。
 
     python @@OUT@@ mylog.log
     python @@OUT@@ mylog.log --out-dir ./out
@@ -119,11 +127,15 @@ HEADER = '''#!/usr/bin/env python3
     2. 切段、組 prompt、問 AI、四道守門、組報告  →  report.json
     3. 把報告排成要貼的那一段文字              →  note.txt
 
-要連線的話先 pip install requests，再填下面那個設定區。
+跑得動要兩件事：
+
+    1. script_utils 這個資料夾放在這個檔案旁邊（或填下面的 UTILS_PATH）。
+       共用模組層不在這個檔案裡 —— 那一層是給所有功能用的，裝一份就好。
+    2. pip install requests。沒裝不會在匯入階段爆，會跑到第 2 步才說。
 
 ===========================================================================
  這個檔案是**產生物，不要手改**。
- 它由 tools/build_single_file.py 把下面這九支的原始碼原封不動包起來：
+ 它由 tools/build_single_file.py 把下面這幾支的原始碼原封不動包起來：
 
 @@LISTING@@
 
@@ -146,6 +158,10 @@ import types
 # 其餘幾十個設定（句子樣板、版面、要不要印哪一行）都在內嵌的原始碼裡，各支的
 # 設定區照原樣存在。要改那些就改來源再重新打包。
 # ===========================================================================
+
+# script_utils 這個資料夾的**上一層**。留空＝它就在這個檔案旁邊。
+# 這一個和下面那些不一樣：它不會被搬到某一支去，是這個檔案自己拿去掛 sys.path。
+UTILS_PATH = ""
 
 @@SETTINGS@@
 # ===========================================================================
@@ -171,6 +187,33 @@ _BY_SCRIPT = {
 _PACKAGE = "script_utils"
 
 _loaded = {}
+
+
+def _mount_utils():
+    """讓 `from script_utils import …` 找得到裝在這台機器上的那一份。
+
+    不靠 sys.path[0]：當腳本跑的時候 Python 會把這個檔案的目錄放進去，所以
+    「script_utils 放旁邊」湊巧會動 —— 但這個檔案被別的程式 import 進去的時候
+    沒有那一條，那時就是 ModuleNotFoundError。所以自己算、自己掛。
+    """
+    where = UTILS_PATH or os.path.dirname(os.path.abspath(__file__))
+    if where not in sys.path:
+        sys.path.insert(0, where)
+
+
+def _check_utils():
+    """找不到 script_utils 就說清楚它該在哪，而不是丟一串 traceback 出去。"""
+    _mount_utils()
+    try:
+        import script_utils          # noqa: F401
+    except ImportError:
+        where = UTILS_PATH or os.path.dirname(os.path.abspath(__file__))
+        print("找不到 script_utils —— 它要在這個資料夾底下：", file=sys.stderr)
+        print("  %s" % where, file=sys.stderr)
+        print("把 script_utils 整個資料夾放到那裡，或填這個檔案最上面的"
+              " UTILS_PATH。", file=sys.stderr)
+        return False
+    return True
 
 
 def _package():
@@ -226,9 +269,12 @@ def _module(name):
     if name in _loaded:
         return _loaded[name]
 
-    # 假的套件要先在 sys.modules 裡 —— 內嵌的程式碼第一行 import 就可能是
-    # `from script_utils import …`，而那一步會先去找 script_utils 本身。
-    _package()
+    # 內嵌的程式碼第一行 import 就可能是 `from script_utils import …`，所以
+    # 路徑要先掛好。那一層有一起內嵌進來的話（_IN_PACKAGE 非空），還要先把那個
+    # 假套件放進 sys.modules —— 它會蓋掉機器上真的那一份，是刻意的。
+    _mount_utils()
+    if _IN_PACKAGE:
+        _package()
 
     source = _SOURCES[name]
     where = os.path.abspath(__file__)
@@ -300,6 +346,9 @@ class _InProcess(object):
 
 
 def main():
+    if not _IN_PACKAGE and not _check_utils():
+        return 1
+
     for name in _EAGER:
         _module(name)
 
@@ -363,6 +412,13 @@ def _settings_block():
     return "\n".join(lines)
 
 
+def _names(names):
+    """幾個名字排成 tuple 的內容。空的要留空 —— `(,)` 是語法錯誤。"""
+    if not names:
+        return ""
+    return ", ".join("%r" % name for name in names) + ","
+
+
 def _listing():
     width = max(len(name) for name, _path, _pkg in SOURCES)
     return "\n".join("     %-*s  %s" % (width, name, path)
@@ -392,10 +448,9 @@ def build():
     out.append(_render(MIDDLE, {
         "@@HOMES@@": "".join('    %r: %r,\n' % (key, home)
                              for key, home, _note in SETTINGS),
-        "@@EAGER@@": ", ".join("%r" % name for name in EAGER) + ",",
-        "@@IN_PACKAGE@@": ", ".join("%r" % name
-                                    for name, _path, in_package in SOURCES
-                                    if in_package) + ",",
+        "@@EAGER@@": _names(EAGER),
+        "@@IN_PACKAGE@@": _names([name for name, _path, in_package in SOURCES
+                                  if in_package]),
         "@@BY_SCRIPT@@": "".join('    %r: %r,\n' % (script, name)
                                  for script, name in sorted(BY_SCRIPT.items())),
     }))
@@ -433,11 +488,12 @@ def main():
         print("  %-*s  %5d 行  %s" % (width, name, len(source.splitlines()), path))
     print("")
     print("寫出 : %s" % out_path)
-    print("共   : %d 行、%d 字元（九支來源 %d 行）"
-          % (len(text.splitlines()), len(text),
+    print("共   : %d 行、%d 字元（%d 支來源 %d 行）"
+          % (len(text.splitlines()), len(text), len(sources),
              sum(len(source.splitlines()) for _n, _p, _k, source in sources)))
     print("")
-    print("這一個檔案就是要上傳的東西。試跑：")
+    print("這一個檔案就是要上傳的東西。它旁邊要有 script_utils 這個資料夾")
+    print("（或填它最上面的 UTILS_PATH）。試跑：")
     print("  python %s <log 路徑> --demo" % OUT_NAME)
     return 0
 

@@ -54,5 +54,5 @@ tools/note.txt
 tools/log.json
 
 # --- build_single_file.py 打包出來的單一檔（產生物）---
-# 內容就是另外九支來源，手改會在下一次打包被蓋掉。要用就重新打包。
-tools/pps_log_all_in_one.py
+# 內容就是 tools/ 底下那四支來源，手改會在下一次打包被蓋掉。要用就重新打包。
+tools/add_note.py
