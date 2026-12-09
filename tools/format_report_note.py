@@ -25,7 +25,7 @@
     python tools/format_report_note.py report.json -o summary.txt
     python tools/format_report_note.py            # 用設定區的 REPORT_JSON
 
-和報告 JSON 裡那個 "report" 欄位的差別：那是給人在終端機上看的，有 [關鍵訊息]
+和報告 JSON 裡那個 "report" 欄位的差別：那是給人在終端機上看的，有 [額外資訊]
 這種標頭、有筆數；本程式組的是往別處貼的那一份，開頭是自己的標記、沒有筆數。
 兩者的資料來源同一份，所以不會對不起來。
 
@@ -45,7 +45,7 @@ import sys
 # {佔位字串} 會被換成值。打錯名字不會壞掉，錯誤訊息會指出哪個樣板錯、可用的有哪些。
 # 不想要某一行，就把它設成空字串 "" —— 那一行整個不出現。
 #
-# 版面是「開頭 → 測項說明 → 關鍵訊息一條一行 → 判定案例」，每一區之間空一行。
+# 版面是「開頭 → 測項說明 → 額外資訊一條一行 → 判定案例」，每一區之間空一行。
 # ===========================================================================
 
 # 最上面那一行。預設是給人往別的地方貼的標記，想改成別的字就改這裡。
@@ -220,7 +220,7 @@ def note_lines(notes):
 
 
 def extract_lines(extracts, section=""):
-    """關鍵訊息，一條一行。section 是這份報告判的是哪一段。"""
+    """額外資訊，一條一行。section 是這份報告判的是哪一段。"""
     if not extracts and section in SECTIONS_WITHOUT_EXTRACTS:
         return []
 
@@ -357,7 +357,7 @@ def load_report(path):
 
     # 認不認得這份檔案，看的是 "verdict" 或 "report" —— **不能看 "extracts"**：
     # rules.json 裡也有一個叫 extracts 的鍵（那是規則，不是抓到的訊息），拿它當
-    # 依據的話，餵錯檔案會安靜地輸出「沒有抓到任何關鍵訊息」，而那句話讀起來
+    # 依據的話，餵錯檔案會安靜地輸出「沒有抓到任何額外資訊」，而那句話讀起來
     # 完全合理，看不出是餵錯了。
     if not any(key in report for key in ("verdict", "report")):
         if "cases" in report:

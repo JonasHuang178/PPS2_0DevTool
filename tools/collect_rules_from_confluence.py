@@ -87,7 +87,7 @@ Pre-process 與 Post-process）。那種頁面只有「案例清單」一個區�
 標記都行（項目符號、標題、單純一行字）—— 腳本找的是「這段文字之後的第一張表」。
 對欄靠標頭的名稱，所以欄位的順序可以不一樣、也可以多出沒用到的欄。
 
-一條關鍵訊息的多個條件寫在**同一格**裡，用 1. 2. 3. 分段：
+一條額外資訊的多個條件寫在**同一格**裡，用 1. 2. 3. 分段：
 
     | 輸出條件                      | 輸出                          |
     | 1. 一次都沒命中。              | 0. 此測試模式為 `<取到的內容>` |
@@ -1154,7 +1154,7 @@ def collect(pages, paths, problems):
 
         for rule in result["extracts"]:
             rule["source"] = source
-            if put(extracts, by_item, rule["item"], rule, where, "關鍵訊息"):
+            if put(extracts, by_item, rule["item"], rule, where, SECTION_EXTRACTS):
                 kept_rules += 1
 
         # 階段頁的案例進它自己那一桶。這個分流放在 take() 裡面，所以不管這一頁
@@ -1731,7 +1731,7 @@ def main():
     print("頁面     : 看了 %d 頁，其中 %d 頁有規則、%d 頁是分類頁"
           % (len(collected["pages"]), len(rules_pages),
              len(collected["pages"]) - len(rules_pages)), file=sys.stderr)
-    print("關鍵訊息 : %d 條（共 %d 個輸出條件）"
+    print("額外資訊 : %d 條（共 %d 個輸出條件）"
           % (len(result["extracts"]),
              sum(len(one["conds"]) for one in result["extracts"])),
           file=sys.stderr)
@@ -1742,7 +1742,7 @@ def main():
     print("測項說明 : %d 份" % len(result["notes"]), file=sys.stderr)
 
     for one in rules_pages:
-        print("  %-28s 關鍵訊息 %d、案例 %d%s"
+        print("  %-28s 額外資訊 %d、案例 %d%s"
               % (one["path"], one["extracts"], one["cases"],
                  ("、%s 階段" % one["phase"]) if one.get("phase")
                  else ("、測項說明" if one.get("note") else "")),

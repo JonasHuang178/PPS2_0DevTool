@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""依照 Confluence 上定義的規則分析一份 log，輸出關鍵訊息與案例判定。
+"""依照 Confluence 上定義的規則分析一份 log，輸出額外資訊與案例判定。
 
 規則不寫在這個檔案裡，而是讀 collect_rules_from_confluence.py 收下來的 JSON，
-動態組出關鍵訊息規則與案例清單。一次 AI 呼叫同時完成兩件事：
+動態組出額外資訊規則與案例清單。一次 AI 呼叫同時完成兩件事：
 
-    1. 依照關鍵訊息規則，在 log 裡找出指定的值。
+    1. 依照額外資訊規則，在 log 裡找出指定的值。
     2. 依照案例清單，判定這份 log 命中哪一個案例。
 
 用法 —— 預設是兩步，log 先由 pps_log.py 切好段：
@@ -109,13 +109,13 @@ level 是 ERR 的行，或者 log 就斷在那一段。pps_log_utils.py 明寫�
 `[Test Pass ]` / `[Test Fail ]`），不是某一段的 —— 拿它來挑段落的話，三段會得到
 同一個答案，而要挑的是「哪一段壞的」。
 
-額外資訊（關鍵訊息）與案例判定送進 prompt 的範圍**不一樣**：
+額外資訊與案例判定送進 prompt 的範圍**不一樣**：
 
   * 判 main 時送**整份** log。額外資訊的規則可能指到 front_info 的欄位（Device
     Name、SHA 之類），只送 main 的話那些一條都取不到。判定的範圍靠 prompt 裡
     明講的行號，加上程式端的落點檢查（下面第 5 層）。
   * 判 pre／post 時只送那一段，而且 prompt 只剩「判定案例」那一半 —— 那兩頁上
-    沒有額外資訊表，所以報告裡也不會有 [關鍵訊息] 區塊。[測項說明] 仍然會印：
+    沒有額外資訊表，所以報告裡也不會有 [額外資訊] 區塊。[測項說明] 仍然會印：
     那講的是這個測項在做什麼，和哪一段失敗無關。
 
 pre／post 的案例清單讀不到或是空的時候**不退回內建規則**，直接失敗 —— 內建的那
@@ -252,7 +252,7 @@ COLLECTOR = "collect_rules_from_confluence.py"
 ON_MISSING_RULES = "fallback"
 AI_REASK = 1
 
-# 關鍵訊息沒找到時，要不要輸出一筆標示。
+# 額外資訊沒找到時，要不要輸出一筆標示。
 REPORT_MISSING = True
 
 # 物件出現清單外的鍵時，要不要當成格式錯誤。
@@ -402,7 +402,7 @@ CHECK_ITEM_NAME = True
 # ===========================================================================
 
 AI_EXTRACT_SCHEMA = [
-    ("item", "項目名稱", "這一筆是哪一條關鍵訊息，照抄該條規則的「項目名稱」，必須是清單裡定義過的名稱"),
+    ("item", "項目名稱", "這一筆是哪一條額外資訊，照抄該條規則的「項目名稱」，必須是清單裡定義過的名稱"),
     ("value", "取到的值", "從 log 裡取到的原文，必須真的出現在 log 裡；該條一次都沒命中時給空字串。"
                         "該條的「要取什麼」說要取兩個以上的值時，改回字串陣列，依它講的順序放"),
     ("conds", "成立的輸出條件編號", '陣列，放**全部**成立的輸出條件編號，字串形式，'
@@ -445,7 +445,7 @@ VALUE_PLACEHOLDER_INDEXED = "<取到的內容%d>"
 MULTI_VALUE_JOIN = "、"
 
 # ===========================================================================
-# 關鍵訊息規則。
+# 額外資訊規則。
 #
 # 這一份文字是三件事的來源：
 #   1. 送給 AI 的規則說明
@@ -474,7 +474,7 @@ MULTI_VALUE_JOIN = "、"
 # ===========================================================================
 
 FALLBACK_EXTRACTS = """
-[關鍵訊息 K-001]
+[額外資訊 K-001]
 項目名稱：測試模式
 怎麼找：在 log 裡找出現 "support mode:" 的那一行。
 要取什麼：取 "support mode:" 這個冒號後面的全部內容，到該行結尾為止。冒號後面可能有一個以上的空白，要全部去掉；取到的內容前後空白也要去掉。例如 "support mode:  debug mode" 要取到的是 debug mode，不是 "  debug mode" 也不是整行。
@@ -489,35 +489,35 @@ FALLBACK_EXTRACTS = """
 2. 本次測試為 Fail，並開啟 debug mode
 3. 本次測試為 Fail，沒有開啟 debug mode
 
-[關鍵訊息 K-002]
+[額外資訊 K-002]
 項目名稱：測試項目
 怎麼找：在 log 裡找出現 "suite=" 的那一行。
 要取什麼：取 "suite=" 後面緊接著的那一個字，遇到空白、逗號或行尾就停。例如 "TestRunner start, suite=PPS2_Basic, device=COM5" 要取到的是 PPS2_Basic，不要把後面的逗號或 device=COM5 一起取進來。
 多筆處理：只取第一個。
 輸出：此測試項目為 `<取到的內容>`
 
-[關鍵訊息 K-003]
+[額外資訊 K-003]
 項目名稱：連接裝置
 怎麼找：在 log 裡找出現 "Device connected:" 的那些行。
 要取什麼：取 "Device connected:" 冒號後面的第一個字，遇到空白或括號就停。例如 "Device connected: COM5 (baud 115200)" 要取到的是 COM5，不要把括號那段一起取進來。
 多筆處理：全部列出。log 裡有幾行就輸出幾筆，依出現順序。
 輸出：此次連接的裝置為 `<取到的內容>`
 
-[關鍵訊息 K-004]
+[額外資訊 K-004]
 項目名稱：失敗的測項
 怎麼找：在 log 裡找出現 "Test Case Fail:" 的那些行。
 要取什麼：取 "Test Case Fail:" 冒號後面的測項名稱，遇到空白或左括號就停。例如 "Test Case Fail: Flash_Write_Verify (expected 0xA5, actual 0x00)" 要取到的是 Flash_Write_Verify，不要把括號裡的預期值與實際值一起取進來。
 多筆處理：全部列出。log 裡有幾行就輸出幾筆，依出現順序。
 輸出：失敗的測項為 `<取到的內容>`
 
-[關鍵訊息 K-005]
+[額外資訊 K-005]
 項目名稱：測試結果統計
 怎麼找：在 log 裡找出現 "TestRunner finished:" 的那一行。
 要取什麼：取 "TestRunner finished:" 冒號後面的全部內容，到該行結尾為止，前後空白去掉。例如 "TestRunner finished: 2 passed, 1 failed" 要取到的是 2 passed, 1 failed，這一條的逗號是內容的一部分，要保留。
 多筆處理：只取第一個。
 輸出：此次測試結果為 `<取到的內容>`
 
-[關鍵訊息 K-006]
+[額外資訊 K-006]
 項目名稱：套件版本
 怎麼找：在 log 裡找同一行裡先出現 "Package version"、後面又出現 "from JIRA key" 的那一行，例如 "Package version 1.4.2 from JIRA key 'PPS-1234'"。只有 "Package version" 沒有 "from JIRA key"（或反過來）都不算命中。
 要取什麼：這一條要取兩個值，value 回陣列，依下面的順序放兩段。第一段是 "Package version" 後面、"from JIRA key" 前面那一段，前後空白去掉。第二段是 "from JIRA key" 後面那一段，前後空白去掉；外面包著單引號或雙引號時只取引號裡面的內容，引號本身不要取進來。以 "Package version 1.4.2 from JIRA key 'PPS-1234'" 為例，第一段是 1.4.2，第二段是 PPS-1234。兩段都必須是 log 裡的原文。兩段裡有任何一段取不到或是空的，就當這一條沒有命中，value 給空字串。
@@ -566,10 +566,10 @@ UNKNOWN_CASE = {
     "action": "請人工檢視這份 log",
 }
 
-MISSING_RULE_ON = ('如果某一條關鍵訊息在 log 裡一次都沒命中，仍要輸出一筆：item 是該條的項目名稱，'
+MISSING_RULE_ON = ('如果某一條額外資訊在 log 裡一次都沒命中，仍要輸出一筆：item 是該條的項目名稱，'
                    'value 是空字串，conds 的給法是——該條的「輸出條件」裡有針對「沒命中」的條件成立時'
                    '放那些條件的編號，否則給 ["X"]。')
-MISSING_RULE_OFF = "如果某一條關鍵訊息在 log 裡一次都沒命中，就不要為它輸出任何一筆。"
+MISSING_RULE_OFF = "如果某一條額外資訊在 log 裡一次都沒命中，就不要為它輸出任何一筆。"
 
 # verdict 的筆數規則，依 SINGLE_VERDICT 換。編號要和 PROMPT_TEMPLATE 裡的位置對上。
 VERDICT_COUNT_RULE_SINGLE = (
@@ -587,14 +587,14 @@ VERDICT_ORDER_RULE_MULTI = "6. verdict 的排序：照各筆 evidence 在 log �
 
 # 判 main 時 prompt 送的是整份 log，所以要明講「判定只能用哪幾行」。
 # 判 pre／post 時送的就只有那一段，所以不必（送什麼就是範圍）。
-SECTION_RULE = """0. 這份 log 由 pre-process／main-process／post-process 三段組成，而這次要判定的是 **{name}** 那一段，也就是第 {first} 到 {last} 行。判定與 evidence 都只能出自那個範圍 —— 其他行只是給上面「擷取關鍵訊息」用的，不要拿來判定案例。
+SECTION_RULE = """0. 這份 log 由 pre-process／main-process／post-process 三段組成，而這次要判定的是 **{name}** 那一段，也就是第 {first} 到 {last} 行。判定與 evidence 都只能出自那個範圍 —— 其他行只是給上面「擷取額外資訊」用的，不要拿來判定案例。
 """
 SECTION_RULE_NONE = ""
 
-PROMPT_TEMPLATE = """你是一個 log 分析助手。請對下面這份 log 做兩件事：擷取關鍵訊息、判定所屬案例。
+PROMPT_TEMPLATE = """你是一個 log 分析助手。請對下面這份 log 做兩件事：擷取額外資訊、判定所屬案例。
 
-第一件事 —— 擷取關鍵訊息，結果放進 extracts：
-「關鍵訊息清單」裡每一條都有「項目名稱」、「怎麼找」、「要取什麼」、「多筆處理」、「輸出」這幾個欄位，有些還有編了號的「輸出條件」，請嚴格照著做：
+第一件事 —— 擷取額外資訊，結果放進 extracts：
+「額外資訊清單」裡每一條都有「項目名稱」、「怎麼找」、「要取什麼」、「多筆處理」、「輸出」這幾個欄位，有些還有編了號的「輸出條件」，請嚴格照著做：
 1. 先照「怎麼找」在 log 裡定位。
 2. 再照「要取什麼」描述的起點與終點取值 —— 界線以那一條寫的為準，不要自己擴大或縮小範圍。
 3. 取到的內容必須是 log 裡**真實存在**的原文，原樣保留大小寫（前後空白去掉），不要翻譯、不要改寫、不要自行補字或補單位。你回的值會被拿去跟 log 原文比對，比不到就算你答錯、會要求你重答。log 裡沒有的內容就不要回，寧可留空字串。一條規則的「要取什麼」說要取兩個以上的值時，value 改回字串陣列，依它講的順序放，每一段都會分開拿去跟 log 比對。
@@ -607,7 +607,7 @@ PROMPT_TEMPLATE = """你是一個 log 分析助手。請對下面這份 log 做�
 6. extracts 的每一筆是一個物件，只有這 {extract_count} 個鍵，不要多也不要少：
 {extract_key_doc}
    其中 item 只能是這幾個名稱之一：{item_names}
-7. extracts 的排序：照「關鍵訊息清單」的條目順序，同一條的多筆連在一起、依 log 出現順序。同一個取到的值不要拆成好幾筆 —— 多個條件成立就放在同一筆的 conds 裡，程式會自己展開成多句。
+7. extracts 的排序：照「額外資訊清單」的條目順序，同一條的多筆連在一起、依 log 出現順序。同一個取到的值不要拆成好幾筆 —— 多個條件成立就放在同一筆的 conds 裡，程式會自己展開成多句。
 {missing_rule}
 不要輸出清單裡沒有的項目，也不要自己推論 log 裡沒寫的事情。
 
@@ -626,7 +626,7 @@ PROMPT_TEMPLATE = """你是一個 log 分析助手。請對下面這份 log 做�
 只輸出一個 JSON 物件，最外層只有 extracts 與 verdict 兩個鍵，兩者的值都是物件陣列。
 前後不要加任何說明文字、不要加 markdown 圍欄。所有值都必須是字串，不要用 null 或數字。
 
-=== 關鍵訊息清單 ===
+=== 額外資訊清單 ===
 {extracts}
 
 === 案例清單 ===
@@ -660,7 +660,7 @@ PROMPT_TEMPLATE_CASES_ONLY = """你是一個 log 分析助手。下面這一段�
 7. 如果沒有任何案例符合，verdict 就只輸出這一筆：{unknown_row}
 
 共同規則：
-只輸出一個 JSON 物件，最外層只有 extracts 與 verdict 兩個鍵。**extracts 一律給空陣列 []** —— 這個階段沒有要擷取的關鍵訊息。
+只輸出一個 JSON 物件，最外層只有 extracts 與 verdict 兩個鍵。**extracts 一律給空陣列 []** —— 這個階段沒有要擷取的額外資訊。
 前後不要加任何說明文字、不要加 markdown 圍欄。所有值都必須是字串，不要用 null 或數字。
 
 === 案例清單 ===
@@ -728,10 +728,10 @@ SUMMARY_TEMPLATE = """{title}（{log_name}）
 [判定案例] {verdict_count} 筆
 {verdict}"""
 
-# 關鍵訊息那一區。判 pre／post 時整區不出現 —— 那兩頁上沒有額外資訊表，印一個
+# 額外資訊那一區。判 pre／post 時整區不出現 —— 那兩頁上沒有額外資訊表，印一個
 # 「0 筆（無）」會讓人以為規則收漏了，而實際上那是設計。
 SUMMARY_EXTRACT_BLOCK = """
-[關鍵訊息] {extract_count} 筆
+[額外資訊] {extract_count} 筆
 {extracts}
 """
 SUMMARY_EXTRACT_BLOCK_NONE = ""
@@ -766,7 +766,7 @@ SUMMARY_NOTE_INDENT = "  "
 # 那一個測項；兩份以上不標才是問題，因為「這段在講哪個測項」會沒有答案。
 SUMMARY_NOTE_SOURCE = "  〔{path}〕"
 
-# 關鍵訊息每一筆一行。想連原始取到的值一起看，改成：
+# 額外資訊每一筆一行。想連原始取到的值一起看，改成：
 #   "  {index}. {text}    （{item}：{value}）"
 SUMMARY_EXTRACT_LINE = "  {index}. {text}"
 
@@ -782,7 +782,7 @@ SUMMARY_VERDICT_SEPARATOR = "\n"
 # 一筆都沒有時，那一段印什麼。
 SUMMARY_EMPTY = "  （無）"
 
-# 關鍵訊息沒找到時，{value} 要印什麼（{text} 不受影響，那是樣板組的）。
+# 額外資訊沒找到時，{value} 要印什麼（{text} 不受影響，那是樣板組的）。
 SUMMARY_EMPTY_VALUE = "（沒找到）"
 
 # ===========================================================================
@@ -803,7 +803,7 @@ from script_utils import pps_log_utils     # noqa: E402
 # 交給 AI。這裡只是讓程式和 AI 讀同一份文字，案例表與句子樣板不必另外維護。
 # ---------------------------------------------------------------------------
 
-_EXTRACT_HEADER = "[關鍵訊息 "
+_EXTRACT_HEADER = "[額外資訊 "
 _CASE_HEADER = "[案例 "
 _COND_HEADER = "輸出條件："
 _OUTPUT_FIELD = "輸出："
@@ -830,29 +830,29 @@ def _pair_by_number(rule):
     outputs = rule.pop("outputs")
 
     if 0 in conditions:
-        raise ValueError("關鍵訊息 %s 的輸出條件不可以用編號 0，"
+        raise ValueError("額外資訊 %s 的輸出條件不可以用編號 0，"
                          "0 是保留給「所有條件都不成立」的" % ident)
 
     numbers = sorted(conditions)
     if numbers != list(range(1, len(numbers) + 1)):
-        raise ValueError("關鍵訊息 %s 的輸出條件編號要從 1 連號編到 %d，現在是：%s"
+        raise ValueError("額外資訊 %s 的輸出條件編號要從 1 連號編到 %d，現在是：%s"
                          % (ident, len(numbers),
                             "、".join(str(number) for number in numbers)))
 
     if not outputs.get(0):
-        raise ValueError("關鍵訊息 %s 的輸出少了編號 0（所有條件都不成立時用的那一句）；"
+        raise ValueError("額外資訊 %s 的輸出少了編號 0（所有條件都不成立時用的那一句）；"
                          "沒有輸出條件的規則可以直接單行寫「輸出：<句子>」" % ident)
 
     missing = [number for number in numbers if not outputs.get(number)]
     if missing:
-        raise ValueError("關鍵訊息 %s 的輸出少了編號 %s；"
+        raise ValueError("額外資訊 %s 的輸出少了編號 %s；"
                          "每一條輸出條件都要有一句同編號的輸出"
                          % (ident, "、".join(str(number) for number in missing)))
 
     extra = [number for number in sorted(outputs)
              if number != 0 and number not in conditions]
     if extra:
-        raise ValueError("關鍵訊息 %s 的輸出有編號 %s，但沒有同編號的輸出條件"
+        raise ValueError("額外資訊 %s 的輸出有編號 %s，但沒有同編號的輸出條件"
                          % (ident, "、".join(str(number) for number in extra)))
 
     rule["conds"] = [{"condition": conditions[number],
@@ -899,12 +899,12 @@ def _parse_extract_rules():
                           else current["outputs"])
                 if number in bucket:
                     raise ValueError(
-                        "關鍵訊息 %s 的%s有重複的編號 %d"
+                        "額外資訊 %s 的%s有重複的編號 %d"
                         % (current["ident"],
                            "輸出條件" if section == "conds" else "輸出", number))
                 if not text:
                     raise ValueError(
-                        "關鍵訊息 %s 的%s編號 %d 後面沒有內容"
+                        "額外資訊 %s 的%s編號 %d 後面沒有內容"
                         % (current["ident"],
                            "輸出條件" if section == "conds" else "輸出", number))
                 bucket[number] = text
@@ -920,7 +920,7 @@ def _parse_extract_rules():
 
     for rule in rules:
         if not rule["item"]:
-            raise ValueError("關鍵訊息 %s 沒有「項目名稱」" % rule["ident"])
+            raise ValueError("額外資訊 %s 沒有「項目名稱」" % rule["ident"])
         _pair_by_number(rule)
 
     items = [rule["item"] for rule in rules]
@@ -1010,9 +1010,9 @@ def _one_line(value):
 
 
 def _extract_block(rule, where):
-    """一條關鍵訊息 → "[關鍵訊息 K-001] …" 區塊。"""
+    """一條額外資訊 → "[額外資訊 K-001] …" 區塊。"""
     ident = _one_line(rule.get("id")) or "?"
-    lines = ["[關鍵訊息 %s]" % ident]
+    lines = ["[額外資訊 %s]" % ident]
 
     for key, label in _EXTRACT_FIELD_ORDER:
         value = _one_line(rule.get(key))
@@ -1088,9 +1088,9 @@ def rules_text_from_json(data, where, phase=""):
 
     順序原樣保留 —— cases 的順序就是優先順序。
 
-    phase 給 "pre" 或 "post" 時，案例改讀 phase_cases.<phase>，而關鍵訊息
+    phase 給 "pre" 或 "post" 時，案例改讀 phase_cases.<phase>，而額外資訊
     **一條都不讀**：那兩頁上沒有「額外資訊」表，額外資訊的規則寫在測項頁上、
-    屬於 main。所以這條路上「一條關鍵訊息都沒有」是正常的，不是收漏了。
+    屬於 main。所以這條路上「一條額外資訊都沒有」是正常的，不是收漏了。
     """
     if not isinstance(data, dict):
         raise ValueError("%s 的最外層不是物件，而是 %s"
@@ -1107,7 +1107,7 @@ def rules_text_from_json(data, where, phase=""):
                 raise ValueError("%s 的 %s 不是陣列，而是 %s"
                                  % (where, name, type(rows).__name__))
         if not extracts:
-            raise ValueError("%s 裡一條關鍵訊息都沒有" % where)
+            raise ValueError("%s 裡一條額外資訊都沒有" % where)
         if not cases:
             raise ValueError("%s 裡一個案例都沒有" % where)
 
@@ -1773,8 +1773,8 @@ def _key_doc(schema):
 def build_prompt(log_text, name="", first=0, last=0):
     """組 prompt。name／first／last 是這次要判定的段落與它的行號範圍。
 
-    規則集裡一條關鍵訊息都沒有時（階段頁只有案例清單）換成只做判定的那一份
-    樣板。照原樣送出去的話，「第一件事」會帶著一份空的關鍵訊息清單和一句
+    規則集裡一條額外資訊都沒有時（階段頁只有案例清單）換成只做判定的那一份
+    樣板。照原樣送出去的話，「第一件事」會帶著一份空的額外資訊清單和一句
     「item 只能是這幾個名稱之一：」（後面什麼都沒有），而 AI 面對空清單會自己
     發明項目名稱 —— 那會在 _check_names_are_defined() 被擋下，變成重問到用完
     還是失敗，而錯誤訊息講的是「item 不是已定義的項目名稱」，離成因很遠。
@@ -2196,7 +2196,7 @@ def render_summary(data, log_name=""):
 
     extracts = "\n".join(lines) if lines else SUMMARY_EMPTY
 
-    # 關鍵訊息那一區：規則集裡一條都沒有（階段頁）就整區不出現。「這次沒命中」
+    # 額外資訊那一區：規則集裡一條都沒有（階段頁）就整區不出現。「這次沒命中」
     # 和「這個階段根本沒有額外資訊規則」不一樣，而 0 筆看起來是前者。
     extract_block = SUMMARY_EXTRACT_BLOCK_NONE
     if EXTRACT_RULES:
