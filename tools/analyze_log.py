@@ -110,8 +110,10 @@ log 的三個階段
 `FAIL`。post 自己沒有那樣的結束標記，它的判定由底下的 exit_test 與
 create_server_result 彙總（任一個 Fail 就算 post Fail），同樣已經在那個鍵裡。
 
-讀不到判定時（舊版面的 log、或那一段斷在半路）才退回設定區的 FAIL_LEVELS 掃
-level 是 ERR 的行。`--phase` 可以手動指定，不走自動判斷。
+那一段斷在半路（結束標記還沒印出來）時改看 `truncated_at` —— 同樣是 JSON 裡的
+鍵。**這一支不掃 log 原文**：讀不到判定就停下來講清楚，不猜也不默默放過，因為
+猜錯的症狀是某一段被判成過了而報告上看不出任何異狀。`--phase` 可以手動指定，
+不走自動判斷。
 
 它的 parse_text() 回的 test_result 是**整次執行**的判定（post **之後**那個結果
 區塊裡的 `[Test Pass ]` / `[Test Fail ]`），不是某一段的 —— 拿它來挑段落的話，三段會得到
@@ -308,46 +310,45 @@ PHASE_PAGE_NAMES = {
     "post": "Post-process",
 }
 
-# --- 哪一段算失敗：先讀 JSON 裡的判定，讀不到才掃 ERR ------------------
+# --- 哪一段算失敗：**只看 JSON** ----------------------------------------
 #
-# 第一順位是 **log 自己講的**：`pps_log_utils` 從階段標記的後綴取出每一段的
-# 判定，放在 doc["sections"][<段>]["verdict"]，值是 "PASS" 或 "FAIL"。
+# 這一支不再自己去看 log 原文。判斷只用 JSON 裡的三個鍵：
 #
-#     ----> Run Pattern....Fail      ← main 的最後一行，判定就在這裡
+#   sections.<段>.verdict   那一段自己的判定，"PASS" 或 "FAIL"。
+#                           pps_log_utils 從結束標記的後綴取出來的 ——
 #
-# post 自己沒有帶後綴的結束標記，它的判定由底下兩個小區域彙總（exit_test 與
-# create_server_result 任一個 Fail 就算 post Fail），同樣已經在那個鍵裡。
+#                               ----> Run Pattern....Fail
+#                                     ↑ main 的最後一行，判定就在這裡
 #
-# 讀 JSON 而不是自己再看一次 log 原文：切段的規則只該有一個地方在碰（那就是
-# pps_log_utils），這一支看到的是已經切好、判定也已經取好的結果。log 的版面
-# 再改一次，要動的也只有那一邊。
-TRUST_SECTION_VERDICT = True
+#                           post 自己沒有帶後綴的結束標記，它的判定由底下兩個
+#                           小區域彙總（exit_test 與 create_server_result 任一
+#                           個 Fail 就算 post Fail），同樣已經在這個鍵裡。
+#   sections.<段>.present   整段沒跑到的不算它失敗 —— pre 判定 FAIL 時沒有
+#                           main，而失敗的是 pre，不是那個根本沒開始的 main。
+#   truncated_at            log 斷在這一段。那一段沒印出結束標記，所以沒有判定
+#                           可讀，但那次執行確實沒跑完。
+#
+# **為什麼不自己掃 log**：掃出來的東西和 log 自己說的不是同一回事，而兩者不一
+# 致時掃出來的那個會贏 —— 錯得很安靜。原本掃的是 level 為 ERR 的行，兩個實際
+# 挑錯的例子：
+#
+#   * main 裡有一行 ERR 但重試成功，log 自己說 `----> Run Pattern....Pass`，
+#     真正壞的是 post。掃 ERR 判到 main，拿測項頁的案例去判一段其實過了的
+#     內容，而報告看起來完全正常（這一種連警告都沒有）。
+#   * post 失敗但那一行印的是 WRN 不是 ERR。掃 ERR 三段都沒有，退回預設判
+#     main —— 同樣是錯的那一段。
+#
+# 所以規則只有一個來源：切段與取判定都是 pps_log_utils 的事，這一支看到的是
+# 已經切好、判定也已經取好的結果。log 的版面再改一次，要動的也只有那一邊。
+#
+# 讀不到判定時**不猜、不掃、不默默放過**，而是停下來講清楚（見
+# unreadable_sections() 與 pick_section()）—— 猜一個意思的話，症狀是某一段被
+# 判成過了而它其實沒跑完，而報告上看不出任何異狀。
 
 # 判定的兩個值。比對前會 strip + upper，所以 log 那邊寫 Fail 或 FAIL 都收。
-# 其他字（沒看過的判定）一律當成「讀不到」，退回掃 ERR —— 猜一個意思的話，
-# 症狀是某一段被判成過了而它其實沒跑完。
+# 其他字（沒看過的判定）一律當成「讀不到」。
 SECTION_VERDICT_PASS = "PASS"
 SECTION_VERDICT_FAIL = "FAIL"
-
-# 第二順位：哪幾個 level 出現在某一段，就算那一段失敗。比對的是
-# pps_log_utils.parse_entry() 解出來的 level 欄位。
-#
-# ⚠️ **這一條是本檔案自己定的，不是 log 框架的規格**，所以它現在只是**備案**
-#    —— 那一段讀不到判定時才會用到：舊版面的 log 沒有帶 Pass／Fail 後綴的
-#    結束標記，而那種 log 還是要能分析。
-#
-#    它為什麼不能當第一順位，兩個實際的例子：
-#
-#      * main 裡有一行 ERR 但重試成功，log 自己說 `----> Run Pattern....Pass`，
-#        真正壞的是 post。掃 ERR 會判到 main，拿測項頁的案例去判一段其實
-#        過了的內容，而報告看起來完全正常（這一種連警告都沒有）。
-#      * post 失敗但那一行印的是 WRN 不是 ERR。掃 ERR 三段都沒有，於是退回
-#        預設判 main —— 同樣是錯的那一段。
-#
-# 比 level 而不是整行搜 "ERROR"：log 訊息本文裡出現 error 字樣的行（"no error"、
-# "error handling test"）不會被誤判成失敗，而字串搜尋會 —— 症狀是每一份 log 都
-# 說某一段失敗，看起來像判定太嚴，離成因很遠。
-FAIL_LEVELS = ("ERR",)
 
 # 三段都沒有失敗時要判哪一段。整份 PASS 的 log 仍然要出一份報告，而額外資訊的
 # 規則寫在測項頁上、屬於 main，所以預設是 main。
@@ -1470,7 +1471,10 @@ def load_log_doc(path):
 
     # --facts 產的那一份形狀不一樣（扁平的摘要），而它也有 sections，所以不特別
     # 認的話會卡在「少了 source」這種離成因很遠的訊息上。
-    if "fail_scan" in doc or ("verdict" in doc and "source" not in doc):
+    # fail_scan 是這個鍵的舊名字（那時候判斷是自己掃 log 的 ERR 行）。兩個都
+    # 認：手邊的 --facts 檔案可能是改名前產的，而「餵錯檔案」要擋得住。
+    if ("decision" in doc or "fail_scan" in doc
+            or ("verdict" in doc and "source" not in doc)):
         raise SystemExit(
             "%s 看起來是 `analyze_log.py --facts` 產的摘要，不是 --log-json "
             "吃的那一份。\n"
@@ -1524,49 +1528,29 @@ def section_verdict(doc, name):
 def section_failed(doc, name):
     """那一段算不算失敗。回 (True/False, 為什麼)。
 
-    兩條路，**順序有意義**：
+    **只看 JSON，不碰 log 原文。** 兩種算失敗：
 
-      1. JSON 裡那一段自己的判定（sections.<段>.verdict）。那是 log 框架直接
-         講的，`FAIL` 就是失敗、`PASS` 就是沒失敗 —— 而且 `PASS` 時**不再去掃
-         ERR**：重試成功的那一段裡有 ERR 行，但 log 自己說它過了，掃出來的那
-         一行只會把判定帶到錯的段落。
-      2. 讀不到判定時才掃 FAIL_LEVELS（level 是 ERR 的行），或者 log 就斷在
-         這一段。斷掉的那一段沒有 ERR 行可看（檔案在那之前就結束了），但那次
-         執行確實沒跑完。
+      1. sections.<段>.verdict 是 "FAIL"。那是 log 框架直接講的。
+      2. truncated_at 指著這一段。那一段沒印出結束標記，所以沒有判定可讀，
+         但那次執行確實沒跑完。
 
-    「為什麼」那一句會講出是哪一條路得出的結論 —— 兩條路的可信度差很多，而
-    報告上只看到一個段落名稱的話分不出來。
+    verdict 是 "PASS" 就是沒失敗，**到此為止** —— 不再去 log 裡找別的跡象。
+    重試成功的那一段裡有 ERR 行，但 log 自己說它過了，再掃一次只會把判定帶
+    到錯的段落。
 
     整段沒跑到（present 為 False）一律**不算這一段失敗**：pre 判定 FAIL 時
     不會有 main，而失敗的是 pre，不是那個根本沒開始的 main。
+
+    判定讀不到而且 log 也沒斷在這一段，這裡回 (False, "") —— 那不代表它過了，
+    代表**判不出來**。那種段落由 unreadable_sections() 收集，pick_section()
+    看到就停下來，不會默默跳過它去判下一段。
     """
     section = doc["sections"][name]
     if not section["present"]:
         return False, ""
 
-    if TRUST_SECTION_VERDICT:
-        verdict = section_verdict(doc, name)
-        if verdict == SECTION_VERDICT_FAIL:
-            return True, "log 說這一段 %s" % SECTION_VERDICT_FAIL
-        if verdict == SECTION_VERDICT_PASS:
-            return False, ""
-
-    # 走到這裡就是在用備案。那一句要講出**為什麼**走備案 —— 「這一段沒有
-    # 判定」和「判定寫著一個不認得的字」和「設定關掉了優先讀判定」是三件
-    # 不同的事，混成同一句話的話，看報告的人不知道該不該相信這個段落。
-    raw = (section.get("verdict") or "").strip()
-    if not TRUST_SECTION_VERDICT:
-        because = ""
-    elif not raw:
-        because = "沒有判定可讀，"
-    else:
-        because = "判定是「%s」不認得，" % raw
-
-    for line in section.get("text") or ():
-        entry = pps_log_utils.parse_entry(line)
-        if entry is not None and entry["level"] in FAIL_LEVELS:
-            return True, "%s掃到 %s：%s" % (
-                because, entry["level"], entry["message"].strip()[:40])
+    if section_verdict(doc, name) == SECTION_VERDICT_FAIL:
+        return True, "log 說這一段 %s" % SECTION_VERDICT_FAIL
 
     if doc["truncated_at"] == name:
         return True, "log 在這一段中斷，沒找到它的結束標記"
@@ -1574,25 +1558,39 @@ def section_failed(doc, name):
     return False, ""
 
 
-def default_reason(doc):
-    """三段都沒失敗時，那一句「為什麼判預設的那一段」。
+def unreadable_sections(doc):
+    """判不出來的段落，回 [(段落, 為什麼讀不到)]。
 
-    講清楚是哪一條路得出的結論：「三段的判定都是 PASS」和「三段都沒有 ERR」
-    是兩件可信度差很多的事，而畫面上只有一個段落名稱的話分不出來。
+    「判不出來」是：這一段有跑到、log 也沒斷在這裡（所以結束標記該印出來才
+    對），但 verdict 不是 PASS 也不是 FAIL。
+
+    和「沒失敗」分開表達，是因為它們在 JSON 上長得一樣（都不是 FAIL），而
+    當成沒失敗處理的話，一份判不出來的 log 會安靜地拿預設的 main 去判。
     """
-    present = [name for name in SECTION_NAMES
-               if doc["sections"][name]["present"]]
-    with_verdict = [name for name in present if section_verdict(doc, name)]
+    unreadable = []
+    for name in SECTION_NAMES:
+        section = doc["sections"][name]
+        if not section["present"] or doc["truncated_at"] == name:
+            continue
+        if section_verdict(doc, name):
+            continue
+        raw = (section.get("verdict") or "").strip()
+        if raw:
+            why = "判定寫的是「%s」，不是 %s 也不是 %s" % (
+                raw, SECTION_VERDICT_PASS, SECTION_VERDICT_FAIL)
+        elif "verdict" in section:
+            why = "verdict 是空的（結束標記沒帶 %s／%s 後綴？）" % (
+                SECTION_VERDICT_PASS, SECTION_VERDICT_FAIL)
+        else:
+            why = "這份 JSON 沒有 verdict 這個鍵（舊版的 pps_log.py 產的）"
+        unreadable.append((name, why))
+    return unreadable
 
-    if TRUST_SECTION_VERDICT and present and len(with_verdict) == len(present):
-        return "每一段的判定都不是 %s，照預設判 %s" % (SECTION_VERDICT_FAIL,
-                                                      SECTION_DEFAULT)
-    if TRUST_SECTION_VERDICT and with_verdict:
-        return ("%s 的判定不是 %s，其餘幾段沒有判定可讀也沒有 %s，照預設判 %s"
-                % ("／".join(with_verdict), SECTION_VERDICT_FAIL,
-                   "／".join(FAIL_LEVELS), SECTION_DEFAULT))
-    return "都沒有判定可讀，而且都沒有 %s，照預設判 %s" % (
-        "／".join(FAIL_LEVELS), SECTION_DEFAULT)
+
+def default_reason(doc):
+    """三段都沒失敗時，那一句「為什麼判預設的那一段」。"""
+    return "每一段的判定都不是 %s，照預設判 %s" % (SECTION_VERDICT_FAIL,
+                                                  SECTION_DEFAULT)
 
 
 def pick_section(doc, wanted=""):
@@ -1601,7 +1599,8 @@ def pick_section(doc, wanted=""):
     --phase 指定了就照指定的；沒指定就照 SECTION_PHASES 的順序（pre → main →
     post）找第一個失敗的段落，都沒失敗就是 SECTION_DEFAULT。
 
-    「失敗」先看 JSON 裡那一段自己的判定，讀不到才掃 ERR —— 見 section_failed()。
+    「失敗」只看 JSON 裡那一段自己的判定（見 section_failed()）。碰到判不出來
+    的段落就停下來報錯，不跳過它 —— 理由在底下那段註解裡。
 
     挑段落的規則寫在這裡而不是 main() 裡，是為了讓它驗得了 —— main() 要連
     AI，這個函式只吃一份切好的文件。
@@ -1626,10 +1625,27 @@ def pick_section(doc, wanted=""):
                 % (wanted, doc["truncated_at"] or "?"))
         return wanted, "--phase 指定"
 
+    # 照 pre → main → post 的順序。碰到一段**判不出來**的就停下來 —— 跳過它
+    # 去看下一段的話，萬一它其實是失敗的那一段，報告會拿後面那一段的案例清單
+    # 去判，而那份報告看起來完全正常。寧可要一句話講清楚的錯誤。
     for name in SECTION_NAMES:
         failed, why = section_failed(doc, name)
         if failed:
             return name, why
+
+        blocked = dict(unreadable_sections(doc)).get(name)
+        if blocked:
+            raise SystemExit(
+                "%s 這一段判不出來：%s\n"
+                "判斷哪一段失敗只看 JSON 裡各段自己的判定（sections.%s.verdict），"
+                "不掃 log 原文，所以讀不到就不猜。\n"
+                "可以做的三件事：\n"
+                "  1. 這份 JSON 重產一次：pps_log.py <log> --json --text\n"
+                "     （舊版的 pps_log.py 還沒有這個鍵）\n"
+                "  2. 看一下那一段的結束標記長怎樣："
+                "pps_log.py <log> --markers\n"
+                "  3. 真的要分析就手動指定：--phase %s"
+                % (name, blocked, name, name))
 
     if not doc["sections"][SECTION_DEFAULT]["present"]:
         # 一個階段都切不出來。最常見的成因不是「log 跑到一半掛了」，而是
@@ -1651,9 +1667,10 @@ def pick_section(doc, wanted=""):
                    separator_phrase()))
 
         raise SystemExit(
-            "三段都沒有失敗的跡象，但預設要判的 %s 段不在這份 log 裡"
+            "三段的判定都不是 %s，但預設要判的 %s 段不在這份 log 裡"
             "（log 在 %s 中斷）—— 用 --phase 指定要判哪一段"
-            % (SECTION_DEFAULT, doc["truncated_at"] or "?"))
+            % (SECTION_VERDICT_FAIL, SECTION_DEFAULT,
+               doc["truncated_at"] or "?"))
 
     return SECTION_DEFAULT, default_reason(doc)
 
@@ -1661,7 +1678,7 @@ def pick_section(doc, wanted=""):
 def failed_sections(doc):
     """哪幾段失敗，回 [(段落, 原因)]。判斷的規則見 section_failed()。
 
-    pick_section() 只回第一個，這裡回全部 —— 和 log 自己的判定對照時，要分
+    pick_section() 只回第一個，這裡回全部 —— 和整份的判定對照時，要分
     「一段都沒失敗」和「失敗的不只一段」，而前者才是值得警告的那一種。
     """
     failed = []
@@ -1701,9 +1718,11 @@ def collect_facts(doc, log_path):
       verdict／duration／info   **log 自己講的**，由 pps_log_utils 解析。
       sections                  切段的結果，同樣來自 pps_log_utils。
       sections.<段>.verdict     **log 自己講的**那一段的判定，挑段落靠的是它。
-      fail_scan                 挑段落的結果。鍵名叫 fail_scan 是因為它原本
-                                只有掃 ERR 的那一條路；現在每一筆的理由那一句
-                                會講出是讀判定還是掃出來的。
+      decision                  挑段落的結果：哪幾段失敗、哪幾段判不出來。
+                                原本這個鍵叫 fail_scan，因為那時候是這一支
+                                自己掃 log 的 ERR 行；現在判斷只讀 JSON，再
+                                叫 scan 會講錯它在做什麼。舊的鍵名還收（見
+                                load_log_doc 的形狀檢查），但不再產出。
     """
     result = doc.get("test_result") or {}
     info = doc.get("info") or {}
@@ -1720,8 +1739,8 @@ def collect_facts(doc, log_path):
             "line_count": section["line_count"],
             "entry_count": section.get("entry_count"),
             # 這一段自己的判定，來自階段標記的 Pass / Fail 後綴 —— log 框架
-            # 直接講的，和 fail_scan（這支自己掃 ERR）是兩回事，所以放在
-            # sections 裡而不是 fail_scan 裡。沒有判定的段落是空字串。
+            # 直接講的，而 decision 是這一支照它算出來的結論 —— 兩回事，
+            # 所以分開放。沒有判定的段落是空字串。
             "verdict":    section.get("verdict", ""),
             "text":       section_text(doc, name),
         }
@@ -1761,14 +1780,14 @@ def collect_facts(doc, log_path):
         # 不屬於任何區段的那些行。只有行號，沒有原文 —— 帶過來是為了讓
         # 「那幾行去哪了」答得出來，不然它們會從 sections 裡安靜地消失。
         "gaps": doc.get("gaps") or [],
-        # --- 挑段落的結果。每一筆的理由那一句會講出是哪一條路得出的 ---
-        "fail_scan": {
-            # 這一次有沒有優先讀 JSON 裡的判定。關掉時整份退回掃 ERR，
-            # 而那會改變結論，所以要留在 JSON 上看得見。
-            "trust_section_verdict": TRUST_SECTION_VERDICT,
-            # 讀不到判定時才用的那幾個 level。
-            "fail_levels": list(FAIL_LEVELS),
+        # --- 挑段落的結果 ---
+        "decision": {
+            # 判斷的依據，寫死在 JSON 上給接手的程式看：這一支不碰 log 原文。
+            "source": "sections.<section>.verdict + truncated_at",
             "failed": dict(failed_sections(doc)),
+            # 判不出來的段落（有跑到、沒斷在那裡，但 verdict 不是 PASS／FAIL）。
+            # 和 failed 分開放：空的 failed 配上非空的 unreadable 不是「都過了」。
+            "unreadable": dict(unreadable_sections(doc)),
         },
     }
 
@@ -1827,12 +1846,13 @@ def warn_verdict_mismatch(doc, stream=None):
                  "；".join(why for _name, why in failed)),
               file=stream)
     elif verdict not in PASS_VERDICTS and not failed:
-        # 這一句在改成讀判定之後應該變得很少見：三段的判定都不是 FAIL 而
-        # 整份卻 FAIL，代表失敗的跡象連 log 自己的階段判定都沒表達出來。
-        print("⚠️ log 說整份 %s，但 %s 三段都不算失敗（%s）—— "
-              "失敗的跡象兩條路都看不到，案例會拿 %s 去判。"
-              % (verdict, "／".join(SECTION_NAMES),
-                 default_reason(doc), SECTION_DEFAULT),
+        # 整份 FAIL 而三段的判定都不是 FAIL：失敗的跡象連 log 自己的階段判定
+        # 都沒表達出來。判不出來的段落在 pick_section() 就擋掉了，所以走到這裡
+        # 的情況是三段都明確說了不是 FAIL —— 那是 log 自己前後不一致。
+        print("⚠️ log 說整份 %s，但 %s 三段的判定都不是 %s —— "
+              "log 自己前後不一致，案例會拿 %s 去判。"
+              % (verdict, "／".join(SECTION_NAMES), SECTION_VERDICT_FAIL,
+                 SECTION_DEFAULT),
               file=stream)
 
 
@@ -2557,8 +2577,8 @@ def main():
                              "不給就看設定區的 REPORT_JSON，那個也空的就只印在畫面上")
     parser.add_argument("--phase", metavar="段落", choices=SECTION_NAMES,
                         help="指定判定哪一段（%s）；不給就自動挑第一個失敗的"
-                             "那一段（先讀 log 裡那一段的判定，讀不到才掃 %s）"
-                             % ("／".join(SECTION_NAMES), "／".join(FAIL_LEVELS)))
+                             "那一段（照 JSON 裡各段自己的判定，不掃 log）"
+                             % "／".join(SECTION_NAMES))
     parser.add_argument("--dry-run", action="store_true",
                         help="把 prompt 印出來就結束，不呼叫 AI"
                              "（看切段對不對、送進去的是哪幾行）")

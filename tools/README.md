@@ -669,14 +669,15 @@ Name、Author / Version 與起訖時間，`parse_text()` 把它解析成 `test_r
 照 `pre → main → post` 的順序，挑**第一個失敗**的那一段。三段都沒失敗就判
 `main`（整份 PASS 的 log 仍然要出報告，而額外資訊的規則寫在測項頁上、屬於 main）。
 
-「失敗」的判斷有兩條路，**順序有意義**：
+**「失敗」只看 JSON，這支腳本不碰 log 原文。** 用到的鍵只有三個：
 
-| 順位 | 怎麼判 | 來源 |
-|---|---|---|
-| 1 | 讀 JSON 的 `sections.<段>.verdict` —— `FAIL` 就是失敗 | **log 自己講的** |
-| 2 | 讀不到判定時，掃 `FAIL_LEVELS`（預設 `("ERR",)`），或 log 斷在那一段 | 這支腳本自己定的 |
+| 鍵 | 怎麼用 |
+|---|---|
+| `sections.<段>.verdict` | `FAIL` 就是這一段失敗，`PASS` 就是沒失敗 |
+| `sections.<段>.present` | 整段沒跑到的不算它失敗（失敗的是它前面那一段） |
+| `truncated_at` | log 斷在這一段：沒有判定可讀，但那次執行確實沒跑完 |
 
-第一順位是 log 框架直接講的：每一段的結束標記帶著後綴，那一行同時就是判定。
+判定是 log 框架直接講的：每一段的結束標記帶著後綴，那一行同時就是判定。
 
 ```
 ----> Run Pattern....Fail      ← main 的最後一行，判定就在這裡
@@ -686,13 +687,9 @@ Name、Author / Version 與起訖時間，`parse_text()` 把它解析成 `test_r
 `create_server_result` 彙總（任一個 `Fail` 就算 `post` `Fail`），`pps_log_utils`
 已經把結果放進同一個鍵，所以這支腳本一樣只是讀。
 
-**讀判定而不是自己再看一次 log 原文**：切段與取判定的規則只該有一個地方在碰，
-那就是 `pps_log_utils`。log 的版面再改一次，要動的也只有那一邊。
-
-#### 為什麼掃 `ERR` 只能當備案
-
-`FAIL_LEVELS` 是 `analyze_log.py` 自己定的，不是 log 框架的規格。它會挑錯，而且
-錯得很安靜 —— 兩個實際的例子：
+**為什麼不自己掃 log。** 掃出來的東西和 log 自己說的不是同一回事，而兩者不一致
+時掃出來的那個會贏 —— 錯得很安靜。原本掃的是 level 為 `ERR` 的行，兩個實際挑錯
+的例子：
 
 ```
 ----> Run Pattern....
@@ -702,8 +699,8 @@ Name、Author / Version 與起訖時間，`parse_text()` 把它解析成 `test_r
 ----> Create Server Result....Fail             ← 真正壞的在這裡
 ```
 
-掃 `ERR` 會判到 `main`，拿測項頁的案例去判一段其實過了的內容，**一句警告都沒有**。
-讀判定則是 `main PASS`、`post FAIL` → 判 `post`，用 `Post-process` 頁。
+掃 `ERR` 判到 `main`，拿測項頁的案例去判一段其實過了的內容，**一句警告都沒有**。
+讀判定是 `main PASS`、`post FAIL` → 判 `post`，用 `Post-process` 頁。
 
 ```
 ----> Run Pattern....Pass
@@ -712,24 +709,38 @@ Name、Author / Version 與起訖時間，`parse_text()` 把它解析成 `test_r
 ----> Create Server Result....Fail
 ```
 
-掃 `ERR` 三段都掃不到，於是退回預設判 `main`（有警告，但判定還是錯的）。讀判定
-一樣判到 `post`。
+掃 `ERR` 三段都掃不到，於是退回預設判 `main`。讀判定一樣判到 `post`。
 
-備案留著不刪，是因為舊版面的 log 沒有帶後綴的結束標記，那種 log 還是要能分析。
-走備案時，`判定段落` 那一句會講出來是為什麼走的：
+所以規則只有一個來源：切段與取判定都是 `pps_log_utils` 的事。log 的版面再改一次，
+要動的也只有那一邊。
+
+#### 讀不到判定的時候：停下來，不猜
+
+一段有跑到、log 也沒斷在那裡（所以結束標記該印出來才對），但 `verdict` 不是
+`PASS` 也不是 `FAIL` —— 那叫**判不出來**，不叫過了。這種段落不會被跳過：
 
 ```
-判定段落 : main（沒有判定可讀，掃到 ERR：Mismatch at LBA 0x0001, retrying）
-判定段落 : main（判定是「Abort」不認得，掃到 ERR：Mismatch at LBA 0x0001, retrying）
+pre 這一段判不出來：這份 JSON 沒有 verdict 這個鍵（舊版的 pps_log.py 產的）
+判斷哪一段失敗只看 JSON 裡各段自己的判定（sections.pre.verdict），不掃 log 原文，所以讀不到就不猜。
+可以做的三件事：
+  1. 這份 JSON 重產一次：pps_log.py <log> --json --text
+     （舊版的 pps_log.py 還沒有這個鍵）
+  2. 看一下那一段的結束標記長怎樣：pps_log.py <log> --markers
+  3. 真的要分析就手動指定：--phase pre
 ```
 
-認不得的判定（`PASS` / `FAIL` 以外的字）也走備案 —— 猜一個意思的話，症狀是某一段
-被判成過了而它其實沒跑完。設定區的 `TRUST_SECTION_VERDICT` 設成 `False` 可以整份
-退回舊的掃 `ERR`，那一次的 `--facts` 會把這件事寫在 `fail_scan.trust_section_verdict`
-上，因為它會改變結論。
+認不得的判定（`PASS` / `FAIL` 以外的字，例如 `Abort`）也一樣擋下來：
 
-比 `level` 欄位而不是整行搜 `"ERROR"`：`level` 是解析出來的欄位，所以訊息本文裡
-出現 error 字樣的行（`no error`、`error handling test`）不會被誤判。
+```
+main 這一段判不出來：判定寫的是「Abort」，不是 PASS 也不是 FAIL
+```
+
+**跳過它去看下一段是不行的**：萬一它其實是失敗的那一段，報告會拿後面那一段的
+案例清單去判，而那份報告看起來完全正常。寧可要一句話講清楚的錯誤。
+
+`--phase` 是逃生門 —— 手動指定要判哪一段時不走自動判斷，所以舊版的 JSON 配
+`--phase` 還是分析得動。`--facts` 也照吐，判不出來的段落列在
+`decision.unreadable` 裡。
 
 `--dry-run` 看得到切成什麼樣、挑了哪一段、為什麼：
 
@@ -862,19 +873,19 @@ Fail 的結束標記）。
 
 | 狀況 | 做什麼 |
 |---|---|
-| log 說 `PASS`，但某一段是失敗的 | 警告；判定照那一段走 |
-| log 說 `FAIL`，但三段都不算失敗 | 警告；照預設判 `main` |
+| log 說 `PASS`，但某一段的判定是 `FAIL` | 警告；判定照那一段走 |
+| log 說 `FAIL`，但三段的判定都不是 `FAIL` | 警告；照預設判 `main` |
 | 兩邊一致，或 log 裡沒有結果區塊 | 不警告 |
 
 ```
-⚠️ log 說整份 FAIL，但 pre／main／post 三段都不算失敗（每一段的判定都不是 FAIL，
-照預設判 main）—— 失敗的跡象兩條路都看不到，案例會拿 main 去判。
+⚠️ log 說整份 FAIL，但 pre／main／post 三段的判定都不是 FAIL —— log 自己前後
+不一致，案例會拿 main 去判。
 ```
 
-第二種在改成讀判定之後**應該變得很少見**：三段的判定都不是 `FAIL` 而整份卻
-`FAIL`，代表失敗的跡象連 log 自己的階段判定都沒表達出來。不警告的話，案例會
-安靜地拿 `main` 去判，而結果看起來完全正常。不想要這兩句就把設定區的
-`WARN_ON_VERDICT_MISMATCH` 設成 `False`。
+第二種是 **log 自己前後不一致**：判不出來的段落在挑段落那一步就擋掉了（見
+4.6），所以走到這一句的情況是三段都明確說了不是 `FAIL`，而整份的結果區塊卻寫
+`FAIL`。不警告的話，案例會安靜地拿 `main` 去判，而結果看起來完全正常。不想要
+這兩句就把設定區的 `WARN_ON_VERDICT_MISMATCH` 設成 `False`。
 
 #### 每一段的內容：`--facts`
 
@@ -920,10 +931,10 @@ python tools/analyze_log.py --log-json log.json --facts > facts.json
   },
   "skipped_sections": [],
   "gaps": [],
-  "fail_scan": {
-    "trust_section_verdict": true,
-    "fail_levels": ["ERR"],
-    "failed": { "main": "log 說這一段 FAIL" }
+  "decision": {
+    "source": "sections.<section>.verdict + truncated_at",
+    "failed": { "main": "log 說這一段 FAIL" },
+    "unreadable": {}
   }
 }
 ```
@@ -935,7 +946,7 @@ python tools/analyze_log.py --log-json log.json --facts > facts.json
 |---|---|
 | `verdict` / `duration` / `info` | **log 自己講的**，由 `pps_log_utils.py` 解析 |
 | `sections` | 切段的結果，同樣來自 `pps_log_utils.py` |
-| `fail_scan` | 挑段落的結果。每一筆的理由那一句會講出是讀判定還是掃 `ERR` 來的 |
+| `decision` | 挑段落的結果：`failed`（哪幾段失敗、理由）與 `unreadable`（哪幾段判不出來）。原本叫 `fail_scan`，那時候判斷是自己掃 log 的 `ERR` 行 |
 
 `info` 的欄位分組由設定區的 `FACTS_INFO_GROUPS` 決定 —— 列出來而不是把
 `pps_log_utils` 的 `info` 整個倒出來，這樣上游多一組欄位不會無聲地改變這裡的
