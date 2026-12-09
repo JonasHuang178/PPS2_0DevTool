@@ -48,3 +48,4 @@
 | `v2.11.0` | 2026-12-08 | Pattern Info 的 Author / Version 改從 `post` 取值，並記錄 pattern 的 SHA；舊的猜測表（`SECTIONS`）清空 |
 | `v2.12.0` | 2026-12-08 | 記錄 `pattern.tool_version`：`front_info` 的 `APP Release Version`（只進 JSON，畫面不顯示） |
 | `v2.13.0` | 2026-12-09 | 修正 `post` 的邊界：結束在 `----> Exit Test....` 之後的**第一條** 72 `=`。結果區塊因此落在 `post` 之後，取值範圍改成 `post` 加結果區塊 |
+| `v2.14.0` | 2026-12-09 | 結果區塊改以判定那一行為錨點（`post` 之後最後一對分隔線，中間可夾 Dump register / Local log 等區塊）；取值範圍改成 `post` 到檔案結尾 |
