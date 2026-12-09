@@ -79,7 +79,7 @@ python tools/analyze_log.py --paths "v1.0, ssd, feat, p1" --log-json log.json -o
 | `rules.json` | 收下來的規則。產生物，**不進 git**（見第 7 節） |
 | `report.json` | 一次分析的結果（見 4.4）。只有給了 `-o` 才會產生 |
 | [`test.log`](test.log) | 範例 log，不給 log 來源時分析的就是它。**它沒有階段邊界**，所以現在直接跑它會被擋下（見 4.6） |
-| [`samples/`](samples) | 三份真實版面的 log（`sample_pass` / `sample_fail` / `sample_truncated`），用來驗切段 |
+| [`samples/`](samples) | 六份真實版面的 log，用來驗切段：`sample_pass`、`sample_fail`（main 判定 FAIL）、`sample_pre_fail`（pre 就 FAIL，整段沒有 main）、`sample_post_fail`（main PASS，post 的 Create Server Result FAIL）、`sample_partial`（段落之間有一行誰都不屬於）、`sample_truncated`（檔案斷在 main） |
 
 ---
 
@@ -480,11 +480,11 @@ python tools/analyze_log.py --log-json log.json -o report.json
   "log": "/.../mylog.log",
   "log_json": "",
   "rules_source": "/.../tools/rules.json",
-  "section":  { "name": "main", "lines": [20, 26], "why": "有 ERR：..." },
+  "section":  { "name": "main", "lines": [20, 25], "why": "有 ERR：..." },
   "test_result": { "present": true, "verdict": "FAIL", "passed": false,
                    "duration": "00:01:45",
                    "start_time": "2026/11/19 19:37:18",
-                   "end_time": "2026/11/19 19:39:03", "lines": [38, 41] },
+                   "end_time": "2026/11/19 19:39:03", "lines": [44, 47] },
   "notes":    [{ "text": "...", "source": "v1.0 / ssd / feat / p1" }],
   "extracts": [{ "item": "測試模式", "value": "debug mode", "text": "..." }],
   "verdict":  [{ "case_id": "CASE-001", "case_name": "...",
@@ -596,18 +596,26 @@ VERDICT_EVIDENCE = "* 判定依據：{evidence}"
 一份 log 是一次執行的完整紀錄，裡面有五段：
 
 ```
-====（72 個 =，第 1 條）     ┐
+====（72 個 =）              ┐
 PPS 2.0 Pattern Execute Log  │ front_info   沒有 timestamp
-====（第 2 條）              │ APP Release Version、[Device Info]
+====                         │ APP Release Version、[Device Info]
 DeviceName / Capacity / ...  │
-====（第 3 條才是結尾）      ┘
-Open device / Identify ...   ┐ pre          pre-process()
-----> Run Pattern....        ┤ ← 這一行屬於 main
-Step 1/4 ... [ ERR ] ...     │ main         main-process()
-----> Exit Test....          ┘ ← 這一行屬於 main
-Collect SMART / Close device ┐ post         post-process()
-====（第 4 條才是結尾）      ┘
-Dump register / R0 : ...     ┐ back_info    沒有 timestamp
+                             ┘ ← 在下一行的前一行結束
+----> Start Test....         ┐ pre          pre-process()
+Open device / Identify ...   │
+----> Start Test....Pass     ┘ ← 含這一行；pre 的判定在這裡
+----> Run Pattern....        ┐ main         main-process()
+Step 1/4 ... [ ERR ] ...     │
+----> Run Pattern....Fail    ┘ ← 含這一行；main 的判定在這裡
+----> Exit Test....          ┐ post         post-process()
+----> Exit Test....Pass      │ ← exit_test 的判定
+----> Create Server Result.. │
+----> Create Server Res..Fail│ ← create_server_result 的判定
+---->Pattern Result = FAIL   │
+---->Copy Result info log …  │
+Copy Result File(…)          ┘ ← 在下一行的前一行結束
+====                         ┐ back_info    沒有 timestamp
+Dump register / R0 : ...     │
 ====                         │
 Local log ： D:\PPS2\...      │
 ====                         │ ← 結果區塊的開頭
@@ -616,15 +624,29 @@ Local log ： D:\PPS2\...      │
 [Summary] Result : FAIL      ┘
 ```
 
-**結果區塊在 `post` 之後，不在 `post` 裡面**，而且**不是靠數第幾條分隔線找的**。
-`post` 之後可能還夾著 Dump register、Local log 之類的區塊，數量隨版面變，數字一
-改就全錯、而且錯得很安靜（取到別的區塊裡的東西，或什麼都取不到）。所以
-`pps_log_utils` 改成**以判定那一行為錨點**：先找 `[Test Pass ]` / `[Test Fail ]`，
-再往上、往下各取最近的一條分隔線，中間就是區塊。
+**邊界是階段標記，72 個 `=` 的分隔線不是邊界**，只是內容。分隔線的條數隨版面
+變（front_info 內含幾條、post 之後夾了幾個區塊都不固定），拿它當邊界每改一次
+版面就錯位一次，而錯的方式是安靜的。每一個階段有一對標記：開始是標記本身，
+結束是同一個標記加上 `Pass` 或 `Fail` —— **那一行同時是這一段的結尾和它的判定**，
+所以每一段的 `verdict` 就在 JSON 裡（`sections.main.verdict`）。
 
-角色固定的分隔線只有前 4 條（front_info 內含 2 條、第 3 條結束它、第 4 條結束
-`post`），之後有幾條不固定。區塊裡有整次執行的判定、Pattern Name、Author /
-Version 與起訖時間，`pps_log_utils.parse_text()` 把它解析成 `test_result`。那是
+`post` 自己沒有帶 `Pass` / `Fail` 的結束標記，它底下有四個小區域（`exit_test`、
+`create_server_result`、`pattern_result`、`copy_result`，掛在 `sections.post.regions`
+上）。**`exit_test` 與 `create_server_result` 任一個 `Fail`，整個 `post` 就算
+`Fail`** —— 是「有一個 FAIL 就 FAIL」，不是「全部 PASS 才 PASS」的反面，因為
+post 失敗時最常見的樣子正是「Exit Test 掛了，Create Server Result 根本沒開始」。
+
+**中間整段沒跑到是正常的。** `pre` 判定 `FAIL` 時不會跑 pattern，所以沒有
+`----> Run Pattern....` —— 那份 log 是**完整的**，只是少了一段。少的那一段在
+`skipped_sections` 裡，`truncated_at` 仍然是 `null`（那是「檔案斷在這裡」用的）。
+混成一件事的話，一份好端端的 log 會被報成壞的。段落之間還可能有行誰都不屬於
+（例如 `----> Start Test....Pass` 和 `----> Run Pattern....` 之間的一行 `WRN`），
+那些行進 `gaps`，不會靜靜消失。
+
+**結果區塊在 `post` 之後，不在 `post` 裡面**，而且**不是靠數第幾條分隔線找的**：
+`pps_log_utils` 以判定那一行為錨點 —— 先找 `[Test Pass ]` / `[Test Fail ]`，再往
+上、往下各取最近的一條分隔線，中間就是區塊。區塊裡有整次執行的判定、Pattern
+Name、Author / Version 與起訖時間，`parse_text()` 把它解析成 `test_result`。那是
 **一整份**的結論，不是某一段的，所以挑段落用不到它（見下面的 `FAIL_LEVELS`）。
 
 切段**一行程式都不在 tools/ 裡** —— 那是
@@ -650,11 +672,14 @@ Version 與起訖時間，`pps_log_utils.parse_text()` 把它解析成 `test_res
 寫在測項頁上、屬於 main）。
 
 > ⚠️ **`FAIL_LEVELS` 是 `analyze_log.py` 自己定的，不是 log 框架的規格。**
-> `pps_log_utils.py` 明寫「尚未定案的只剩各段自己的 PASS / FAIL 判定」。真的規則
-> 來了只改那一行。
 >
 > 它的 `test_result.verdict` 不是替代品 —— 那是整次執行的 `PASS` / `FAIL`，三段
 > 會得到同一個答案，而這裡要挑的是「哪一段壞的」。
+>
+> **但現在每一段自己有判定了**：`pps_log_utils` 從階段標記的 `Pass` / `Fail`
+> 後綴取出 `sections.<段>.verdict`，`post` 的那一個由它底下兩個小區域彙總。
+> 那是 log 框架直接講的，比掃 `ERR` 強 —— 而且補得掉 `FAIL_LEVELS` 看不到的
+> 那個洞：「log 說 FAIL，但三段都沒有 `ERR`」。挑段落還沒改成照它走（**待辦**）。
 
 比 `level` 欄位而不是整行搜 `"ERROR"`：`level` 是解析出來的欄位，所以訊息本文裡
 出現 error 字樣的行（`no error`、`error handling test`）不會被誤判。
@@ -667,15 +692,15 @@ python tools/analyze_log.py samples/sample_fail.log --dry-run
 
 ```
 切段     : 五段完整
-  front_info  1 - 15          15 行
-  pre         16 - 19          4 行
-  main        20 - 26          7 行  ←判定
-  post        27 - 30          4 行
-  back_info   31 - 46         16 行
+  front_info  1 - 14          14 行
+  pre         15 - 19          5 行
+  main        20 - 25          6 行  ←判定
+  post        26 - 35         10 行
+  back_info   36 - 51         16 行
 判定段落 : main（有 ERR：Mismatch at LBA 0x000A3F00, expected 0x5）
-測試結果 : Test Fail（第 38 - 41 行，執行 00:01:45，2026/11/19 19:37:18 → 2026/11/19 19:39:03）
+測試結果 : Test Fail（第 44 - 47 行，執行 00:01:45，2026/11/19 19:37:18 → 2026/11/19 19:39:03）
   pattern  : PPS2_E21T_RDT（E21T）
-prompt   : 6748 字元（送進去的是 整份 log，判定限第 20 - 26 行）
+prompt   : 7383 字元（送進去的是 整份 log，判定限第 20 - 25 行）
 案例     : 3 個（CASE-001、CASE-002、CASE-003），來自 cases，只回一筆（清單順序＝優先順序）
 ```
 
@@ -687,7 +712,7 @@ python tools/analyze_log.py samples/sample_fail.log --phase pre
 
 ```
 判定段落 : pre（--phase 指定）
-prompt   : 1712 字元（送進去的是 pre 段的第 16 - 19 行）
+prompt   : 1801 字元（送進去的是 pre 段的第 15 - 19 行）
 案例     : 2 個（PRE-001、PRE-002），來自 phase_cases.pre，只回一筆（清單順序＝優先順序）
 ```
 
@@ -746,18 +771,20 @@ log 分析結果（sample_fail.log）
 
 #### 切不出階段的時候
 
-`tools/test.log` 就是這種 —— 它沒有分隔線、也沒有那兩個 `---->` 標記：
+`tools/test.log` 就是這種 —— 它沒有任何一個 `---->` 階段標記：
 
 ```
 這份 log 裡找不到階段邊界 —— 連第一段都沒切出來，所以 pre／main／post 一段都沒有。
-期望的邊界是 72 個 '=' 的分隔線（至少要 4 條）、「----> Run Pattern....」、
-「----> Exit Test....」，而且要一字不差。
+期望的邊界是這幾個階段標記：「----> Start Test....」、「----> Run Pattern....」、
+「----> Exit Test....」，而且要一字不差、區分大小寫（每一個還有一個加上 Pass 或
+Fail 的結束標記）。
+分隔線（72 個 '='；不是邊界，只有 post 之後的結果區塊靠它夾出來）。
 （tools/pps_log.py <log> --markers 會印出檔案裡長得像邊界的每一行，並指出差在哪裡）
 ```
 
 **不默默把整份當成 `main`**：那會拿測項的案例去判一份不知道是什麼的檔案，而結果
 看起來正常。最常見的成因不是「log 跑到一半掛了」，而是邊界字串差一個空白、少一個
-點、`=` 不是 72 個 —— 那些肉眼看一行 log 看不出來，所以 `--markers` 印 `repr`。
+點、大小寫不同 —— 那些肉眼看一行 log 看不出來，所以 `--markers` 印 `repr`。
 
 ### 4.7 從 log 直接拿到的內容：判定、每一段
 
@@ -769,7 +796,7 @@ log 分析結果（sample_fail.log）
 事實。它會出現在三個地方：
 
 ```
-測試結果 : Test Fail（第 38 - 41 行，執行 00:01:45，2026/11/19 19:37:18 → 2026/11/19 19:39:03）
+測試結果 : Test Fail（第 44 - 47 行，執行 00:01:45，2026/11/19 19:37:18 → 2026/11/19 19:39:03）
   pattern  : PPS2_E21T_RDT（E21T）
 ```
 
@@ -808,14 +835,14 @@ python tools/analyze_log.py --log-json log.json --facts > facts.json
 
 ```json
 {
-  "schema_version": 14,
+  "schema_version": 16,
   "log": "/.../sample_fail.log",
-  "line_count": 46,
+  "line_count": 51,
   "truncated_at": null,
   "verdict": "FAIL", "verdict_text": "Test Fail", "passed": false,
   "duration": "00:01:45", "duration_seconds": 105.0,
   "start_time": "2026/11/19 19:37:18", "end_time": "2026/11/19 19:39:03",
-  "result_block_lines": [38, 41],
+  "result_block_lines": [44, 47],
   "info": {
     "log":         { "result": "FAIL", "execute_time": "00:01:45" },
     "device":      { "name": "0x5021", "capacity": "512 GB", "minor": "000057", ... },
@@ -823,13 +850,24 @@ python tools/analyze_log.py --log-json log.json --facts > facts.json
     "git_pattern": { "branch": "feature/e21t-retry", "sha": "0011223344556677-dirty", ... }
   },
   "sections": {
-    "front_info": { "present": true, "complete": true, "lines": [1, 15],
-                    "line_count": 15, "entry_count": null, "text": "…整段原文…" },
-    "pre":        { "lines": [16, 19], "text": "…pre 那四行…", ... },
-    "main":       { "lines": [20, 26], ... },
-    "post":       { "lines": [27, 30], "text": "…post 那四行…", ... },
-    "back_info":  { "lines": [31, 46], ... }
+    "front_info": { "present": true, "complete": true, "lines": [1, 14],
+                    "line_count": 14, "entry_count": null, "verdict": "",
+                    "text": "…整段原文…" },
+    "pre":        { "lines": [15, 19], "verdict": "PASS", "text": "…pre 那五行…", ... },
+    "main":       { "lines": [20, 25], "verdict": "FAIL", ... },
+    "post":       { "lines": [26, 35], "verdict": "PASS",
+                    "regions": {
+                      "exit_test":            { "lines": [26, 29], "verdict": "PASS" },
+                      "create_server_result": { "lines": [30, 32], "verdict": "PASS" },
+                      "pattern_result":       { "lines": [33, 33], "value": "FAIL" },
+                      "copy_result":          { "lines": [34, 35],
+                                                "folder": "D:\\PPS2\\logs",
+                                                "file": "E21T_run.log" }
+                    }, ... },
+    "back_info":  { "lines": [36, 51], ... }
   },
+  "skipped_sections": [],
+  "gaps": [],
   "fail_scan": {
     "fail_levels": ["ERR"],
     "failed": { "main": "有 ERR：Mismatch at LBA 0x000A3F00, expected 0x5" }
@@ -937,7 +975,7 @@ diff a.txt b.txt          # 沒有差異
 表示這幾塊變了。想改成擋下來就把設定區的 `STRICT_LOG_JSON_VERSION` 設成 `True`。
 
 ```
-⚠️ log.json 的 schema_version 是 3，這支腳本配的 pps_log_utils 是 14：照跑，但某一段讀不到的話先想這件事。
+⚠️ log.json 的 schema_version 是 3，這支腳本配的 pps_log_utils 是 16：照跑，但某一段讀不到的話先想這件事。
 ```
 
 #### 什麼時候一步跑就好

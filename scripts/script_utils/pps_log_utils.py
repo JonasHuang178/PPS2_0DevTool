@@ -21,41 +21,38 @@
 log 的結構
 ---------------------------------------------------------------------------
 
-五個區段，順序固定：
+五個區段，邊界由**階段標記**決定（72 個 `=` 的分隔線只是內容，不是邊界）：
 
-    行 1              ┐
-    ====（72 個）     │ ← 第 1 條，屬於這一段
-                      │ front_info     無 timestamp
-    ====（72 個）     │ ← 第 2 條，屬於這一段
-                      │
-    ====（72 個）     ┘ ← 第 3 條才是結尾
-                      ┐
-                      │ pre            每行有 timestamp
-                      ┘ ← 在標記的前一行結束
-    ----> Run Pattern....┐ ← 這一行屬於 main
-                      │ main           每行有 timestamp
-    ----> Exit Test....┘ ← 這一行屬於 main，結束這一段
-                      ┐
-                      │ post           每行有 timestamp
-    ====（72 個）     │ ← 結果區塊的開頭
-                      │   [Test Pass ] / [Test Fail ]
-                      │   Time : 開始 -> 結束
-    ====（72 個）     ┘ ← 結果區塊的結尾，也是這一段的最後一行
-                      ┐
-                      │ back_info      無 timestamp
-    EOF               ┘
+    行 1                                       ┐ front_info   無 timestamp
+                                               ┘ ← 在下一行的前一行結束
+    ----> Start Test....                       ┐ pre
+    ----> Start Test....Pass ／ Fail           ┘ ← 含這一行；判定在這裡
+    ----> Run Pattern....                      ┐ main
+    ----> Run Pattern....Pass ／ Fail          ┘ ← 含這一行；判定在這裡
+    ----> Exit Test....                        ┐ post
+    ----> Exit Test....Pass ／ Fail             │ ← exit_test 的判定
+    ----> Create Server Result....              │
+    ----> Create Server Result....Pass ／ Fail  │ ← create_server_result 的判定
+    ---->Pattern Result = …                     │ ← 一行
+    ---->Copy Result info log folder = …        │ ← 兩行
+    Copy Result File(…)                        ┘ ← 在下一行的前一行結束
+    ====（72 個）                              ┐ back_info    無 timestamp
+      Dump register / Local log / 結果區塊      │
+    EOF                                        ┘
 
-結束那一行**屬於哪一段要逐段看**：分隔線與 `----> Exit Test....` 屬於它們
-結束的那一段，而 `----> Run Pattern....` 屬於**下一段**（main）—— pre 在它
-的前一行就結束了。這寫在 SECTION_RULES 的第四欄。
+每一段**自己去找自己的開始標記**，所以：
 
-`front_info` 自己內含兩條分隔線，**第 3 條**才是它的結尾；`post` 則是遇到
-下一條（整份檔案的第 4 條）就結束。所以結束條件除了「長什麼樣」還要有
-「第幾次」，兩者都寫在 SECTION_RULES 裡。
+  * 中間整段沒跑到是**正常的** —— pre 判定 FAIL 時不會有 main。那一段
+    present 為 False，後面的段落照舊解析（見 skipped_sections）。
+  * 區段之間可能有行誰都不屬於，那些行進 gaps，不會靜靜消失。
 
-切段是**循序走一遍**，不是「找標頭」。分隔線在檔案裡出現四次，但狀態機是
-依序推進的：前三條都在 front_info 的計數裡，第四條時它已經走到 post 了 ——
-不需要回頭找，整份檔案掃一遍就夠。
+結束那一行屬於哪一段逐段看（SECTION_RULES 的第四欄）：階段標記的 Pass /
+Fail 那一行屬於它結束的那一段；front_info 與 post 則在邊界的**前一行**結束，
+因為那條邊界線是下一段的第一行。
+
+post 裡面還有四個小區域（POST_REGION_RULES），掛在 post.regions 上。post
+自己沒有帶 Pass / Fail 的結束標記，它的判定由 exit_test 與
+create_server_result 彙總 —— 任一個 FAIL 就算 post 失敗（見 post_verdict）。
 
 ---------------------------------------------------------------------------
 欄位的取值規則
@@ -69,8 +66,8 @@ log 的結構
   由 test_result   判定、執行時間、Pattern Name，以及 Author / Version ——
   推導或另解一行   它們都在 post 的結果區塊附近，而且彼此相關。
 
-尚未定案的只剩各段自己的 PASS / FAIL 判定（整次執行的判定已經有了，來自
-post 結果區塊的 [Test Pass ] / [Test Fail ]）。
+整次執行的判定來自 post 之後結果區塊的 [Test Pass ] / [Test Fail ]，與各段
+自己的階段判定是不同的兩件事。
 """
 
 import collections
@@ -84,7 +81,8 @@ __all__ = ["SCHEMA_VERSION", "SECTION_ORDER", "SECTIONS", "FIELD_PATHS",
            "PpsLogError", "PpsLogNotFound",
            "Section", "split_sections", "parse_entry",
            "find_result_block", "parse_test_result", "empty_test_result",
-           "empty_info", "parse_fields", "parse_text", "parse_file"]
+           "empty_info", "parse_fields", "parse_text", "parse_file",
+           "section_gaps", "skipped_sections", "truncated_at", "post_verdict"]
 
 # 輸出結構的版號。欄位增刪或改名時累加。
 #
@@ -94,7 +92,7 @@ __all__ = ["SCHEMA_VERSION", "SECTION_ORDER", "SECTIONS", "FIELD_PATHS",
 #   1  只有 info（鍵 : 值 的扁平結果）
 #   2  加上 sections（五段切割）與 truncated_at
 #   3  加上 test_result（post 末尾結果區塊的判定與執行時間）
-SCHEMA_VERSION = 14
+SCHEMA_VERSION = 16
 
 
 # ---------------------------------------------------------------------------
@@ -113,13 +111,40 @@ class PpsLogNotFound(PpsLogError):
 # 區段的邊界
 # ---------------------------------------------------------------------------
 
+# 鍵與值之間的分隔符號：半形與全形冒號都收。
+#
+# 兩個都收而不是只收一個：log 由別的程式產生，而規則是用中文輸入法打字
+# 傳過來的 —— 原文到底是哪一個冒號無法從文字確認。只認一個而猜錯的症狀是
+# 「這一欄永遠空白」，沒有任何錯誤訊息；兩個都收則沒有任何代價，因為鍵
+# 本身還是要在行首一字不差地對上。
+_SEPARATOR_CLASS = "[:\uff1a]"
+
+
 # 分隔線：精確 72 個 `=`。
 SEPARATOR = "=" * 72
 
-# 區段的結束標記。**完全比對，區分大小寫** —— 少一個點或大小寫不同都不算，
-# 而比對不到的症狀是那一段把後面全部吃掉，不是報錯。
-MARKER_RUN_PATTERN = "----> Run Pattern...."
-MARKER_EXIT_TEST   = "----> Exit Test...."
+# 階段標記。**完全比對，區分大小寫** —— 少一個點或大小寫不同都不算，而比對
+# 不到的症狀是那一段把後面全部吃掉或整段消失，不是報錯。
+#
+# 每一個階段有一對標記：開始是標記本身，結束是同一個標記加上 Pass 或 Fail。
+#
+#     ----> Start Test....          ← 開始
+#     ----> Start Test....Pass      ← 結束（這一階段通過）
+#     ----> Start Test....Fail      ← 結束（這一階段失敗）
+#
+# ⚠ 箭頭後面有沒有空格**逐個不同**，照 log 原樣寫：前四個是 `----> ` 加空格，
+#   Pattern Result 與 Copy Result 沒有空格。比對是一字不差的，寫錯一個空格
+#   那一段就永遠比對不到，而症狀只是它的 present 永遠是 false ——
+#   看起來像「這次執行沒跑到那一步」。
+MARKER_START_TEST     = "----> Start Test...."
+MARKER_RUN_PATTERN    = "----> Run Pattern...."
+MARKER_EXIT_TEST      = "----> Exit Test...."
+MARKER_CREATE_SERVER  = "----> Create Server Result...."
+MARKER_PATTERN_RESULT = "---->Pattern Result = "      # 沒有空格，後面接值
+MARKER_COPY_RESULT    = "---->Copy Result info log"    # 沒有空格
+
+# 結束標記的後綴。順序有意義：先比 Pass 再比 Fail，兩個都不是就不算結束。
+VERDICT_SUFFIXES = ("Pass", "Fail")
 
 # 一行 log 的結構：
 #
@@ -189,40 +214,126 @@ def _marker(expected):
     return matches
 
 
-# 區段的順序與各自的結束條件。
+def _starts_with(prefix):
+    """產生一個「message 以 prefix 開頭」的判定。給 Pattern Result 那種用。"""
+    def matches(line):
+        return _message_of(line).strip().startswith(prefix)
+    return matches
+
+
+def _stage_end(marker):
+    """產生一個「message 等於 marker + Pass/Fail」的判定。
+
+    回傳的函式吐出判定字串（"PASS" / "FAIL"）或 None —— 不是只吐布林，
+    因為「這一行是結束標記」與「這一階段過了沒有」是同一行決定的，分兩次
+    比對就會有兩套字串常數，而改了一邊沒改另一邊是靜默的。
+    """
+    def verdict_of(line):
+        message = _message_of(line).strip()
+        for suffix in VERDICT_SUFFIXES:
+            if message == marker + suffix:
+                return suffix.upper()
+        return None
+    return verdict_of
+
+
+# 區段怎麼切。
 #
-# **這張表是唯一描述「區段怎麼切」的地方。** 邊界規則改了只改這裡，底下的
-# 狀態機不動，輸出的形狀也不動。
+# **這張表是唯一描述邊界的地方。** 規則改了只改這裡，底下的狀態機不動。
 #
 # 每一列是：
 #
-#   (區段名稱, 這一行是不是結束標記, 第幾次出現才算結束, 那一行算不算這一段)
+#   (區段名稱, 開始判定, 結束判定, 結束那一行算不算這一段)
 #
-# 「第幾次」是必要的，不是過度設計：front_info 自己內含兩條分隔線，第 3 條
-# 才是它的結尾。少了這個次數，front_info 會在第 1 條就被切斷，而後面四段
-# 全部跟著錯位 —— 那種錯位不會報錯，只會讓每一段的行號都不對。
+# 開始判定為 None 代表「接在前一段之後」（只有 front_info 是這樣，它從第一
+# 行開始）。有開始判定的區段**自己去找自己的開頭** —— 所以區段之間可能有行
+# 誰都不屬於，那些行進 gaps，不會靜靜消失。
 #
-# 「算不算這一段」逐段不同，所以是一欄而不是一條通則：
-#
-#   INCLUSIVE  結束那一行屬於這一段，下一段從下一行開始
-#   EXCLUSIVE  結束那一行屬於**下一段**，這一段在它的前一行就結束
-#
-# ----> Run Pattern.... 是 main 的第一行（EXCLUSIVE），其餘都是 INCLUSIVE。
+# 結束判定回傳：
+#   None   這一行不是結束
+#   True   是結束，但沒有判定（front_info / back_info）
+#   "PASS" / "FAIL"   是結束，而且這一階段的判定是這個
 INCLUSIVE = True
 EXCLUSIVE = False
 
+
+def _true_when(predicate):
+    """把布林判定包成「回傳 True 或 None」的結束判定。"""
+    def ends(line):
+        return True if predicate(line) else None
+    return ends
+
+
 SECTION_RULES = (
-    ("front_info", _is_separator,                3, INCLUSIVE),
-    ("pre",        _marker(MARKER_RUN_PATTERN),  1, EXCLUSIVE),
-    ("main",       _marker(MARKER_EXIT_TEST),    1, INCLUSIVE),
-    ("post",       _is_separator,                1, INCLUSIVE),
-    ("back_info",  None,                         0, INCLUSIVE),  # 到檔案結尾
+    # front_info：第一行開始，到 `----> Start Test....` 的前一行。
+    #
+    # 72 個 `=` 那幾條分隔線**不再是邊界**，只是這一段裡的內容 —— 邊界由
+    # 階段標記決定，分隔線的條數隨版面變，拿它當邊界每次改版都會錯位。
+    ("front_info", None,
+     _true_when(_marker(MARKER_START_TEST)), EXCLUSIVE),
+
+    ("pre", _marker(MARKER_START_TEST),
+     _stage_end(MARKER_START_TEST), INCLUSIVE),
+
+    ("main", _marker(MARKER_RUN_PATTERN),
+     _stage_end(MARKER_RUN_PATTERN), INCLUSIVE),
+
+    # post：從 `----> Exit Test....` 到下一條分隔線的前一行。
+    #
+    # 結尾不綁在 Copy Result 的第二行，而綁在分隔線上：那條線本來就是
+    # back_info 的第一行，兩者是同一個邊界。這樣 post 裡面四個小區域缺哪
+    # 一個都不影響 post 的範圍，而「缺了哪一個」由小區域自己的 present
+    # 表達 —— 綁在 Copy Result 上的話，那一步沒跑到就整段 post 都不見了。
+    ("post", _marker(MARKER_EXIT_TEST),
+     _true_when(_is_separator), EXCLUSIVE),
+
+    # back_info：那條分隔線本身是它的第一行，一路到檔案結尾。
+    ("back_info", _is_separator, None, INCLUSIVE),
 )
 
-SECTION_ORDER = tuple(name for name, _rule, _n, _incl in SECTION_RULES)
+SECTION_ORDER = tuple(name for name, _start, _end, _incl in SECTION_RULES)
+
+# post 裡面的四個小區域，順序固定。
+#
+# 形狀和上面那張表一樣，差別只在搜尋範圍是 post 而不是整份檔案，而且
+# 每一個都自己找自己的開頭（中間可以有別的行）。
+POST_REGION_RULES = (
+    ("exit_test", _marker(MARKER_EXIT_TEST),
+     _stage_end(MARKER_EXIT_TEST), INCLUSIVE),
+
+    ("create_server_result", _marker(MARKER_CREATE_SERVER),
+     _stage_end(MARKER_CREATE_SERVER), INCLUSIVE),
+
+    # Pattern Result 只有一行：開始那一行就是結束。
+    ("pattern_result", _starts_with(MARKER_PATTERN_RESULT), None, INCLUSIVE),
+
+    # Copy Result 預期兩行：
+    #   ---->Copy Result info log folder = …
+    #   Copy Result File(…)
+    ("copy_result", _starts_with(MARKER_COPY_RESULT), None, INCLUSIVE),
+)
+
+POST_REGION_ORDER = tuple(name for name, _s, _e, _i in POST_REGION_RULES)
+
+# 單行／固定行數的小區域各自佔幾行。沒列的就是靠結束標記決定。
+POST_REGION_LINE_COUNT = {
+    "pattern_result": 1,
+    "copy_result":    2,
+}
 
 # 哪幾段的每一行帶 timestamp。只有這幾段會去數 entry。
 TIMESTAMPED_SECTIONS = frozenset(["pre", "main", "post"])
+
+# 哪幾段／小區域的結束標記帶 Pass / Fail，因此有自己的判定。
+# post 自己沒有 Pass / Fail 的結束標記 —— 它的判定是 exit_test 與
+# create_server_result 兩個小區域彙總出來的（見 post_verdict）。列在這裡
+# 是為了讓 post 的 verdict 鍵也一定存在。
+STAGE_SECTIONS = frozenset(["pre", "main", "post",
+                            "exit_test", "create_server_result"])
+
+# 彙總成 post 判定時要看的小區域。Pattern Result 與 Copy Result 沒有
+# Pass / Fail 後綴，不參與判定。
+POST_VERDICT_REGIONS = ("exit_test", "create_server_result")
 
 
 class Section(object):
@@ -233,13 +344,21 @@ class Section(object):
     """
 
     def __init__(self, name, present=False, start_line=0, end_line=0,
-                 complete=False, lines=None):
+                 complete=False, lines=None, verdict=""):
         self.name = name
         self.present = present
         self.start_line = start_line
         self.end_line = end_line
         self.complete = complete
         self.lines = lines if lines is not None else []
+        # 這一階段的判定（"PASS" / "FAIL"），來自結束標記的後綴。
+        # 沒有判定的區段（front_info / back_info）是空字串。
+        self.verdict = verdict
+        # 只有 post 有：裡面四個小區域。
+        self.regions = collections.OrderedDict()
+        # 這個區域自己挖出來的值（Pattern Result 的值、Copy Result 的
+        # folder 與檔名）。沒有的區域就是空的。
+        self.values = collections.OrderedDict()
 
     def entries(self):
         """逐行回傳解析後的 entry，略過不是那個形狀的行。"""
@@ -269,6 +388,21 @@ class Section(object):
             data["lines"] = [self.start_line, self.end_line]
             data["line_count"] = len(self.lines)
 
+        if self.verdict:
+            data["verdict"] = self.verdict
+        elif self.name in STAGE_SECTIONS:
+            # 有判定的區段即使沒抓到判定，鍵也要在 —— 不然呼叫端分不出
+            # 「這一段沒有判定這回事」與「這一段的判定沒抓到」。
+            data["verdict"] = ""
+
+        if self.values:
+            data.update(self.values)
+
+        if self.regions:
+            data["regions"] = collections.OrderedDict(
+                (name, region.to_dict(include_lines=include_lines))
+                for name, region in self.regions.items())
+
         if self.name in TIMESTAMPED_SECTIONS:
             # 這一段每一行都該帶 timestamp。兩個數字相減就是「有幾行不是
             # 那個形狀」—— 格式悄悄改了的時候，那個差值是唯一的徵兆。
@@ -280,87 +414,266 @@ class Section(object):
         return data
 
 
+class Sections(collections.OrderedDict):
+    """區段名稱 → Section，另外帶一個 gaps 屬性。
+
+    用屬性而不是多一個鍵：鍵的話，任何照 items() 迭代的呼叫端都會拿到一個
+    不是 Section 的東西。
+    """
+
+    gaps = ()
+
+
+def _scan(lines, rules, line_offset, line_counts=None):
+    """照 rules 把 lines 切段，回傳 (OrderedDict of Section, gaps)。
+
+    `line_offset` 是 lines[0] 在檔案裡的行號（從 1 開始），讓回傳的行號一律
+    是檔案裡的絕對行號 —— 相對行號遲早會有人忘記換算，而換算錯的症狀是
+    「跳到檔案的另一個地方」。
+
+    `line_counts` 給固定行數的區段用（Pattern Result 一行、Copy Result 兩行）。
+
+    這一個函式同時服務五大段與 post 裡的四個小區域：兩邊的規則形狀一樣，
+    只是搜尋範圍不同。寫兩套的話，哪天改了邊界的處理方式而只改一套，
+    另一套的錯法是靜默的。
+    """
+    total = len(lines)
+    found = collections.OrderedDict()
+    gaps = []
+    pos = 0
+
+    for name, begins, ends, inclusive in rules:
+        if pos >= total:
+            found[name] = Section(name, present=False)
+            continue
+
+        # ① 找開頭。沒有開始判定的區段接在前一段之後。
+        if begins is None:
+            start_at = pos
+        else:
+            start_at = None
+            for index in range(pos, total):
+                if begins(lines[index]):
+                    start_at = index
+                    break
+            if start_at is None:
+                # 這一段沒出現。後面的區段仍然要找 —— 中間少一步不代表
+                # 後面幾步也沒跑，而把後面全部標成不存在會蓋掉真實情況。
+                found[name] = Section(name, present=False)
+                continue
+
+            if start_at > pos:
+                # 前一段結束到這一段開頭之間的行，誰都不屬於。
+                # `after` 取**最後一段真的存在的**區段，不是上一列規則：
+                # 中間整段沒跑（pre 失敗就沒有 main）的時候，寫成上一列
+                # 會指著一個根本不存在的區段，而那種訊息比沒有訊息更誤導。
+                previous = [key for key, sec in found.items() if sec.present]
+                gaps.append({
+                    "after": previous[-1] if previous else "",
+                    "before": name,
+                    "lines": [pos + line_offset, start_at - 1 + line_offset],
+                    "line_count": start_at - pos,
+                })
+
+        # ② 找結尾。
+        verdict = ""
+        fixed = (line_counts or {}).get(name)
+
+        if fixed is not None:
+            # 固定行數。檔案在中途結束時給到最後一行，complete 為 False ——
+            # 行數不足就是那次執行沒寫完，不是程式的錯。
+            end_at = start_at + fixed - 1
+            complete = end_at < total
+            if not complete:
+                end_at = total - 1
+            pos = end_at + 1
+        elif ends is None:
+            # 最後一段：一路到結尾。
+            end_at = total - 1
+            complete = True
+            pos = total
+        else:
+            end_at = None
+            for index in range(start_at, total):
+                outcome = ends(lines[index])
+                if outcome is None:
+                    continue
+                end_at = index
+                if outcome is not True:
+                    verdict = outcome
+                break
+
+            if end_at is None:
+                # 找不到結束標記：檔案在這一段中途結束。
+                end_at = total - 1
+                complete = False
+                pos = total
+            else:
+                complete = True
+                if inclusive:
+                    pos = end_at + 1
+                else:
+                    end_at -= 1
+                    pos = end_at + 1
+
+        if end_at < start_at:
+            # EXCLUSIVE 而結束標記就落在這一段的第一行：這一段存在但是空的。
+            found[name] = Section(name, present=True,
+                                  start_line=start_at + line_offset,
+                                  end_line=start_at + line_offset - 1,
+                                  complete=complete, verdict=verdict)
+            continue
+
+        found[name] = Section(
+            name,
+            present=True,
+            start_line=start_at + line_offset,
+            end_line=end_at + line_offset,
+            complete=complete,
+            lines=lines[start_at:end_at + 1],
+            verdict=verdict)
+
+    return found, gaps
+
+
+# Copy Result 第一行的 folder、第二行的檔名。
+COPY_FOLDER_RE = re.compile(
+    re.escape(MARKER_COPY_RESULT) + r"\s*folder\s*=\s*(?P<folder>.*?)\s*$",
+    re.IGNORECASE)
+COPY_FILE_RE = re.compile(
+    r"^\s*Copy\s+Result\s+File\s*\(\s*(?P<file>.*?)\s*\)", re.IGNORECASE)
+
+
+def _region_values(regions):
+    """把兩個單純區域裡的值挖出來，直接寫回那個 Section 的 values。
+
+    挖出來的東西放在區域自己身上，而不是另外一張表：它只有那一個區域用得到，
+    放遠了之後要改規則得兩個地方一起看。
+    """
+    region = regions.get("pattern_result")
+    if region is not None and region.present and region.lines:
+        message = _message_of(region.lines[0]).strip()
+        # 開頭那一段是標記，後面全部是值。
+        region.values["value"] = message[len(MARKER_PATTERN_RESULT):].strip()
+
+    region = regions.get("copy_result")
+    if region is not None and region.present and region.lines:
+        for index, key, pattern in ((0, "folder", COPY_FOLDER_RE),
+                                    (1, "file", COPY_FILE_RE)):
+            if index >= len(region.lines):
+                continue
+            hit = pattern.match(_message_of(region.lines[index]).strip())
+            if hit:
+                region.values[key] = hit.group(key)
+
+
+def post_verdict(regions):
+    """由 post 的小區域彙總出 post 這一階段的判定。
+
+    規則（使用者定義）：**exit_test 與 create_server_result 任一個 Fail，
+    整個 post 就算 Fail**。所以是「有一個 FAIL 就 FAIL」，而不是「全部
+    PASS 才 PASS」的反面 —— 兩者在「其中一個沒跑到」時不一樣，而那正是
+    post 失敗時最常見的樣子：Exit Test 掛了，Create Server Result 根本沒
+    開始。
+
+    一個判定都沒有時回傳空字串，不是 PASS —— 「沒有資訊」和「通過」混成
+    同一個值的話，log 格式改掉之後畫面上會顯示一次漂亮的 PASS。
+    """
+    verdicts = [regions[name].verdict
+                for name in POST_VERDICT_REGIONS
+                if name in regions and regions[name].verdict]
+    if not verdicts:
+        return ""
+    if "FAIL" in verdicts:
+        return "FAIL"
+    return "PASS"
+
+
 def split_sections(text):
     """把 log 切成五段，回傳 OrderedDict：區段名稱 → Section。
 
     五個鍵一定都在，沒出現的段落 present 為 False —— 用「鍵在不在」表達
     有沒有的話，每個呼叫端都要自己記得判斷，而漏掉的那次是靜默的。
 
-    檔案在中途結束時（跑到一半掛掉的 log），當下那一段 complete 為 False、
-    後面的段落 present 為 False。這**不是錯誤**：那正是「這次執行沒跑完」
-    這個事實的表現方式，呼叫端要自己決定怎麼呈現。
+    每一段的邊界由 SECTION_RULES 指定：front_info 從第一行開始，其餘四段
+    各自去找自己的**開始標記**。所以區段之間可能有行誰都不屬於 —— 那些行
+    由 section_gaps() 取得，不會靜靜消失。
 
-    「結束標記出現第幾次才算結束」與「那一行算哪一段」都由 SECTION_RULES
-    指定；次數不足也算沒找到（front_info 只有兩條分隔線時，complete 為
-    False）。
+    post 另外切成四個小區域（POST_REGION_RULES），掛在 post.regions 上。
+
+    檔案在中途結束時（跑到一半掛掉的 log），當下那一段 complete 為 False。
+    這**不是錯誤**：那正是「這次執行沒跑完」這個事實的表現方式。
     """
     lines = text.splitlines()
-    total = len(lines)
 
-    sections = collections.OrderedDict()
-    pos = 0
+    sections, gaps = _scan(lines, SECTION_RULES, 1)
 
-    for name, terminator, occurrence, inclusive in SECTION_RULES:
-        if pos >= total:
-            sections[name] = Section(name, present=False)
-            continue
+    post = sections.get("post")
+    if post is not None and post.present and post.lines:
+        regions, region_gaps = _scan(post.lines, POST_REGION_RULES,
+                                     post.start_line, POST_REGION_LINE_COUNT)
+        _region_values(regions)
+        post.regions = regions
+        post.verdict = post_verdict(regions)
+        gaps += region_gaps
 
-        start = pos
+    # gaps 掛成屬性而不是塞一個 "__gaps__" 鍵：鍵的話，任何
+    # `for name, section in sections.items()` 都會拿到一個不是 Section 的
+    # 東西，而那種地雷踩到時離這裡很遠。屬性則是看不見的，照舊迭代不受影響。
+    result = Sections(sections)
+    result.gaps = gaps
+    return result
 
-        if terminator is None:
-            # 最後一段：一路到檔案結尾，沒有「找不到結束標記」這回事。
-            end = total - 1
-            complete = True
-            pos = total
-        else:
-            # 數到第 occurrence 次才算結束。計數從這一段的開頭重新起算，
-            # 不是整份檔案累計 —— 每一段只管自己看到幾次。
-            index = pos
-            seen = 0
-            while index < total:
-                if terminator(lines[index]):
-                    seen += 1
-                    if seen >= occurrence:
-                        break
-                index += 1
 
-            if index < total:
-                if inclusive:
-                    # 結束那一行屬於這一段，下一段從下一行開始。
-                    end = index
-                    pos = index + 1
-                else:
-                    # 結束那一行屬於下一段：這一段在前一行結束，而下一段
-                    # 就從標記那一行開始。
-                    end = index - 1
-                    pos = index
-                complete = True
-            else:
-                # 找不到結束標記：檔案在這一段中途結束。
-                end = total - 1
-                complete = False
-                pos = total
+def section_gaps(sections):
+    """回傳不屬於任何區段的那些行（list of dict）。"""
+    return getattr(sections, "gaps", []) or []
 
-        sections[name] = Section(name,
-                                 present=True,
-                                 start_line=start + 1,
-                                 end_line=end + 1,
-                                 complete=complete,
-                                 lines=lines[start:end + 1])
 
-    return sections
+def skipped_sections(sections):
+    """回傳**整段沒跑到**的區段名稱（list）。
+
+    「沒跑到」與「檔案斷在這裡」是兩件不同的事，分成兩個鍵表達：
+
+      * pre 失敗時不會有 main —— 沒有 `----> Run Pattern....`，但後面的
+        post 與 back_info 都照樣寫完。這份 log 是**完整的**，只是少了一
+        段。這種情況進 skipped。
+      * 跑到一半掛掉的 log 是後面全部都沒有。那是 truncated。
+
+    混成一個鍵的話，pre 失敗的正常 log 會被報成「在 main 中斷」，而使用者
+    看到的是一份完好的 log 被說成壞的。
+    """
+    present = [name for name in SECTION_ORDER if sections[name].present]
+    if not present:
+        return []
+    last = SECTION_ORDER.index(present[-1])
+    return [name for name in SECTION_ORDER[:last]
+            if not sections[name].present]
 
 
 def truncated_at(sections):
-    """回傳檔案在哪一段斷掉；五段都完整時回傳 None。
+    """回傳檔案在哪一段斷掉；沒有斷掉時回傳 None。
 
-    沒有這個函式的話，呼叫端得自己比對五個 present 與 complete 才知道發生
-    什麼事 —— 那個判斷每個呼叫端都會重寫一次，而寫錯一次就靜默。
+    判斷的依據是**最後一段存在的區段**：它沒寫完（找不到結束標記），或者
+    它後面還有區段沒出現 —— 兩種都代表檔案在那裡結束了。
+
+    不是「第一個 present 或 complete 為假的區段」：中間整段沒跑到（pre
+    失敗就沒有 main）的 log 其實是完整的，那樣判斷會把它報成在 main 中斷。
+    那種區段由 skipped_sections() 表達。
+
+    沒有這個函式的話，呼叫端得自己比對五段的 present 與 complete 才知道
+    發生什麼事 —— 那個判斷每個呼叫端都會重寫一次，而寫錯一次就靜默。
     """
-    for name in SECTION_ORDER:
-        section = sections[name]
-        if not section.present or not section.complete:
-            return name
+    present = [name for name in SECTION_ORDER if sections[name].present]
+    if not present:
+        # 一段都沒有：空檔案，或連 `----> Start Test....` 都還沒寫到。
+        return SECTION_ORDER[0]
+
+    last = present[-1]
+    if not sections[last].complete:
+        return last
+    if SECTION_ORDER.index(last) < len(SECTION_ORDER) - 1:
+        return last
     return None
 
 
@@ -411,8 +724,11 @@ PATTERN_NAME_RE = re.compile(
     r"^\s*(?P<category>[^,]+?)\s*,\s*(?P<name>.+?)\s*$")
 
 # 時間：Time : 開始 -> 結束
+# 冒號半形與全形都收，和其他欄位規則一致 —— log 由 Windows 上的工具產生，
+# 同一份檔案裡兩種冒號混用是常態，而只認一種的症狀是執行時間永遠是空的。
 TIME_RE = re.compile(
-    r"^\s*Time\s*:\s*(?P<start>.+?)\s*->\s*(?P<end>.+?)\s*$")
+    r"^\s*Time\s*" + _SEPARATOR_CLASS +
+    r"\s*(?P<start>.+?)\s*->\s*(?P<end>.+?)\s*$")
 
 # 上面那兩個時間的格式。
 TIME_FORMAT = "%Y/%m/%d %H:%M:%S"
@@ -621,15 +937,6 @@ def parse_test_result(sections):
 #
 # matcher 收一行的文字，回傳取到的值，或 None 表示這一行不是它要的。
 # 新增一種取法就新增一個 matcher 工廠，表的形狀不動。
-
-# 鍵與值之間的分隔符號：半形與全形冒號都收。
-#
-# 兩個都收而不是只收一個：log 由別的程式產生，而規則是用中文輸入法打字
-# 傳過來的 —— 原文到底是哪一個冒號無法從文字確認。只認一個而猜錯的症狀是
-# 「這一欄永遠空白」，沒有任何錯誤訊息；兩個都收則沒有任何代價，因為鍵
-# 本身還是要在行首一字不差地對上。
-_SEPARATOR_CLASS = "[:\uff1a]"
-
 
 def prefix_value(key):
     """做一個 matcher：行首是 `key`，接著冒號，取冒號後面的全部。
@@ -1153,6 +1460,8 @@ def parse_text(text, path="", include_lines=False):
             (name, sections[name].to_dict(include_lines=include_lines))
             for name in SECTION_ORDER),
         "truncated_at": truncated_at(sections),
+        "skipped_sections": skipped_sections(sections),
+        "gaps": section_gaps(sections),
         "test_result": test_result,
         "found": found,
         "info": info,

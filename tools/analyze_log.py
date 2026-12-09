@@ -86,9 +86,14 @@ log 的三個階段
     post         post-process()
     back_info    [Summary]，沒有 timestamp
 
-切段的事**全部**交給 script_utils/pps_log_utils.py —— 邊界長什麼樣（72 個 `=`
-的分隔線、`----> Run Pattern....`、`----> Exit Test....`）、結束那一行算哪一段，
-都寫在它的 SECTION_RULES 裡。要看一份 log 被切成什麼樣，跑 tools/pps_log.py。
+切段的事**全部**交給 script_utils/pps_log_utils.py —— 邊界長什麼樣、結束那一行
+算哪一段，都寫在它的 SECTION_RULES 裡。邊界是**階段標記**（`----> Start Test....`
+／`----> Run Pattern....`／`----> Exit Test....`，各自還有一個加上 Pass 或 Fail
+的結束標記）；72 個 `=` 的分隔線**不是邊界**，只是內容。要看一份 log 被切成什麼
+樣，跑 tools/pps_log.py。
+
+中間整段沒跑到是**正常的** —— pre 判定 FAIL 就不會有 main。那種 log 是完整的，
+少的那一段在 skipped_sections 裡，不是 truncated_at。
 
 判定哪一段，就用哪一份案例清單：
 
@@ -1292,35 +1297,30 @@ PHASE_BY_SECTION = dict(SECTION_PHASES)
 SECTION_NAMES = [name for name, _phase in SECTION_PHASES]
 
 
-def separator_count():
-    """邊界用的 72 個 `=` 分隔線有幾條 —— 從 pps_log_utils 的規則表數出來。
+def stage_markers():
+    """錯誤訊息裡要列的階段標記 —— 從 pps_log_utils 的名字拿，不寫死。
 
-    不寫死：post 的結尾在「下一條分隔線」和「再過兩條」之間來回改過，這個數字
-    就跟著 4、5、4 地變。而它只出現在一句錯誤訊息裡 —— 沒有人會因為訊息裡的
-    數字不對而發現它過期了。
+    原本這裡數的是「邊界用的分隔線有幾條」，那個數字跟著版面 4、5、4 地變，
+    最後變成 0 —— 分隔線**不再是邊界**了，邊界全部是階段標記。數字只出現在
+    一句錯誤訊息裡，沒有人會因為訊息裡的數字不對而發現它過期，所以這裡不留
+    數字，改成把標記本身列出來。
 
-    數出來的是**角色固定**的那幾條（front_info 內含 2 條、第 3 條結束它、第 4
-    條結束 post）。之後還有幾條不固定 —— 結果區塊是靠判定那一行當錨點找的，
-    post 之後也可能夾著別的區塊 —— 所以講的是「至少」幾條，不是剛好幾條。
-
-    數不出來時回 0，呼叫端改講「整行只有 =」。拿不到規則表的理由只會是那邊
-    改了形狀，而那時候硬湊一個數字比不講更糟。
+    照 MARKER_NAMES 的順序取，拿不到的就跳過：那個模組改名時，訊息會少列一個
+    標記，但不會因為一句錯誤訊息而炸掉整支。
     """
-    is_separator = getattr(pps_log_utils, "_is_separator", None)
-    rules = getattr(pps_log_utils, "SECTION_RULES", ())
-    if is_separator is None or not rules:
-        return 0
-    try:
-        return sum(count for _name, test, count, _inclusive in rules
-                   if test is is_separator)
-    except (TypeError, ValueError):
-        return 0
+    names = ("MARKER_START_TEST", "MARKER_RUN_PATTERN", "MARKER_EXIT_TEST")
+    found = [getattr(pps_log_utils, name, "") for name in names]
+    return [one for one in found if one]
 
 
 def separator_phrase():
-    """錯誤訊息裡那句「要幾條」。數不出來時改講形狀，不硬湊數字。"""
-    count = separator_count()
-    return ("至少要 %d 條" % count) if count else "整行只有 ="
+    """錯誤訊息裡那句分隔線扮什麼角色。
+
+    分隔線不決定任何區段的邊界了，只有 post 之後那個結果區塊是靠它夾出來的。
+    留著這個函式是因為訊息裡還是該提它一句 —— 看的人會先去數等號。
+    """
+    return "%d 個 '='；不是邊界，只有 post 之後的結果區塊靠它夾出來" % len(
+        getattr(pps_log_utils, "SEPARATOR", "=" * 72))
 
 
 def split_log(text, path=""):
@@ -1336,6 +1336,13 @@ def split_log(text, path=""):
     return pps_log_utils.parse_text(text, path=path, include_lines=True)
 
 
+# 不屬於任何區段的那些行，在重建出來的 log 原文裡填什麼。
+#
+# 帶著行號：報告或 AI 的回答指到這一行時，看的人才對得起來。寫成一句話而
+# 不是空字串 —— 空行會讓人以為 log 裡本來就是空的。
+GAP_PLACEHOLDER = "[第 %d 行：不屬於任何區段，這份 JSON 沒有帶它的原文]"
+
+
 def log_text_from_doc(doc, where):
     """把 sections 裡每一段的原始行照行號併回 log 原文。
 
@@ -1344,9 +1351,18 @@ def log_text_from_doc(doc, where):
     診斷那一行印的字元數。
 
     照行號填而不是照 SECTION_ORDER 串接：串接要先假設「五段剛好不重疊地鋪滿
-    整個檔案」，而那是真的，但假設錯了的症狀是行號整體位移 —— 之後每一條守門
-    都會說「evidence 不在範圍裡」，而那看起來像 AI 答錯。照行號填的話，鋪不滿
-    就是一個明確的洞，當場講得出是第幾行。
+    整個檔案」，而那**不是**真的 —— 每一段自己去找自己的開始標記，所以段落之
+    間可以有行誰都不屬於（pps_log_utils 把那些行放進 doc["gaps"]）。假設鋪滿
+    的症狀是行號整體位移 —— 之後每一條守門都會說「evidence 不在範圍裡」，而
+    那看起來像 AI 答錯。照行號填的話，每一行都待在它原本的行號上。
+
+    那些不屬於任何區段的行**原文沒有被帶過來** —— gaps 只有行號，沒有 text。
+    所以它們填的是一行佔位字串（GAP_PLACEHOLDER）：行號因此全部正確，而 AI
+    看到的是「這一行沒帶過來」這個事實，不是一行憑空生出來的 log。
+    編不出來的 log 比少一行的 log 難查得多。
+
+    真正的修法在 pps_log_utils 那邊：gaps 跟著 include_lines 一起帶 text。
+    那個檔案由 log-info 那條線維護，這裡先把洞標出來。
     """
     count = doc["source"].get("line_count") or 0
     if not count:
@@ -1386,11 +1402,18 @@ def log_text_from_doc(doc, where):
 
     holes = [number + 1 for number, line in enumerate(slots) if line is None]
     if holes:
+        # 這些行在 log 裡真的存在，只是不屬於任何區段。填佔位字串並講一聲 ——
+        # 直接報錯的話，一份好端端的 log（pre 判定 FAIL、main 整段沒跑）會
+        # 整條流程跑不動；靜靜跳過的話，後面每一行的行號都會差。
         shown = "、".join(str(one) for one in holes[:10])
-        raise ValueError(
-            "%s 的五段沒有鋪滿整個檔案，第 %s%s 行沒有任何一段收它 —— "
-            "行號對不起來的 JSON 不能拿來判定"
-            % (where, shown, " 等" if len(holes) > 10 else ""))
+        print("⚠️ %s 第 %s%s 行不屬於任何區段，--text 沒有帶它們的原文；"
+              "那幾行以佔位字串代替，行號不受影響。"
+              % (where, shown, " 等" if len(holes) > 10 else ""),
+              file=sys.stderr)
+        print("⚠️ 要那幾行的原文，改走一步的路：analyze_log.py <log>（直接讀 log 檔）。",
+              file=sys.stderr)
+        for number in holes:
+            slots[number - 1] = GAP_PLACEHOLDER % number
 
     return "\n".join(slots)
 
@@ -1493,6 +1516,15 @@ def pick_section(doc, wanted=""):
             raise SystemExit("--phase 只能是 %s，給的是「%s」"
                              % ("、".join(SECTION_NAMES), wanted))
         if not doc["sections"][wanted]["present"]:
+            # 這一段不在，成因有兩種，給的話要給對的那一個：整段沒跑到
+            # （pre 判定 FAIL 就不會有 main，log 其實是完整的），或是檔案
+            # 真的斷在前面。講錯的話，使用者會去找一份好 log 的毛病。
+            if wanted in (doc.get("skipped_sections") or []):
+                raise SystemExit(
+                    "這份 log 裡沒有 %s 這一段 —— 它整段沒跑到（log 是完整的）。\n"
+                    "最可能的成因是前一段判定 FAIL，所以這一步根本沒開始。\n"
+                    "（五段的行號範圍與各段判定可以用 tools/pps_log.py 看）"
+                    % wanted)
             raise SystemExit(
                 "這份 log 裡沒有 %s 這一段 —— log 在 %s 就中斷了。\n"
                 "（五段的行號範圍可以用 tools/pps_log.py 看）"
@@ -1514,14 +1546,14 @@ def pick_section(doc, wanted=""):
             raise SystemExit(
                 "這份 log 裡找不到階段邊界 —— 連第一段都沒切出來，所以 %s 一段"
                 "都沒有。\n"
-                "期望的邊界是 72 個 '=' 的分隔線（%s）、"
-                "「%s」、「%s」，而且要一字不差。\n"
+                "期望的邊界是這幾個階段標記：%s，而且要一字不差、區分大小寫"
+                "（每一個還有一個加上 Pass 或 Fail 的結束標記）。\n"
+                "分隔線（%s）。\n"
                 "（tools/pps_log.py <log> --markers 會印出檔案裡長得像邊界的每"
                 "一行，並指出差在哪裡）"
                 % ("／".join(SECTION_NAMES),
-                   separator_phrase(),
-                   pps_log_utils.MARKER_RUN_PATTERN,
-                   pps_log_utils.MARKER_EXIT_TEST))
+                   "、".join("「%s」" % one for one in stage_markers()),
+                   separator_phrase()))
 
         raise SystemExit(
             "三段都沒有失敗的跡象，但預設要判的 %s 段不在這份 log 裡"
@@ -1592,8 +1624,17 @@ def collect_facts(doc, log_path):
             "lines":      section.get("lines"),
             "line_count": section["line_count"],
             "entry_count": section.get("entry_count"),
+            # 這一段自己的判定，來自階段標記的 Pass / Fail 後綴 —— log 框架
+            # 直接講的，和 fail_scan（這支自己掃 ERR）是兩回事，所以放在
+            # sections 裡而不是 fail_scan 裡。沒有判定的段落是空字串。
+            "verdict":    section.get("verdict", ""),
             "text":       section_text(doc, name),
         }
+        # post 底下的小區域原樣帶過去（exit_test / create_server_result 的
+        # 判定、Pattern Result 的值、Copy Result 的資料夾與檔名）。只有 post
+        # 有，所以缺鍵就不放 —— 放一個空的會讓人以為別的段落也該有。
+        if section.get("regions"):
+            sections[name]["regions"] = section["regions"]
 
     return {
         "schema_version": doc.get("schema_version"),
@@ -1619,6 +1660,12 @@ def collect_facts(doc, log_path):
                      for group in FACTS_INFO_GROUPS),
         # --- 五段，含原文 ---
         "sections": sections,
+        # 整段沒跑到的段落（pre 判定 FAIL 就不會有 main）。和 truncated_at
+        # 分開放：那一份 log 是完整的，只是少了一段。
+        "skipped_sections": doc.get("skipped_sections") or [],
+        # 不屬於任何區段的那些行。只有行號，沒有原文 —— 帶過來是為了讓
+        # 「那幾行去哪了」答得出來，不然它們會從 sections 裡安靜地消失。
+        "gaps": doc.get("gaps") or [],
         # --- 這支腳本自己掃的，不是 log 的規格 ---
         "fail_scan": {
             "fail_levels": list(FAIL_LEVELS),
@@ -1709,9 +1756,18 @@ def print_sections(doc, chosen="", why="", stream=None):
     一樣的話，拿兩邊的輸出互相核對才不用重新讀一次。
     """
     stream = stream or sys.stderr
-    print("切段     : %s" % ("五段完整" if doc["truncated_at"] is None
-                             else "在 %s 中斷" % doc["truncated_at"]),
-          file=stream)
+    # 「整段沒跑到」和「檔案斷在這裡」要分開講：pre 判定 FAIL 的 log 沒有
+    # main，但它是完整的。混成一句的話，一份好端端的 log 會被說成壞的。
+    skipped = doc.get("skipped_sections") or []
+    if doc["truncated_at"] is not None:
+        state = "在 %s 中斷" % doc["truncated_at"]
+        if skipped:
+            state += "；另外 %s 整段沒跑到" % "、".join(skipped)
+    elif skipped:
+        state = "完整，但 %s 整段沒跑到" % "、".join(skipped)
+    else:
+        state = "五段完整"
+    print("切段     : %s" % state, file=stream)
 
     for name in pps_log_utils.SECTION_ORDER:
         section = doc["sections"][name]
