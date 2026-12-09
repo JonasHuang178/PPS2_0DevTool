@@ -601,6 +601,26 @@ UNKNOWN_CASE = {
     "action": "請人工檢視這份 log",
 }
 
+# 階段頁（Pre-process／Post-process）的案例清單是**空的**時候，報告上那一筆
+# 判定寫什麼。
+#
+# 清單空著**不算錯誤**：Confluence 上那一頁可能還沒寫。這一支照跑完，因為
+# 判定段落、整次的判定、執行時間、device／pattern 那十幾格欄位都還是有用的
+# —— 為了缺一份案例清單把它們全部丟掉不划算，而使用者要的常常正是那些。
+#
+# 不呼叫 AI：prompt 裡那句話是「只能從案例清單裡選」，清單是空的就沒有東西
+# 可選，問了也只會逼它回 UNKNOWN 或自己編一個。
+#
+# root_cause 與 action 兩欄都要把這件事講完整，因為 format_report_note.py
+# 預設只印這兩行（case_name 與 evidence 預設關著）—— 只寫在 case_name 裡的話，
+# 貼進票裡的那一段會變成兩行空話。
+NO_CASES_CASE_ID = "NO-CASES"
+NO_CASES_CASE = {
+    "case_name": "找不到案例清單",
+    "root_cause": "找不到案例清單，無法判定",
+    "action": "請人工檢視這份 log，並到 Confluence 上那一頁補上案例",
+}
+
 MISSING_RULE_ON = ('如果某一條額外資訊在 log 裡一次都沒命中，仍要輸出一筆：item 是該條的項目名稱，'
                    'value 是空字串，conds 的給法是——該條的「輸出條件」裡有針對「沒命中」的條件成立時'
                    '放那些條件的編號，否則給 ["X"]。')
@@ -1004,7 +1024,11 @@ def _parse_case_table():
             "action": fields["處理方式"],
         }
 
-    if not result:
+    if not result and not NO_CASES_WHY:
+        # NO_CASES_WHY 有值時，空的是**已知而且允許**的：階段頁上那一份清單
+        # 還沒寫，_phase_cases() 已經把理由記下來了。這裡還拋的話，那個理由
+        # 永遠傳不出去，使用者看到的會是「檢查區塊格式」—— 指向一個根本沒有
+        # 問題的地方。
         raise ValueError("CASES 裡一個案例都沒解析到，檢查區塊格式")
     return result
 
@@ -1088,12 +1112,22 @@ def _case_block(case):
 
 
 def _phase_cases(data, where, phase):
-    """規則 JSON 的 phase_cases.<phase>。沒有或空的就拋例外。
+    """規則 JSON 的 phase_cases.<phase>。形狀不對就拋例外，**空的照回**。
 
     空的**不退回 cases**：那會拿 main 的案例去判 pre，得到一個看起來正常的
     錯答案（案例編號是真的、句子是真的，只是那一份清單根本不是在講這個階段）。
-    這裡寧可失敗，而且訊息要講得出是 Confluence 上哪一頁沒寫。
+
+    但空的也**不失敗**：Confluence 上那一頁可能還沒寫，而為了缺一份清單就讓
+    整次分析跑不動，連帶把判定段落、整次的判定、執行時間、device／pattern 那
+    十幾格欄位一起丟掉，不划算。所以這裡回空清單，把「為什麼空的」記在
+    NO_CASES_WHY 上，由呼叫端在報告上寫明「找不到案例清單」（見
+    NO_CASES_CASE）。
+
+    形狀不對（沒有 phase_cases、不是物件、不是陣列）仍然拋例外：那不是「那一頁
+    還沒寫」，是這份 JSON 不能用。
     """
+    global NO_CASES_WHY
+
     page = PHASE_PAGE_NAMES.get(phase, phase)
 
     buckets = data.get("phase_cases")
@@ -1106,11 +1140,16 @@ def _phase_cases(data, where, phase):
                          % (where, type(buckets).__name__))
 
     cases = buckets.get(phase)
+    if cases is None:
+        # 鍵不在和空陣列當同一件事處理：收集腳本在那一頁什麼都沒收到時，兩種
+        # 都寫得出來，而使用者看到的現象是一樣的（那一頁還沒寫）。
+        cases = []
     if not isinstance(cases, list):
         raise ValueError("%s 的 phase_cases.%s 不是陣列，而是 %s"
                          % (where, phase, type(cases).__name__))
+
     if not cases:
-        raise ValueError(
+        NO_CASES_WHY = (
             "%s 的 phase_cases.%s 一個案例都沒有 —— Confluence 上的「%s」那一頁"
             "還沒寫，或是寫了但表格的標頭對不上（收集腳本會在那一頁印提醒）"
             % (where, phase, page))
@@ -1180,6 +1219,13 @@ EXTRACT_RULES = []
 RULE_BY_ITEM = {}
 ITEM_NAMES = []
 CASE_TABLE = {}
+
+# 階段頁的案例清單是空的時候，為什麼空的。空字串表示沒這回事。
+#
+# 由 _phase_cases() 填，load_rules() 每次重置。不是錯誤，而是一個要寫進報告的
+# 事實 —— 分析照跑，報告上那一筆判定寫 NO_CASES_CASE。
+NO_CASES_WHY = ""
+
 RULES_SOURCE = ""          # summary 與 stderr 都會印，免得悄悄用了舊規則
 NOTES = []                 # Confluence 上「測項說明」那一段，只印在報告上
 
@@ -1236,6 +1282,11 @@ def load_rules(path, phase=""):
     phase_cases 的對應桶子。
     """
     full = path if os.path.isabs(path) else os.path.join(_HERE, path)
+
+    global NO_CASES_WHY
+    # 每次重置：這一支在同一個行程裡只載一次規則，但測試會連著呼叫好幾次，
+    # 而上一次留下來的理由會讓下一次的報告寫上一份清單的事。
+    NO_CASES_WHY = ""
 
     try:
         with open(full, "r", encoding="utf-8") as handle:
@@ -2356,6 +2407,29 @@ def render_test_result():
                  end_time=result.get("end_time", ""))
 
 
+def no_cases_data():
+    """案例清單是空的時候，拿來組報告的那一份 data（沒有呼叫 AI）。
+
+    形狀和 AI 回來、parse 過、_fill_case() 填完的那一份一樣，所以
+    render_summary() 與 build_report_json() 都不必知道這條路存在。
+
+    extracts 給空的：階段頁上沒有額外資訊規則，而 render_summary() 看
+    EXTRACT_RULES 是空的就整區不出現 —— 和正常判 pre／post 時一樣。
+    """
+    return {
+        "extracts": [],
+        "verdict": [{
+            "case_id": NO_CASES_CASE_ID,
+            "case_name": NO_CASES_CASE["case_name"],
+            "root_cause": NO_CASES_CASE["root_cause"],
+            "action": NO_CASES_CASE["action"],
+            # 判定依據留空：沒有案例可以對，就沒有「依據哪一行」這回事。
+            # 編一行 log 進去的話，看報告的人會以為真的判過了。
+            "evidence": "",
+        }],
+    }
+
+
 def render_summary(data, log_name=""):
     """把 parse 後的 data 組成給人看的 summary 字串。
 
@@ -2712,46 +2786,74 @@ def main():
     print_sections(doc, section, why)
     print_test_result(doc)
     warn_verdict_mismatch(doc)
-    print("端點     : %s" % url, file=sys.stderr)
-    print("shareCode: %d 字元" % len(share_code), file=sys.stderr)
-    print("prompt   : %d 字元（送進去的是 %s）"
-          % (len(prompt),
-             "%s 段的第 %d - %d 行" % (section, first, last) if phase
-             else "整份 log，判定限第 %d - %d 行" % (first, last)),
-          file=sys.stderr)
+    # 端點／shareCode／prompt 這三行只有真的要問 AI 時才印。案例清單是空的時候
+    # 印了會誤導 —— 看起來像「送出去了」，而其實這條路一個 byte 都不會送。
+    if not NO_CASES_WHY:
+        print("端點     : %s" % url, file=sys.stderr)
+        print("shareCode: %d 字元" % len(share_code), file=sys.stderr)
+        print("prompt   : %d 字元（送進去的是 %s）"
+              % (len(prompt),
+                 "%s 段的第 %d - %d 行" % (section, first, last) if phase
+                 else "整份 log，判定限第 %d - %d 行" % (first, last)),
+              file=sys.stderr)
     print("規則來源 : %s" % RULES_SOURCE, file=sys.stderr)
     for rule in EXTRACT_RULES:
         print("規則     : %-6s %-7s 條件 %d 條，可回 %s"
               % (rule["ident"], rule["item"], len(rule["conds"]),
                  "/".join(allowed_conds(rule))), file=sys.stderr)
-    print("案例     : %d 個（%s）%s%s"
-          % (len(CASE_TABLE), "、".join(sorted(CASE_TABLE)),
-             "，來自 phase_cases.%s" % phase if phase else "，來自 cases",
-             "，只回一筆（清單順序＝優先順序）" if SINGLE_VERDICT else "，符合幾個回幾筆"),
-          file=sys.stderr)
-
-    if args.dry_run:
-        # prompt 走 stdout，上面那些診斷走 stderr，所以 > 出來的就只有 prompt。
-        print(prompt)
-        print("", file=sys.stderr)
-        print("--dry-run：prompt 印在 stdout，沒有呼叫 AI。", file=sys.stderr)
-        return 0
-
-    try:
-        data = ai_utils.ask(
-            url, prompt,
-            share_code=share_code,
-            api_key=AI_API_KEY,
-            timeout=AI_TIMEOUT_SECONDS,
-            retries=AI_RETRIES,
-            verify_ssl=AI_VERIFY_SSL,
-            parse=make_parser(sent_text, check_first, check_last),
-            reask=AI_REASK,
-        )
-    except ai_utils.AiError as exc:
-        print("AI 呼叫失敗（%s）：%s" % (getattr(exc, "code", "AI"), exc),
+    where_cases = ("，來自 phase_cases.%s" % phase) if phase else "，來自 cases"
+    if CASE_TABLE:
+        print("案例     : %d 個（%s）%s%s"
+              % (len(CASE_TABLE), "、".join(sorted(CASE_TABLE)), where_cases,
+                 "，只回一筆（清單順序＝優先順序）" if SINGLE_VERDICT
+                 else "，符合幾個回幾筆"),
               file=sys.stderr)
-        return 1
+    else:
+        # 0 個時不印空括號。「（）」看起來像清單讀壞了，而真正的情況是
+        # 那一頁還沒寫 —— 底下那兩句 ⚠️ 會把成因講完。
+        print("案例     : 一個都沒有%s" % where_cases, file=sys.stderr)
+
+    if NO_CASES_WHY:
+        # 案例清單是空的。不失敗、也不問 AI —— prompt 裡那句話是「只能從案例
+        # 清單裡選」，清單空的就沒有東西可選，問了只會逼它回 UNKNOWN 或自己
+        # 編一個。報告照出，那一筆判定寫明找不到清單，其餘（判定段落、整次的
+        # 判定、執行時間、device／pattern 欄位）都還是真的。
+        print("", file=sys.stderr)
+        print("⚠️ %s" % NO_CASES_WHY, file=sys.stderr)
+        print("⚠️ 沒有案例可以對，所以不呼叫 AI —— 報告上那一筆判定寫「%s」，"
+              "其餘內容照出。" % NO_CASES_CASE["case_name"], file=sys.stderr)
+        print("", file=sys.stderr)
+        data = no_cases_data()
+
+        if args.dry_run:
+            # 沒有 prompt 可印（上面那一份的案例清單是空的，印出來只會誤導），
+            # 所以這條路上 --dry-run 直接把報告印在 stdout。
+            print("--dry-run：沒有案例可以對，本來就不會呼叫 AI。",
+                  file=sys.stderr)
+
+    else:
+        if args.dry_run:
+            # prompt 走 stdout，上面那些診斷走 stderr，所以 > 出來的就只有 prompt。
+            print(prompt)
+            print("", file=sys.stderr)
+            print("--dry-run：prompt 印在 stdout，沒有呼叫 AI。", file=sys.stderr)
+            return 0
+
+        try:
+            data = ai_utils.ask(
+                url, prompt,
+                share_code=share_code,
+                api_key=AI_API_KEY,
+                timeout=AI_TIMEOUT_SECONDS,
+                retries=AI_RETRIES,
+                verify_ssl=AI_VERIFY_SSL,
+                parse=make_parser(sent_text, check_first, check_last),
+                reask=AI_REASK,
+            )
+        except ai_utils.AiError as exc:
+            print("AI 呼叫失敗（%s）：%s" % (getattr(exc, "code", "AI"), exc),
+                  file=sys.stderr)
+            return 1
 
     # 要看原始 JSON 就把這行的註解拿掉。
     # print(json.dumps(data, ensure_ascii=False, indent=2))
