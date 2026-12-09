@@ -484,7 +484,7 @@ python tools/analyze_log.py --log-json log.json -o report.json
   "test_result": { "present": true, "verdict": "FAIL", "passed": false,
                    "duration": "00:01:45",
                    "start_time": "2026/11/19 19:37:18",
-                   "end_time": "2026/11/19 19:39:03", "lines": [31, 34] },
+                   "end_time": "2026/11/19 19:39:03", "lines": [38, 41] },
   "notes":    [{ "text": "...", "source": "v1.0 / ssd / feat / p1" }],
   "extracts": [{ "item": "測試模式", "value": "debug mode", "text": "..." }],
   "verdict":  [{ "case_id": "CASE-001", "case_name": "...",
@@ -500,7 +500,7 @@ AI 回的 `conds`（它選了哪幾個編號）**不寫進去**，那是過程�
 
 | | 是什麼 | 誰說的 |
 |---|---|---|
-| `test_result` | 整次測試過不過（`PASS` / `FAIL`） | **log 自己**（post 結果區塊那一行） |
+| `test_result` | 整次測試過不過（`PASS` / `FAIL`） | **log 自己**（post 之後那個結果區塊） |
 | `verdict` | 命中哪一個已知案例 | AI 照 Confluence 上的案例清單判的 |
 
 `test_result.passed` 是布林的同一件事，給接手的程式用 —— 這樣那一端不必自己寫
@@ -606,16 +606,26 @@ Open device / Identify ...   ┐ pre          pre-process()
 Step 1/4 ... [ ERR ] ...     │ main         main-process()
 ----> Exit Test....          ┘ ← 這一行屬於 main
 Collect SMART / Close device ┐ post         post-process()
-====（第 4 條）              │ ← 結果區塊的開頭
+====（第 4 條才是結尾）      ┘
+Dump register / R0 : ...     ┐ back_info    沒有 timestamp
+====                         │
+Local log ： D:\PPS2\...      │
+====                         │ ← 結果區塊的開頭
           [Test Fail ]       │   判定、Pattern Name、Author、Time
-====（第 5 條才是結尾）      ┘
-[Summary] Result : FAIL      ┐ back_info    沒有 timestamp
+====                         │ ← 結果區塊的結尾
+[Summary] Result : FAIL      ┘
 ```
 
-`post` 的最後一段是**結果區塊**，夾在第 4、5 條分隔線之間，裡面有整次執行的判定
-（`[Test Pass ]` / `[Test Fail ]`）、Pattern Name、Author / Version 與起訖時間。
-`pps_log_utils.parse_text()` 把它解析成 `test_result`。那是**一整份**的結論，不是
-某一段的，所以挑段落用不到它（見下面的 `FAIL_LEVELS`）。
+**結果區塊在 `post` 之後，不在 `post` 裡面**，而且**不是靠數第幾條分隔線找的**。
+`post` 之後可能還夾著 Dump register、Local log 之類的區塊，數量隨版面變，數字一
+改就全錯、而且錯得很安靜（取到別的區塊裡的東西，或什麼都取不到）。所以
+`pps_log_utils` 改成**以判定那一行為錨點**：先找 `[Test Pass ]` / `[Test Fail ]`，
+再往上、往下各取最近的一條分隔線，中間就是區塊。
+
+角色固定的分隔線只有前 4 條（front_info 內含 2 條、第 3 條結束它、第 4 條結束
+`post`），之後有幾條不固定。區塊裡有整次執行的判定、Pattern Name、Author /
+Version 與起訖時間，`pps_log_utils.parse_text()` 把它解析成 `test_result`。那是
+**一整份**的結論，不是某一段的，所以挑段落用不到它（見下面的 `FAIL_LEVELS`）。
 
 切段**一行程式都不在 tools/ 裡** —— 那是
 [`script_utils/pps_log_utils.py`](../scripts/script_utils/pps_log_utils.py) 的事，
@@ -660,12 +670,12 @@ python tools/analyze_log.py samples/sample_fail.log --dry-run
   front_info  1 - 15          15 行
   pre         16 - 19          4 行
   main        20 - 26          7 行  ←判定
-  post        27 - 35          9 行
-  back_info   36 - 39          4 行
+  post        27 - 30          4 行
+  back_info   31 - 46         16 行
 判定段落 : main（有 ERR：Mismatch at LBA 0x000A3F00, expected 0x5）
-測試結果 : Test Fail（第 31 - 34 行，執行 00:01:45，2026/11/19 19:37:18 → 2026/11/19 19:39:03）
+測試結果 : Test Fail（第 38 - 41 行，執行 00:01:45，2026/11/19 19:37:18 → 2026/11/19 19:39:03）
   pattern  : PPS2_E21T_RDT（E21T）
-prompt   : 6476 字元（送進去的是 整份 log，判定限第 20 - 26 行）
+prompt   : 6748 字元（送進去的是 整份 log，判定限第 20 - 26 行）
 案例     : 3 個（CASE-001、CASE-002、CASE-003），來自 cases，只回一筆（清單順序＝優先順序）
 ```
 
@@ -740,7 +750,7 @@ log 分析結果（sample_fail.log）
 
 ```
 這份 log 裡找不到階段邊界 —— 連第一段都沒切出來，所以 pre／main／post 一段都沒有。
-期望的邊界是 72 個 '=' 的分隔線（要 5 條）、「----> Run Pattern....」、
+期望的邊界是 72 個 '=' 的分隔線（至少要 4 條）、「----> Run Pattern....」、
 「----> Exit Test....」，而且要一字不差。
 （tools/pps_log.py <log> --markers 會印出檔案裡長得像邊界的每一行，並指出差在哪裡）
 ```
@@ -755,11 +765,11 @@ log 分析結果（sample_fail.log）
 
 #### 整次測試過不過
 
-`post` 末尾的結果區塊裡有一行 `[Test Pass ]` / `[Test Fail ]`，那是 log 直接講的
+`post` 之後那個結果區塊裡有一行 `[Test Pass ]` / `[Test Fail ]`，那是 log 直接講的
 事實。它會出現在三個地方：
 
 ```
-測試結果 : Test Fail（第 31 - 34 行，執行 00:01:45，2026/11/19 19:37:18 → 2026/11/19 19:39:03）
+測試結果 : Test Fail（第 38 - 41 行，執行 00:01:45，2026/11/19 19:37:18 → 2026/11/19 19:39:03）
   pattern  : PPS2_E21T_RDT（E21T）
 ```
 
@@ -798,14 +808,14 @@ python tools/analyze_log.py --log-json log.json --facts > facts.json
 
 ```json
 {
-  "schema_version": 12,
+  "schema_version": 14,
   "log": "/.../sample_fail.log",
-  "line_count": 39,
+  "line_count": 46,
   "truncated_at": null,
   "verdict": "FAIL", "verdict_text": "Test Fail", "passed": false,
   "duration": "00:01:45", "duration_seconds": 105.0,
   "start_time": "2026/11/19 19:37:18", "end_time": "2026/11/19 19:39:03",
-  "result_block_lines": [31, 34],
+  "result_block_lines": [38, 41],
   "info": {
     "log":         { "result": "FAIL", "execute_time": "00:01:45" },
     "device":      { "name": "0x5021", "capacity": "512 GB", "minor": "000057", ... },
@@ -817,8 +827,8 @@ python tools/analyze_log.py --log-json log.json --facts > facts.json
                     "line_count": 15, "entry_count": null, "text": "…整段原文…" },
     "pre":        { "lines": [16, 19], "text": "…pre 那四行…", ... },
     "main":       { "lines": [20, 26], ... },
-    "post":       { "lines": [27, 35], "text": "…post 那九行…", ... },
-    "back_info":  { "lines": [36, 39], ... }
+    "post":       { "lines": [27, 30], "text": "…post 那四行…", ... },
+    "back_info":  { "lines": [31, 46], ... }
   },
   "fail_scan": {
     "fail_levels": ["ERR"],
@@ -927,7 +937,7 @@ diff a.txt b.txt          # 沒有差異
 表示這幾塊變了。想改成擋下來就把設定區的 `STRICT_LOG_JSON_VERSION` 設成 `True`。
 
 ```
-⚠️ log.json 的 schema_version 是 3，這支腳本配的 pps_log_utils 是 12：照跑，但某一段讀不到的話先想這件事。
+⚠️ log.json 的 schema_version 是 3，這支腳本配的 pps_log_utils 是 14：照跑，但某一段讀不到的話先想這件事。
 ```
 
 #### 什麼時候一步跑就好

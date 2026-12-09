@@ -105,8 +105,8 @@ level 是 ERR 的行，或者 log 就斷在那一段。pps_log_utils.py 明寫�
 只剩各段自己的 PASS / FAIL 判定」，所以段落的成敗目前沒有權威來源，真規則來了
 只改那一行。`--phase` 可以手動指定，不走自動判斷。
 
-它的 parse_text() 回的 test_result 是**整次執行**的判定（post 末尾結果區塊裡的
-`[Test Pass ]` / `[Test Fail ]`），不是某一段的 —— 拿它來挑段落的話，三段會得到
+它的 parse_text() 回的 test_result 是**整次執行**的判定（post **之後**那個結果
+區塊裡的 `[Test Pass ]` / `[Test Fail ]`），不是某一段的 —— 拿它來挑段落的話，三段會得到
 同一個答案，而要挑的是「哪一段壞的」。
 
 額外資訊與案例判定送進 prompt 的範圍**不一樣**：
@@ -307,8 +307,8 @@ PHASE_PAGE_NAMES = {
 #    明寫「尚未定案的只剩各段自己的 PASS / FAIL 判定」，所以段落的成敗目前沒有
 #    權威來源。真的規則來了只改這一行。
 #
-#    它的 test_result 不是替代品：那是**整次執行**的判定（post 末尾結果區塊裡的
-#    [Test Pass ] / [Test Fail ]）。拿它來挑段落的話三段會得到同一個答案，而這裡
+#    它的 test_result 不是替代品：那是**整次執行**的判定（post 之後那個結果區塊
+#    裡的 [Test Pass ] / [Test Fail ]）。拿它來挑段落的話三段會得到同一個答案，而這裡
 #    要挑的是「哪一段壞的」。
 #
 # 比 level 而不是整行搜 "ERROR"：log 訊息本文裡出現 error 字樣的行（"no error"、
@@ -322,8 +322,10 @@ SECTION_DEFAULT = "main"
 
 # --- log 自己講的判定 -----------------------------------------------------
 #
-# post 末尾的結果區塊裡有一行 [Test Pass ] / [Test Fail ]，由
-# pps_log_utils.parse_test_result() 解出來，放在 doc["test_result"]。
+# post **之後**有一個結果區塊，裡面有一行 [Test Pass ] / [Test Fail ]，由
+# pps_log_utils.parse_test_result() 解出來，放在 doc["test_result"]。那個區塊是
+# 靠判定那一行當錨點找的（往上往下各取最近的分隔線），不是數第幾條分隔線 ——
+# post 之後還可能夾著 Dump register、Local log 之類的區塊，數量不固定。
 #
 # 這**是** log 框架的規格（和上面的 FAIL_LEVELS 不同，那一條是本檔案自己定
 # 的）。但它講的是**一整份**的成敗，不是某一段的 —— 所以它不參與挑段落（拿它
@@ -741,7 +743,7 @@ SUMMARY_EXTRACT_BLOCK_NONE = ""
 # 到它 —— 自動判斷選錯段落時，那句話是唯一看得出成因的地方。
 SUMMARY_SECTION = "{name}（第 {first}–{last} 行，{why}）"
 
-# 「測試結果」那一行印什麼 —— log 自己講的整次判定（post 結果區塊）。
+# 「測試結果」那一行印什麼 —— log 自己講的整次判定（post 之後那個結果區塊）。
 #
 # 這一行放在「判定段落」上面是故意的：讀報告的人第一個想知道的是「這次過不
 # 過」，而那是 log 直接講的事實；案例判定是推論，排在事實後面。
@@ -1293,9 +1295,13 @@ SECTION_NAMES = [name for name, _phase in SECTION_PHASES]
 def separator_count():
     """邊界用的 72 個 `=` 分隔線有幾條 —— 從 pps_log_utils 的規則表數出來。
 
-    不寫死：post 的結尾從「下一條分隔線」改成「再過兩條」（post 末尾多了一個
-    結果區塊）之後，這個數字就從 4 變成 5。而它只出現在一句錯誤訊息裡 ——
-    沒有人會因為訊息裡的數字不對而發現它過期了。
+    不寫死：post 的結尾在「下一條分隔線」和「再過兩條」之間來回改過，這個數字
+    就跟著 4、5、4 地變。而它只出現在一句錯誤訊息裡 —— 沒有人會因為訊息裡的
+    數字不對而發現它過期了。
+
+    數出來的是**角色固定**的那幾條（front_info 內含 2 條、第 3 條結束它、第 4
+    條結束 post）。之後還有幾條不固定 —— 結果區塊是靠判定那一行當錨點找的，
+    post 之後也可能夾著別的區塊 —— 所以講的是「至少」幾條，不是剛好幾條。
 
     數不出來時回 0，呼叫端改講「整行只有 =」。拿不到規則表的理由只會是那邊
     改了形狀，而那時候硬湊一個數字比不講更糟。
@@ -1314,7 +1320,7 @@ def separator_count():
 def separator_phrase():
     """錯誤訊息裡那句「要幾條」。數不出來時改講形狀，不硬湊數字。"""
     count = separator_count()
-    return ("要 %d 條" % count) if count else "整行只有 ="
+    return ("至少要 %d 條" % count) if count else "整行只有 ="
 
 
 def split_log(text, path=""):
@@ -1631,8 +1637,8 @@ def print_test_result(doc, stream=None):
     result = doc.get("test_result") or {}
 
     if not result.get("present"):
-        print("測試結果 : （找不到結果區塊：post 的最後一行不是分隔線，"
-              "或它上面沒有另一條）", file=stream)
+        print("測試結果 : （找不到結果區塊：post 之後沒有 [Test Pass ] / "
+              "[Test Fail ]，或它上下沒有分隔線夾住）", file=stream)
         return
 
     when = ""
@@ -2308,7 +2314,7 @@ def build_report_json(data, report, log_path):
         "section": {"name": SECTION,
                     "lines": list(SECTION_RANGE),
                     "why": SECTION_WHY},
-        # log 自己講的整次判定（post 結果區塊）。和 section 分開放：一個是
+        # log 自己講的整次判定（post 之後那個結果區塊）。和 section 分開放：一個是
         # log 直接講的事實，一個是這支腳本挑的段落，接手的程式要分得出來。
         "test_result": {
             "present":    bool(TEST_RESULT.get("present")),
