@@ -65,9 +65,9 @@ Chip ID         : 98 3C 98 B3 76 D7 08 04
 一種技術能力，不是這個分頁的私有邏輯 —— CI、別的腳本、未來別的功能都可以
 `from script_utils import pps_log_utils` 直接用。
 
-兩份寫死內容的測試用 log 在 `scripts/log_info/samples/`
-（`sample_pass.log` 與 `sample_fail.log`）。把來源路徑指到那個資料夾就能
-在畫面上試。
+六份寫死內容的測試用 log 在 `scripts/log_info/samples/`，各自蓋一種情境
+（全 Pass、main Fail、pre Fail 沒有 main、post Fail、有空隙、中斷）。把來源
+路徑指到那個資料夾就能在畫面上試。
 
 解析規則刻意寬鬆，因為 log 是別的程式產生的：
 

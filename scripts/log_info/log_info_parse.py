@@ -83,6 +83,12 @@ def main():
     if doc["truncated_at"] is not None:
         message += "；log 在 %s 中斷" % doc["truncated_at"]
 
+    # 整段沒跑到是另一回事，而且**不是**壞檔案：pre 判定 FAIL 的時候本來就
+    # 不會有 main。和中斷共用一句話的話，一份完好的 log 會被說成壞的。
+    skipped = doc.get("skipped_sections") or []
+    if skipped:
+        message += "；%s 整段沒跑到" % "、".join(skipped)
+
     # 判定與執行時間也附在 message 後面：那是看一份 log 時最先想知道的兩件
     # 事，而 data 要展開才看得到。找不到結果區塊時什麼都不加 —— 這在 log
     # 中斷時是正常的，而 truncated_at 已經說過一次了。

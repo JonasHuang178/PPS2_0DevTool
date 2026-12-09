@@ -37,6 +37,14 @@ sys.path.insert(0, os.path.join(_ROOT, "scripts"))
 from script_utils import pps_log_utils
 
 
+# 某一段整段沒出現時，最可能的原因。只是提示，不是判斷 —— 真正的原因要看
+# 上一段的判定，而那一欄就印在同一張表上。
+SKIP_HINTS = {
+    "main": "pre 判定 FAIL 時不會跑 pattern，所以沒有 `----> Run Pattern....`",
+    "post": "連收尾都沒跑到；通常是工具自己掛掉或被中斷",
+}
+
+
 def _print_summary(doc, path):
     print("%s  %d 行" % (path, doc["source"]["line_count"]))
     print("")
@@ -92,11 +100,23 @@ def _print_summary(doc, path):
                      extra))
 
     print("")
+    skipped = doc.get("skipped_sections") or []
     if doc["truncated_at"] is None:
-        print("  五段完整")
+        if skipped:
+            # 「整段沒跑到」不是壞檔案：pre 判定 FAIL 的時候本來就不會有
+            # main。報成中斷的話，使用者會去找一份其實好端端的 log 的毛病。
+            print("  log 完整，但這幾段整段沒跑到：%s" % "、".join(skipped))
+            for name in skipped:
+                hint = SKIP_HINTS.get(name)
+                if hint:
+                    print("    %s：%s" % (name, hint))
+        else:
+            print("  五段完整")
     else:
         print("  * log 在 %s 中斷（沒找到它的結束標記）" % doc["truncated_at"])
         print("    → 用 --markers 看檔案裡長得像邊界的行差在哪裡")
+        if skipped:
+            print("  另外這幾段整段沒跑到：%s" % "、".join(skipped))
 
     print("  找到 %d 個欄位" % doc["found"])
 

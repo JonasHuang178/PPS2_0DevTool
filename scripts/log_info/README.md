@@ -7,7 +7,7 @@
 | `__init__.py` | 功能名稱與版號、挑選的副檔名 |
 | `log_info_list_source.py` | 列出來源路徑該層的 `.log` |
 | `log_info_parse.py` | 解析一份 log，取出四組資訊 |
-| `samples/` | 寫死內容的測試用 log（`sample_pass` / `sample_fail` / `sample_truncated`） |
+| `samples/` | 寫死內容的測試用 log（六份，見下表） |
 
 **log 的版面與解析不在這個目錄裡**，在
 [`script_utils/pps_log_utils.py`](../script_utils/pps_log_utils.py)：
@@ -22,6 +22,8 @@
 | `sample_fail.log` | 同上但 main 判定 Fail，git SHA 帶 `-dirty` |
 | `sample_truncated.log` | 在 main 中途結束 —— 驗證不完整的 log 不會讓解析爆掉 |
 | `sample_partial.log` | **區段之間有空隙**（進 `gaps`）、**Create Server Result 整段沒跑**（`present` 為 false）、`exit_test` 判定 Fail |
+| `sample_pre_fail.log` | **pre 判定 Fail，所以沒有 main 這一段**（`skipped_sections: ["main"]`）—— 檔案是完整的，驗證「少一段」不會被報成中斷 |
+| `sample_post_fail.log` | pre / main 都 Pass，但 `create_server_result` 判定 Fail → `post.verdict` 是 `FAIL` |
 
 後兩份是刻意的壞資料：每次跑都會驗到「缺東西」那條路，不是只在手動測試裡成立。
 
@@ -54,3 +56,4 @@
 | `v2.13.0` | 2026-12-09 | 修正 `post` 的邊界：結束在 `----> Exit Test....` 之後的**第一條** 72 `=`。結果區塊因此落在 `post` 之後，取值範圍改成 `post` 加結果區塊 |
 | `v2.14.0` | 2026-12-09 | 結果區塊改以判定那一行為錨點（`post` 之後最後一對分隔線，中間可夾 Dump register / Local log 等區塊）；取值範圍改成 `post` 到檔案結尾 |
 | `v3.0.0` | 2026-12-09 | **重新定義五段的邊界**：改用 `----> Start Test....` / `----> Run Pattern....` / `----> Exit Test....` 等階段標記，分隔線不再是邊界。新增階段判定 `verdict`、`post` 的四個小區域（`regions`）與 `gaps`；新增 `sample_partial.log` |
+| `v3.1.0` | 2026-12-09 | 支援三種失敗情境：pre 失敗時**沒有 main 這一段**（`skipped_sections`，不再誤報成中斷）、main 失敗、post 失敗（`post.verdict` 由兩個小區域彙總，任一個 Fail 就 Fail）。新增 `sample_pre_fail.log` 與 `sample_post_fail.log` |

@@ -90,8 +90,16 @@ echo '{"request_version":"2.0.0","action":"parse_log","source_path":"",
   | python log_info/log_info_parse.py --request-stdin
 ```
 
-`log_info/samples/` 底下有兩份寫死內容的測試用 log：`sample_pass.log` 與
-`sample_fail.log`。
+`log_info/samples/` 底下有六份寫死內容的測試用 log，各自蓋一種情境：
+
+| sample | 涵蓋的情境 |
+|---|---|
+| `sample_pass.log` | 五段完整、四個小區域都在、每一階段都 Pass |
+| `sample_fail.log` | main 判定 Fail，git SHA 帶 `-dirty` |
+| `sample_pre_fail.log` | pre 判定 Fail，**沒有 main 這一段**（`skipped_sections`） |
+| `sample_post_fail.log` | `create_server_result` 判定 Fail → `post.verdict` 是 `FAIL` |
+| `sample_partial.log` | 區段之間有空隙（`gaps`）、`create_server_result` 整段沒跑 |
+| `sample_truncated.log` | 在 main 中途結束（`truncated_at`） |
 
 ### 回應
 
@@ -153,6 +161,7 @@ log 上出現。
 | 13 | `post` 改成結束在**第一條**分隔線；結果區塊因此落在 `post` 之後（`sections.post` 與 `test_result.lines` 的行號都變了） |
 | 14 | 結果區塊改成以判定那一行為錨點（不再數分隔線）；取值範圍改成 `post` 到檔案結尾 |
 | 15 | **重新定義五段的邊界**（改用 `----> Start Test....` 等階段標記，分隔線不再是邊界）；加上階段判定 `verdict`、`post.regions`（四個小區域）與 `gaps` |
+| 16 | `post` 也有 `verdict`（由兩個小區域彙總）；加上 `skipped_sections`（整段沒跑到的區段），`truncated_at` 不再把它們誤報成中斷 |
 
 **找到 0 個欄位是 `PASS` 而不是 `FAIL`** —— 那代表「這份 log 不是這個版面」，
 而腳本分不出它與「這份 log 壞了」的差別。回 FAIL 會讓使用者在前者看到一個
@@ -220,18 +229,62 @@ python3 tools/pps_log.py <log> --json       # 完整的 JSON
 ```
 
 ```
-scripts/log_info/samples/sample_truncated.log  43 行
+scripts/log_info/samples/sample_post_fail.log  46 行
 
-  section     present    lines               行數   entry
-  ------------------------------------------------------
-  front_info  yes        1 - 33              33       -
-  pre         yes        34 - 38              5       5
-  main        yes        39 - 43 *            5       5
-  post        -          -                    0       0
-  back_info   -          -                    0       -
+  section     present    lines               行數   entry     判定
+  --------------------------------------------------------------
+  front_info  yes        1 - 14              14       -      -
+  pre         yes        15 - 17              3       3   PASS
+  main        yes        18 - 21              4       4   PASS
+  post        yes        22 - 31             10      10   FAIL
+    └ exit_test              22 - 25           4 行  PASS
+    └ create_server_result   26 - 28           3 行  FAIL
+    └ pattern_result         29 - 29           1 行  -     value=PASS
+    └ copy_result            30 - 31           2 行  -     folder=D:\PPS2\logs file=E24T_run.log
+  back_info   yes        32 - 46             15       -      -
+
+  五段完整
+  找到 21 個欄位
+```
+
+pre 判定 FAIL 的 log 少了 `main` 整段，但檔案是完整的：
+
+```
+scripts/log_info/samples/sample_pre_fail.log  42 行
+
+  section     present    lines               行數   entry     判定
+  --------------------------------------------------------------
+  front_info  yes        1 - 14              14       -      -
+  pre         yes        15 - 18              4       4   FAIL
+  main        -          -                    0       0      -
+  post        yes        19 - 27              9       9   PASS
+    └ exit_test              19 - 21           3 行  PASS
+    └ create_server_result   22 - 24           3 行  PASS
+    └ pattern_result         25 - 25           1 行  -     value=FAIL
+    └ copy_result            26 - 27           2 行  -     folder=D:\PPS2\logs file=E30T_run.log
+  back_info   yes        28 - 42             15       -      -
+
+  log 完整，但這幾段整段沒跑到：main
+    main：pre 判定 FAIL 時不會跑 pattern，所以沒有 `----> Run Pattern....`
+  找到 21 個欄位
+```
+
+檔案在中途斷掉又是另一回事：
+
+```
+scripts/log_info/samples/sample_truncated.log  24 行
+
+  section     present    lines               行數   entry     判定
+  --------------------------------------------------------------
+  front_info  yes        1 - 14              14       -      -
+  pre         yes        15 - 19              5       5   PASS
+  main        yes        20 - 24 *            5       5      -
+  post        -          -                    0       0      -
+  back_info   -          -                    0       -      -
 
   * log 在 main 中斷（沒找到它的結束標記）
-  找到 20 個欄位
+    → 用 --markers 看檔案裡長得像邊界的行差在哪裡
+  找到 8 個欄位
 ```
 
 拿到一份新的 log、或懷疑邊界切錯時，第一件事就是跑這支看行號對不對；
@@ -345,8 +398,47 @@ Pass / Fail**，所以每一段都有自己的判定：
 這四段的 `verdict` 鍵**一定在**（沒抓到就是空字串）—— 不然呼叫端分不出
 「這一段沒有判定這回事」與「這一段的判定沒抓到」。
 
-整次執行的判定是另一回事，在 `test_result.verdict`（結果區塊的
+`post` 自己沒有帶 Pass / Fail 的結束標記，它的判定是**彙總**出來的：
+
+| `exit_test` | `create_server_result` | `post.verdict` |
+|---|---|---|
+| `PASS` | `PASS` | `PASS` |
+| `FAIL` | 任何（含整段沒跑到） | `FAIL` |
+| `PASS` | `FAIL` | `FAIL` |
+| 都沒有判定 | | `""`（空字串） |
+
+規則是**任一個 Fail 就算 post 失敗**，不是「全部 PASS 的反面」—— 兩者在
+「其中一個沒跑到」時不一樣，而那正是 post 失敗最常見的樣子：Exit Test 掛了，
+Create Server Result 根本沒開始。一個判定都沒有時是空字串而不是 `PASS` ——
+「沒有資訊」和「通過」混成同一個值的話，log 格式改掉之後畫面上會顯示一次
+漂亮的 PASS。
+
+整次執行的判定又是另一回事，在 `test_result.verdict`（結果區塊的
 `[Test Pass ]` / `[Test Fail ]`）。
+
+### 整段沒跑到（`skipped_sections`）
+
+**某一段不存在，不代表這份 log 壞了。** 常見的三種情形：
+
+| 情形 | 區段 | 表現 |
+|---|---|---|
+| pre 判定 `FAIL` | 不會有 `main`（沒有 `----> Run Pattern....`），但 `post` 與 `back_info` 照樣寫完 | `skipped_sections: ["main"]`，`truncated_at: null` |
+| main 判定 `FAIL` | 五段都在 | `main.verdict: "FAIL"` |
+| post 失敗 | `exit_test` 或 `create_server_result` 其中一個 `FAIL` | `post.verdict: "FAIL"`；沒跑到的小區域 `present: false` |
+
+```json
+"skipped_sections": ["main"],
+"truncated_at": null
+```
+
+`skipped_sections` 與 `truncated_at` 是**兩個不同的事實**，所以是兩個鍵：
+
+* **沒跑到**：中間少一段，但後面的段落都在 —— 檔案是完整的。
+* **中斷**：最後一段沒寫完，或它後面的段落全都不在 —— 檔案在那裡結束。
+
+`truncated_at` 因此看的是**最後一段存在的區段**，不是「第一個 `present` 為
+假的區段」。後者會把 pre 失敗的正常 log 報成「在 main 中斷」，而使用者會去
+找一份其實好端端的 log 的毛病。
 
 ### `gaps`：不屬於任何區段的行
 
@@ -416,7 +508,8 @@ Local log、結果區塊），全部在 `back_info` 裡。所以：
 | `complete` | 有沒有找到它的結束標記 |
 | `lines` | `[起, 迄]`，**從 1 開始的閉區間**，與編輯器和 `grep -n` 對得起來；不存在時是 `null` |
 | `entry_count` | 帶 timestamp 的行數，只有 `pre` / `main` / `post` 有 |
-| `truncated_at` | 檔案在哪一段斷掉；五段都完整時是 `null` |
+| `truncated_at` | 檔案在哪一段斷掉；沒有斷掉時是 `null`。判斷依據是**最後一段存在的區段** |
+| `skipped_sections` | 整段沒跑到、但後面的段落還在的區段（例如 pre 失敗時的 `main`）。空的時候是 `[]` |
 
 **五個鍵一定都在**，沒出現的段落 `present` 是 `false`。用「鍵在不在」表達有沒有
 的話，每個呼叫端都要自己記得判斷，而漏掉的那次是靜默的。
@@ -663,7 +756,8 @@ Time : 2026/12/03 17:34:07 -> 2026/12/03 18:30:00
 | `schema_version` | **這份結構的版號**。呼叫端據此判斷自己讀得懂不懂；鍵增刪改名或語意變了就累加 |
 | `source` | 這份結果是從哪裡來的 |
 | `sections` | 五段各自切在哪幾行、切完整了沒有 |
-| `truncated_at` | log 在**哪一段**斷掉；五段完整時 `null` |
+| `truncated_at` | log 在**哪一段**斷掉；沒有斷掉時 `null`。「中間少一段」不算中斷，見 `skipped_sections` |
+| `skipped_sections` | **整段沒跑到**的區段（pre 失敗時的 `main`）。檔案是完整的，只是少了一段 |
 | `gaps` | 不屬於任何區段的行（區段之間的空隙）。空的時候是 `[]` |
 | `test_result` | post 末尾結果區塊的完整解析（判定、時間、pattern 名稱） |
 | `found` | **找到幾個值**（不是幾個欄位）。含只記錄不顯示的。0 代表「這份 log 不是這個版面」 |
@@ -685,7 +779,7 @@ Time : 2026/12/03 17:34:07 -> 2026/12/03 18:30:00
 | `lines` | `[起, 迄]`，**從 1 開始的閉區間**，與編輯器和 `grep -n` 對得起來。不存在或空的段落是 `null` —— 給 0 或 -1 的話，照著去取行會拿到別的東西 |
 | `line_count` | 這一段幾行 |
 | `entry_count` | 帶 timestamp 的行數，**只有 `pre` / `main` / `post` 有**。與 `line_count` 的差值＝有幾行不是 entry 的形狀，格式悄悄改了時那是唯一的徵兆 |
-| `verdict` | 這一階段的判定（`PASS` / `FAIL`），來自結束標記的後綴。只有 `pre` / `main` / `exit_test` / `create_server_result` 有 |
+| `verdict` | 這一階段的判定（`PASS` / `FAIL`）。`pre` / `main` / `exit_test` / `create_server_result` 來自結束標記的後綴；`post` 由那兩個小區域彙總（任一個 `FAIL` 就 `FAIL`）。這五個的鍵一定在，沒抓到是空字串 |
 | `regions` | **只有 `post` 有**：裡面四個小區域，形狀與區段相同 |
 | `text` | 整段的原始行，**只有 `include_lines=True` 時才有**。預設不給：main 動輒上千行，塞進回應會讓 JSON 比 log 本身還大 |
 
