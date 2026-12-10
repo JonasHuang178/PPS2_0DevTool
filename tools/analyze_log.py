@@ -129,8 +129,19 @@ create_server_result 彙總（任一個 Fail 就算 post Fail），同樣已經�
     那講的是這個測項在做什麼，和哪一段失敗無關。
 
 三份清單之間不互相頂替：判 pre 時讀不到 Pre-process 那一頁的清單就失敗，不會拿
-main 的案例去判 pre。那一頁有、但案例是空的（還沒寫）**不算錯誤**，報告上那一筆
-判定會寫 NO_CASES_CASE，其餘欄位照出。
+main 的案例去判 pre。
+
+**案例清單是空的不算錯誤**，哪一份都一樣（cases、phase_cases.pre、
+phase_cases.post）—— 那表示 Confluence 上那一頁還沒寫。這一支照跑完，報告上那
+一筆判定寫 NO_CASES_CASE，其餘欄位照出：
+
+  * 額外資訊還有（判 main 的常態）→ prompt 只剩「第一件事」
+    （PROMPT_TEMPLATE_EXTRACTS_ONLY），照問、照出 [額外資訊] 區塊。判定那一半
+    不問 AI，因為清單是空的就沒有東西可選。
+  * 額外資訊也沒有（判 pre／post 的常態）→ 連 AI 都不呼叫。
+
+不能少的是**額外資訊**：一條都沒有（而且不是判 pre／post）就沒有要問 AI 的事，
+報告上只會剩一句「找不到案例清單」，所以那時直接失敗。
 
 
 輸入的規則 JSON
@@ -542,15 +553,18 @@ UNKNOWN_CASE = {
     "action": "請人工檢視這份 log",
 }
 
-# 階段頁（Pre-process／Post-process）的案例清單是**空的**時候，報告上那一筆
-# 判定寫什麼。
+# 案例清單是**空的**時候，報告上那一筆判定寫什麼。**哪一份清單都算**：階段頁
+# （Pre-process／Post-process）的，和測項頁那四層的 cases，處置一樣。
 #
-# 清單空著**不算錯誤**：Confluence 上那一頁可能還沒寫。這一支照跑完，因為
-# 判定段落、整次的判定、執行時間、device／pattern 那十幾格欄位都還是有用的
-# —— 為了缺一份案例清單把它們全部丟掉不划算，而使用者要的常常正是那些。
+# 清單空著**不算錯誤**：Confluence 上那些頁可能還沒寫。這一支照跑完，因為額外
+# 資訊、判定段落、整次的判定、執行時間、device／pattern 那十幾格欄位都還是有用
+# 的 —— 為了缺一份案例清單把它們全部丟掉不划算，而使用者要的常常正是那些。
 #
-# 不呼叫 AI：prompt 裡那句話是「只能從案例清單裡選」，清單是空的就沒有東西
-# 可選，問了也只會逼它回 UNKNOWN 或自己編一個。
+# 判定那一半**不問 AI**：prompt 裡那句話是「只能從案例清單裡選」，清單是空的就
+# 沒有東西可選，問了也只會逼它回 UNKNOWN 或自己編一個。所以案例清單空著、而額外
+# 資訊還有的時候，送出去的是只做「第一件事」的那份 prompt
+# （PROMPT_TEMPLATE_EXTRACTS_ONLY），verdict 這一筆由程式填。兩份清單都空的時候
+# 連 AI 都不呼叫。
 #
 # root_cause 與 action 兩欄都要把這件事講完整，因為 format_report_note.py
 # 預設只印這兩行（case_name 與 evidence 預設關著）—— 只寫在 case_name 裡的話，
@@ -687,6 +701,52 @@ PROMPT_TEMPLATE_CASES_ONLY = """你是一個 log 分析助手。下面這一段�
 {example}
 
 === 要分析的 {name} 段 ===
+{log}
+"""
+
+# 案例清單是空的（Confluence 上那幾頁還沒寫案例）而額外資訊還有的時候用這一份：
+# prompt 只剩「第一件事」。判定那一筆不問 AI，由程式填 NO_CASES_CASE。
+#
+# 為什麼不乾脆照原樣送：那樣「第二件事」會帶著一份空的案例清單和一句「case_id
+# 只能是這幾個編號之一：UNKNOWN」，而 AI 面對空清單會自己編一個編號 —— 那會在
+# _check_names_are_defined() 被擋下，變成重問到用完還是失敗，而訊息講的是
+# 「case_id 不是已定義的案例編號」，離成因很遠。和 PROMPT_TEMPLATE_CASES_ONLY
+# 同一個道理，只是反過來。
+#
+# 同樣寫成一份完整的樣板，不把 PROMPT_TEMPLATE 拆成可組裝的區塊 —— 三份完整的
+# 樣板上下相鄰，要比對措辭一眼看得出來。
+PROMPT_TEMPLATE_EXTRACTS_ONLY = """你是一個 log 分析助手。請對下面這份 log 做一件事：擷取額外資訊。
+
+「額外資訊清單」裡每一條都有「項目名稱」、「怎麼找」、「要取什麼」、「多筆處理」、「輸出」這幾個欄位，有些還有編了號的「輸出條件」，請嚴格照著做：
+1. 先照「怎麼找」在 log 裡定位。
+2. 再照「要取什麼」描述的起點與終點取值 —— 界線以那一條寫的為準，不要自己擴大或縮小範圍。
+3. 取到的內容必須是 log 裡**真實存在**的原文，原樣保留大小寫（前後空白去掉），不要翻譯、不要改寫、不要自行補字或補單位。你回的值會被拿去跟 log 原文比對，比不到就算你答錯、會要求你重答。log 裡沒有的內容就不要回，寧可留空字串。一條規則的「要取什麼」說要取兩個以上的值時，value 改回字串陣列，依它講的順序放，每一段都會分開拿去跟 log 比對。
+4. 「多筆處理」寫「只取第一個」的，命中幾次都只輸出一筆，取 log 裡第一次出現的那一個；寫「全部列出」的，命中幾次就輸出幾筆，依在 log 裡出現的順序。
+5. **不要自己寫句子。** 句子由程式照規則裡的樣板組，你只要回「哪幾條成立」的編號，放進 conds 陣列：
+   a. 該條有「輸出條件」時，**每一條都要判斷過**，把所有成立的編號都放進 conds，不要只回第一個、不要因為前面已經成立就跳過後面。條件可能是在講取到的值，也可能是在講整份 log 裡有沒有某個字串，兩種都要照字面判斷，不要自己加條件也不要自己放寬。
+   b. 所有條件都不成立（或該條沒有「輸出條件」）時，conds 給 ["{cond_default}"] —— 句子就用該條「輸出」裡編號 {cond_default} 那一句。**不要因為沒有條件成立就不輸出這一筆，也不要挑一個最接近的編號湊上去，更不要自己改寫編號 {cond_default} 那一句。**
+   c. 該條一次都沒命中，而且沒有任何針對「沒命中」的條件成立時，conds 給 ["{cond_missing}"]。
+   d. "{cond_default}" 與 "{cond_missing}" 都只能單獨出現 —— 有任何一條編號成立時，就不要再放這兩個。conds 不可以是空陣列。
+6. extracts 的每一筆是一個物件，只有這 {extract_count} 個鍵，不要多也不要少：
+{extract_key_doc}
+   其中 item 只能是這幾個名稱之一：{item_names}
+7. extracts 的排序：照「額外資訊清單」的條目順序，同一條的多筆連在一起、依 log 出現順序。同一個取到的值不要拆成好幾筆 —— 多個條件成立就放在同一筆的 conds 裡，程式會自己展開成多句。
+{missing_rule}
+不要輸出清單裡沒有的項目，也不要自己推論 log 裡沒寫的事情。
+
+共同規則：
+只輸出一個 JSON 物件，最外層只有 extracts 與 verdict 兩個鍵。**verdict 一律給空陣列 []** —— 這一次沒有案例清單可以對，判定那一半由程式自己填，你不用（也不可以）選案例。
+前後不要加任何說明文字、不要加 markdown 圍欄。所有值都必須是字串，不要用 null 或數字。
+
+=== 額外資訊清單 ===
+{extracts}
+
+=== 輸出範例（形狀參考，內容請照這份 log 實際填） ===
+{example}
+
+{example_note}
+
+=== 要分析的 log ===
 {log}
 """
 
@@ -1000,10 +1060,10 @@ def _parse_case_table():
         }
 
     if not result and not NO_CASES_WHY:
-        # NO_CASES_WHY 有值時，空的是**已知而且允許**的：階段頁上那一份清單
-        # 還沒寫，_phase_cases() 已經把理由記下來了。這裡還拋的話，那個理由
-        # 永遠傳不出去，使用者看到的會是「檢查區塊格式」—— 指向一個根本沒有
-        # 問題的地方。
+        # NO_CASES_WHY 有值時，空的是**已知而且允許**的：Confluence 上那份清單
+        # 還沒寫，上游（_phase_cases() 或 rules_text_from_json()）已經把理由記
+        # 下來了。這裡還拋的話，那個理由永遠傳不出去，使用者看到的會是「檢查
+        # 區塊格式」—— 指向一個根本沒有問題的地方。
         raise ValueError("CASES 裡一個案例都沒解析到，檢查區塊格式")
     return result
 
@@ -1140,7 +1200,13 @@ def rules_text_from_json(data, where, phase=""):
     phase 給 "pre" 或 "post" 時，案例改讀 phase_cases.<phase>，而額外資訊
     **一條都不讀**：那兩頁上沒有「額外資訊」表，額外資訊的規則寫在測項頁上、
     屬於 main。所以這條路上「一條額外資訊都沒有」是正常的，不是收漏了。
+
+    **案例一個都沒有不算錯**（哪一份清單都一樣）：把理由記在 NO_CASES_WHY 上，
+    報告那一筆判定寫 NO_CASES_CASE，額外資訊照問照出。額外資訊才是不能少的 ——
+    一條都沒有就沒有東西可以問了，那時才失敗。
     """
+    global NO_CASES_WHY
+
     if not isinstance(data, dict):
         raise ValueError("%s 的最外層不是物件，而是 %s"
                          % (where, type(data).__name__))
@@ -1156,9 +1222,16 @@ def rules_text_from_json(data, where, phase=""):
                 raise ValueError("%s 的 %s 不是陣列，而是 %s"
                                  % (where, name, type(rows).__name__))
         if not extracts:
-            raise ValueError("%s 裡一條額外資訊都沒有" % where)
+            # 額外資訊是這一支唯一非得有的東西：一條都沒有就沒有要問 AI 的事，
+            # 報告上會只剩「找不到案例清單」一句話。所以這裡才失敗。
+            raise ValueError(
+                "%s 裡一條額外資訊都沒有%s"
+                % (where, "（案例也一個都沒有）" if not cases else ""))
         if not cases:
-            raise ValueError("%s 裡一個案例都沒有" % where)
+            NO_CASES_WHY = (
+                "%s 的 cases 一個案例都沒有 —— 路徑上那幾層頁面都沒有「案例清單」"
+                "那一張表，或是有表但標頭對不上（收集腳本會在那一頁印提醒）"
+                % where)
 
     # 測項說明：只為了印在最後的報告上，不進 prompt、不參與任何判定，所以沒有
     # 就是沒有，不算錯 —— 中間層的頁面本來就不會寫它。
@@ -2003,15 +2076,20 @@ def _example_rows():
 
 
 def _example_json(rows, case_id, evidence):
-    """把範例排成每一筆一行的 JSON —— 縮排版的話，一份範例就幾十行。"""
+    """把範例排成每一筆一行的 JSON —— 縮排版的話，一份範例就幾十行。
+
+    case_id 給 None 表示 verdict 是空陣列（案例清單是空的那一條路）。
+    """
     body = ",\n".join("    " + json.dumps(
         {key: row[key] for key in AI_EXTRACT_KEYS}, ensure_ascii=False)
         for row in rows)
-    verdict = json.dumps({"case_id": case_id, "evidence": evidence},
-                         ensure_ascii=False)
     extracts = ('[\n%s\n  ]' % body) if rows else "[]"
-    return ('{\n  "extracts": %s,\n  "verdict": [\n    %s\n  ]\n}'
-            % (extracts, verdict))
+    if case_id is None:
+        verdict = "[]"
+    else:
+        verdict = '[\n    %s\n  ]' % json.dumps(
+            {"case_id": case_id, "evidence": evidence}, ensure_ascii=False)
+    return '{\n  "extracts": %s,\n  "verdict": %s\n}' % (extracts, verdict)
 
 
 def _example_case_id():
@@ -2038,6 +2116,16 @@ def render_example_cases_only():
     return _example_json([], _example_case_id(), EXAMPLE_EVIDENCE_SECTION)
 
 
+def render_example_extracts_only():
+    """PROMPT_TEMPLATE_EXTRACTS_ONLY 用的範例。
+
+    verdict 是空陣列 —— 範例裡放一筆的話，AI 會照著填一筆回來，然後在
+    _check_verdict_count() 被擋下（這一次一個案例編號都沒定義），變成一次沒有
+    必要的重問。和 render_example_cases_only() 反過來。
+    """
+    return _example_json(_example_rows(), None, "")
+
+
 def _key_doc(schema):
     return "\n".join(
         '   - "%s"（%s）：%s' % (key, label, note)
@@ -2051,11 +2139,16 @@ def build_prompt(log_text, name="", first=0, last=0, whole=False):
     whole＝送進去的是整份 log（不只那一段），那一句規則要換成「判定只能用
     哪幾行」的版本。
 
-    規則集裡一條額外資訊都沒有時（階段頁只有案例清單）換成只做判定的那一份
-    樣板。照原樣送出去的話，「第一件事」會帶著一份空的額外資訊清單和一句
-    「item 只能是這幾個名稱之一：」（後面什麼都沒有），而 AI 面對空清單會自己
-    發明項目名稱 —— 那會在 _check_names_are_defined() 被擋下，變成重問到用完
-    還是失敗，而錯誤訊息講的是「item 不是已定義的項目名稱」，離成因很遠。
+    三份樣板依現行規則集挑：
+
+      兩份清單都有            PROMPT_TEMPLATE（兩件事）
+      一條額外資訊都沒有      PROMPT_TEMPLATE_CASES_ONLY（階段頁只有案例清單）
+      一個案例都沒有          PROMPT_TEMPLATE_EXTRACTS_ONLY（那幾頁還沒寫案例）
+
+    照原樣送出去的話，空的那一半會帶著一份空清單和一句「只能是這幾個之一：」
+    （後面什麼都沒有），而 AI 面對空清單會自己發明一個 —— 那會在
+    _check_names_are_defined()／_check_verdict_count() 被擋下，變成重問到用完
+    還是失敗，而錯誤訊息講的是「item 不是已定義的項目名稱」這種話，離成因很遠。
     """
     unknown_row = {"case_id": UNKNOWN_CASE_ID, "evidence": ""}
 
@@ -2078,6 +2171,20 @@ def build_prompt(log_text, name="", first=0, last=0, whole=False):
     if not EXTRACT_RULES:
         return _fill(PROMPT_TEMPLATE_CASES_ONLY, "PROMPT_TEMPLATE_CASES_ONLY",
                      example=render_example_cases_only(), **common)
+
+    if not CASE_TABLE:
+        return _fill(
+            PROMPT_TEMPLATE_EXTRACTS_ONLY, "PROMPT_TEMPLATE_EXTRACTS_ONLY",
+            cond_default=COND_DEFAULT,
+            cond_missing=COND_MISSING,
+            extract_count=len(AI_EXTRACT_SCHEMA),
+            extract_key_doc=_key_doc(AI_EXTRACT_SCHEMA),
+            item_names="、".join(ITEM_NAMES),
+            missing_rule=MISSING_RULE_ON if REPORT_MISSING else MISSING_RULE_OFF,
+            extracts=render_extracts(),
+            example=render_example_extracts_only(),
+            example_note=EXAMPLE_NOTE % (COND_DEFAULT, COND_DEFAULT),
+            **common)
 
     section_rule = SECTION_RULE_NONE
     if name and first:
@@ -2267,10 +2374,22 @@ def _check_verdict_count(data):
     程式守不了的是「挑得對不對」：好幾個案例都成立時它有沒有照清單順序挑先定義的
     那一個，那是語意，驗不了。
     """
+    rows = data["verdict"]
+
+    if not CASE_TABLE:
+        # 案例清單是空的：prompt 要它 verdict 給 []（判定那一筆由程式填）。
+        # 自己編一個回來就擋下、重問 —— 不擋的話那個編號會在 _fill_case() 裡
+        # 變成 KeyError，而那是個看不出成因的 traceback。
+        if rows:
+            raise ValueError(
+                "這一次沒有案例清單可以對，verdict 應該給空陣列 []，"
+                "但回了 %d 筆（%s）"
+                % (len(rows), "、".join(row["case_id"] for row in rows)))
+        return
+
     if not SINGLE_VERDICT:
         return
 
-    rows = data["verdict"]
     if len(rows) != 1:
         found = "、".join(row["case_id"] for row in rows) or "一筆都沒有"
         raise ValueError(
@@ -2457,27 +2576,33 @@ def render_test_result():
                  end_time=result.get("end_time", ""))
 
 
-def no_cases_data():
-    """案例清單是空的時候，拿來組報告的那一份 data（沒有呼叫 AI）。
+def no_cases_verdict():
+    """案例清單是空的時候，報告上那一筆判定。
 
-    形狀和 AI 回來、parse 過、_fill_case() 填完的那一份一樣，所以
+    形狀和 AI 回來、parse 過、_fill_case() 填完的那一筆一樣，所以
     render_summary() 與 build_report_json() 都不必知道這條路存在。
 
-    extracts 給空的：階段頁上沒有額外資訊規則，而 render_summary() 看
+    額外資訊還有的時候也走這裡：那一次 AI 只回 extracts（prompt 要它 verdict
+    給 []），判定這一筆由程式接上去。
+    """
+    return [{
+        "case_id": NO_CASES_CASE_ID,
+        "case_name": NO_CASES_CASE["case_name"],
+        "root_cause": NO_CASES_CASE["root_cause"],
+        "action": NO_CASES_CASE["action"],
+        # 判定依據留空：沒有案例可以對，就沒有「依據哪一行」這回事。
+        # 編一行 log 進去的話，看報告的人會以為真的判過了。
+        "evidence": "",
+    }]
+
+
+def no_cases_data():
+    """兩份清單都空的時候，拿來組報告的那一份 data（完全沒有呼叫 AI）。
+
+    extracts 給空的：那條路上一條額外資訊規則都沒有，而 render_summary() 看
     EXTRACT_RULES 是空的就整區不出現 —— 和正常判 pre／post 時一樣。
     """
-    return {
-        "extracts": [],
-        "verdict": [{
-            "case_id": NO_CASES_CASE_ID,
-            "case_name": NO_CASES_CASE["case_name"],
-            "root_cause": NO_CASES_CASE["root_cause"],
-            "action": NO_CASES_CASE["action"],
-            # 判定依據留空：沒有案例可以對，就沒有「依據哪一行」這回事。
-            # 編一行 log 進去的話，看報告的人會以為真的判過了。
-            "evidence": "",
-        }],
-    }
+    return {"extracts": [], "verdict": no_cases_verdict()}
 
 
 def render_summary(data, log_name=""):
@@ -2858,9 +2983,13 @@ def main():
     print_sections(doc, section, why)
     print_test_result(doc)
     warn_verdict_mismatch(doc)
-    # 端點／shareCode／prompt 這三行只有真的要問 AI 時才印。案例清單是空的時候
-    # 印了會誤導 —— 看起來像「送出去了」，而其實這條路一個 byte 都不會送。
-    if not NO_CASES_WHY:
+    # 這一次到底會不會問 AI。兩份清單都空的時候才完全不問 —— 只缺案例清單的
+    # 話，額外資訊那一半照問（那正是使用者要的東西）。
+    ask_ai = bool(EXTRACT_RULES or CASE_TABLE)
+
+    # 端點／shareCode／prompt 這三行只有真的要問 AI 時才印。不問的時候印了會
+    # 誤導 —— 看起來像「送出去了」，而其實那條路一個 byte 都不會送。
+    if ask_ai:
         logger.info("端點     : %s" % url)
         logger.info("shareCode: %d 字元" % len(share_code))
         logger.info("prompt   : %d 字元（送進去的是 %s）"
@@ -2886,19 +3015,27 @@ def main():
         logger.info("案例     : 一個都沒有%s" % where_cases)
 
     if NO_CASES_WHY:
-        # 案例清單是空的。不失敗、也不問 AI —— prompt 裡那句話是「只能從案例
-        # 清單裡選」，清單空的就沒有東西可選，問了只會逼它回 UNKNOWN 或自己
-        # 編一個。報告照出，那一筆判定寫明找不到清單，其餘（判定段落、整次的
-        # 判定、執行時間、device／pattern 欄位）都還是真的。
+        # 案例清單是空的。**不失敗** —— 報告照出，那一筆判定寫明找不到清單，
+        # 其餘（額外資訊、判定段落、整次的判定、執行時間、device／pattern 欄位）
+        # 都還是真的。
+        #
+        # 判定那一半不問 AI：prompt 裡那句話是「只能從案例清單裡選」，清單空的
+        # 就沒有東西可選，問了只會逼它回 UNKNOWN 或自己編一個。
         logger.warn("%s", NO_CASES_WHY)
-        logger.warn("沒有案例可以對，所以不呼叫 AI —— 報告上那一筆判定寫「%s」，"
-                    "其餘內容照出。" % NO_CASES_CASE["case_name"])
+        if ask_ai:
+            logger.warn("沒有案例可以對，所以這一次只問額外資訊 —— 報告上那一筆"
+                        "判定寫「%s」。" % NO_CASES_CASE["case_name"])
+        else:
+            logger.warn("沒有案例可以對，所以不呼叫 AI —— 報告上那一筆判定寫"
+                        "「%s」，其餘內容照出。" % NO_CASES_CASE["case_name"])
+
+    if not ask_ai:
         data = no_cases_data()
 
         if args.dry_run:
-            # 沒有 prompt 可印（上面那一份的案例清單是空的，印出來只會誤導），
-            # 所以這條路上 --dry-run 直接把報告印在 stdout。
-            logger.info("--dry-run：沒有案例可以對，本來就不會呼叫 AI。")
+            # 沒有 prompt 可印（兩份清單都空的，印出來只會誤導），所以這條路上
+            # --dry-run 直接把報告印在 stdout。
+            logger.info("--dry-run：兩份清單都是空的，本來就不會呼叫 AI。")
 
     else:
         if args.dry_run:
@@ -2921,6 +3058,12 @@ def main():
         except ai_utils.AiError as exc:
             logger.error("AI 呼叫失敗（%s）：%s" % (getattr(exc, "code", "AI"), exc))
             return 1
+
+        if NO_CASES_WHY:
+            # 這一次送的是只做「第一件事」的那份 prompt，AI 回的 verdict 是空
+            # 陣列（_check_verdict_count() 擋著，不是空的就重問），判定這一筆
+            # 由程式接上去。
+            data["verdict"] = no_cases_verdict()
 
     # 要看原始 JSON 就把這行的註解拿掉。
     # print(json.dumps(data, ensure_ascii=False, indent=2))
