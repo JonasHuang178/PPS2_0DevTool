@@ -2,8 +2,8 @@
 
 讀 log 檔案、把其中的 Pattern / Log / Device / Git 資訊顯示在畫面上。
 
-> **這個功能還沒做完。** Export JSON 與 Export Jira Report 的需求尚未定案，
-> 兩個匯出鈕因此是停用的。
+> **Export Jira Report 還沒做。** 需求尚未定案，那個鈕因此是停用的。
+> Export JSON 已經可以用。
 
 ## 畫面
 
@@ -19,6 +19,18 @@
 的內容**；這個功能沒有「執行」鈕，選取本身就是操作。用鍵盤上下鍵移動選取也一樣。
 
 值比欄位寬時（SHA、Chip ID）游標固定在開頭，完整內容在 tooltip 裡。
+
+## Export JSON
+
+把**清單上全部的** log 解析一遍，寫成一份 JSON。按下去會先跳存檔對話框，
+預設檔名是 `log_info_YYYYMMDD_HHmm.json`、預設目錄是來源路徑。
+
+匯出的是整份清單，不是選取的那一筆 —— 選取決定的是右側顯示哪一份，和匯出
+是兩件事。清單是空的時候這個鈕是停用的。
+
+檔案格式見 [`cli.md`](cli.md) 的 `log_info_export.py` 一節。裡面每一筆都含
+**畫面上看得到的欄位，以及只記錄不顯示的那些**（階段判定、`tool_version`、
+`build_date`、pattern 的 SHA）—— 那些當初就是為了記下來才抓的。
 
 ## log 的版面
 

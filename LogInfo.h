@@ -5,6 +5,7 @@
 
 #include <QList>
 #include <QModelIndex>
+#include <QStringList>
 #include <QObject>
 #include <QString>
 
@@ -105,6 +106,11 @@ private slots:
     void onSourceCurrentChanged(const QModelIndex &current,
                                 const QModelIndex &previous);
 
+    // 按下 Export JSON：問使用者存到哪裡，再把**清單上全部的** log 匯出
+    // 成一份 JSON。匯出的是整份清單而不是選取的那一筆 —— 選取決定的是右側
+    // 顯示哪一份，與匯出是兩件事。
+    void onExportJsonClicked();
+
 private:
     // 清單中的一筆。顯示 name，保存 path ——
     // 完整路徑前綴完全相同又很長，顯示出來只會撐爆清單寬度。
@@ -125,6 +131,13 @@ private:
     void reloadSource();
     void setSourceEntries(const QList<FileEntry> &entries);
     static QList<FileEntry> parseFiles(const QJsonObject &data);
+
+    // 清單上全部的 log 路徑，順序與畫面相同。
+    QStringList logPaths() const;
+
+    // 依現在的清單決定匯出鈕能不能按。清單空的時候按下去只會得到一個錯誤
+    // 訊息框，而那是可以事先避免的。
+    void updateButtonStates();
 
     // 把右側所有顯示欄位清空。載入失敗、來源路徑變更、尚未選到任何一筆時
     // 都走這一條 —— 讓畫面上殘留前一筆的值會被當成這一筆的值讀。

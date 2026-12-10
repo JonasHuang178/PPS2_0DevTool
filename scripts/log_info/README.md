@@ -7,6 +7,7 @@
 | `__init__.py` | 功能名稱與版號、挑選的副檔名 |
 | `log_info_list_source.py` | 列出來源路徑該層的 `.log` |
 | `log_info_parse.py` | 解析一份 log，取出四組資訊 |
+| `log_info_export.py` | 把給定的那幾份 log 全部解析，寫成一份 JSON |
 | `samples/` | 寫死內容的測試用 log（六份，見下表） |
 
 **log 的版面與解析不在這個目錄裡**，在
@@ -59,3 +60,4 @@
 | `v3.1.0` | 2026-12-09 | 支援三種失敗情境：pre 失敗時**沒有 main 這一段**（`skipped_sections`，不再誤報成中斷）、main 失敗、post 失敗（`post.verdict` 由兩個小區域彙總，任一個 Fail 就 Fail）。新增 `sample_pre_fail.log` 與 `sample_post_fail.log` |
 | `v3.2.0` | 2026-12-10 | 畫面上的 Log Info 多三列：Pre / Main / Post Process（`info.stage`）。post 的 FAIL 會附上掛掉的小區域，整段沒跑到顯示 `Not Run`；視窗高度 830 → 920 |
 | `v3.3.0` | 2026-12-10 | 那三列從畫面上移除（視窗高度改回 830）：畫面只留整次執行的 Result。`info.stage` 四個鍵保留，改成只記錄到 JSON |
+| `v3.4.0` | 2026-12-10 | Export JSON：新增 `log_info_export.py`，把清單上全部的 log 匯出成一份 JSON（`EXPORT_SCHEMA_VERSION` 1，路徑相對於 `source_path`）。按鈕接上存檔對話框 |

@@ -221,6 +221,101 @@ SECTIONS = {
 
 ---
 
+## `log_info_export.py`
+
+把清單上的 log 全部解析一遍，寫成一份 JSON。
+
+```
+scripts/log_info/log_info_export.py
+```
+
+| | |
+|---|---|
+| action | `export_json` |
+| 設定鍵 | 無 |
+| 參數 | `out_path`（必填）寫到哪裡；`log_paths` 要匯出的 log 完整路徑清單 |
+
+要匯出哪幾份**由呼叫端給**，這支腳本不自己去掃目錄 —— 畫面上那一份清單才是
+使用者要的那一份。中間重新掃一次的話，檔案在這期間增減，匯出的內容就和他看著
+的畫面不一樣，而他不會知道。
+
+### 跑一次
+
+```bash
+cd scripts
+
+echo '{"request_version":"2.0.0","action":"export_json",
+       "source_path":"log_info/samples","config":{},
+       "params":{"out_path":"/tmp/out.json",
+                 "log_paths":["log_info/samples/sample_pass.log",
+                              "log_info/samples/sample_fail.log"]}}' \
+  | python log_info/log_info_export.py --request-stdin
+```
+
+### 匯出的檔案
+
+```json
+{
+  "schema_version": 1,
+  "exported_at": "2026-12-10T15:10:29+08:00",
+  "tool": {
+    "name": "PPS 2.0 DevTool",
+    "version": "v2.0.0",
+    "feature": "Log Info",
+    "feature_version": "v3.4.0",
+    "parse_schema_version": 17
+  },
+  "source_path": "D:\\PPS2\\logs",
+  "log_count": 6,
+  "logs": [
+    {
+      "file": { "name": "sample_fail.log", "path": "sample_fail.log" },
+      "parsed": true,
+      "found": 25,
+      "info": { "log": {…}, "pattern": {…}, "stage": {…}, "device": {…}, "git_pattern": {…} }
+    }
+  ]
+}
+```
+
+| 鍵 | 用途 |
+|---|---|
+| `schema_version` | **這份匯出檔案**的版號（`log_info.EXPORT_SCHEMA_VERSION`） |
+| `exported_at` | 匯出時間，ISO 8601 帶時區位移 —— 這份檔案會被寄給別人、貼進 Jira，少了位移就看不出差幾個小時 |
+| `tool` | 產生這份檔案的工具與功能版號 |
+| `tool.parse_schema_version` | 每一筆 `info` 的結構版號。與上面的 `schema_version` 是兩回事：那個是「整份檔案長什麼樣」，這個是「每一筆長什麼樣」 |
+| `source_path` | **唯一的絕對路徑**，其餘路徑都相對於它 |
+| `log_count` | `logs` 有幾筆 |
+| `logs[]` | 一份 log 一個元素，順序就是畫面上的順序 |
+| `logs[].file.path` | **相對於 `source_path`**。不在它底下時原樣留絕對路徑（Windows 跨磁碟機沒有相對路徑可言） |
+| `logs[].parsed` | 這一份有沒有解析成功 |
+| `logs[].error` | 只在 `parsed` 為 `false` 時有：`code` 與 `message` |
+| `logs[].found` | 這一份找到幾個值 |
+| `logs[].info` | 與畫面吃的**同一個形狀**（見上面 `info.*` 那幾張表），含只記錄不顯示的欄位 |
+
+三個設計決定：
+
+* **`logs` 是陣列，不是以檔名當鍵的物件。** 檔名會重複（不同目錄的同名 log），
+  當鍵會默默蓋掉其中一份 —— 匯出 6 份得到 5 筆，而檔案裡看不出少了誰。陣列
+  同時保住清單的順序。
+* **解析失敗的 log 仍然留在陣列裡**，`parsed` 為 `false` 並附上原因，`info`
+  是一份空殼。直接跳過的話，「清單 6 份、檔案裡 5 筆」沒有任何地方說得出少的
+  是哪一份；`info` 給空殼而不是省略，讀的人才能無條件走
+  `logs[i].info.device.name`。
+* **路徑用相對的。** log 的絕對路徑裡通常有使用者名稱或磁碟機代號，換一台
+  機器就對不上。一個絕對的錨點（`source_path`）加上相對的其餘部分，整份檔案
+  在別台機器上仍然讀得懂。
+
+### 失敗
+
+| 情況 | `error.code` | 行為 |
+|---|---|---|
+| `log_paths` 是空的 | `EXPORT_NO_LOGS` | 不寫檔。寫一份空的給使用者，他要打開才知道這次白做了 |
+| 寫檔失敗（目錄不存在、沒權限、磁碟滿） | `EXPORT_WRITE_FAILED` | 不寫檔 |
+| 其中幾份 log 解析不出來 | 無 —— 仍然是 `PASS` | 檔案照樣產出，那幾份在裡面且 `parsed` 為 `false`。回 `FAIL` 會讓使用者以為沒有檔案 |
+
+---
+
 ## 用命令列看一份 log 切成什麼樣
 
 ```bash

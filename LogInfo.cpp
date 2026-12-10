@@ -3,6 +3,9 @@
 #include "debug.h"
 #include "pps2_0devtool.h"
 
+#include <QDateTime>
+#include <QDir>
+#include <QFileDialog>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QLineEdit>
@@ -19,6 +22,7 @@ const int kPathRole = Qt::UserRole + 1;
 // 入口腳本依功能分組收在 scripts/<功能>/ 之下。
 const char *kListSourceScript = "scripts/log_info/log_info_list_source.py";
 const char *kParseScript      = "scripts/log_info/log_info_parse.py";
+const char *kExportScript     = "scripts/log_info/log_info_export.py";
 
 // 腳本失敗時給使用者看的原因。腳本連結果 JSON 都沒回傳時 message 會是空的，
 // 那種情況下顯示空字串等於什麼都沒說。
@@ -67,16 +71,19 @@ void LogInfo::attachWidgets(const LogInfoWidgets &widgets)
                 this, SLOT(onSourceCurrentChanged(QModelIndex,QModelIndex)));
     }
 
+    if (m_widgets.exportJsonButton)
+        connect(m_widgets.exportJsonButton, SIGNAL(clicked()),
+                this, SLOT(onExportJsonClicked()));
+
     clearInfoFields();
 
-    // 匯出鈕先停用。
-    //
-    // 功能需求尚未定案，兩個鈕還沒有要呼叫的腳本 —— 可按卻什麼都不發生的
-    // 按鈕比停用的按鈕難查：使用者會以為是匯出失敗，而不是「這一版還沒做」。
-    if (m_widgets.exportJsonButton)
-        m_widgets.exportJsonButton->setEnabled(false);
+    // Jira 報告鈕先停用 —— 需求尚未定案，它還沒有要呼叫的腳本。可按卻什麼
+    // 都不發生的按鈕比停用的按鈕難查：使用者會以為是匯出失敗，而不是
+    // 「這一版還沒做」。
     if (m_widgets.exportJiraReportButton)
         m_widgets.exportJiraReportButton->setEnabled(false);
+
+    updateButtonStates();
 }
 
 void LogInfo::enterFunction()
@@ -238,6 +245,73 @@ void LogInfo::applyInfo(const QJsonObject &info)
     }
 }
 
+void LogInfo::onExportJsonClicked()
+{
+    const QStringList paths = logPaths();
+    if (paths.isEmpty())
+        return;     // 鈕本來就該是停用的，這是第二道保險
+
+    // 預設檔名帶時間戳。同一個來源路徑匯出兩次是常態（跑完一輪再跑一輪），
+    // 固定檔名會讓第二次悄悄覆蓋第一次，而使用者按下「存檔」時不會多想。
+    const QString suggested =
+            QString("log_info_%1.json")
+            .arg(QDateTime::currentDateTime().toString("yyyyMMdd_HHmm"));
+
+    // 預設目錄用來源路徑，但使用者可以改。log 常放在唯讀或共用的網路磁碟
+    // 上，寫不進去 —— 所以是「預設」而不是「固定」。
+    const QString suggestedPath =
+            QDir(m_shell->getUI_sourcePathLineEditText()).filePath(suggested);
+
+    const QString outPath = QFileDialog::getSaveFileName(
+                Q_NULLPTR, QString("匯出 Log Info JSON"),
+                suggestedPath, QString("JSON (*.json)"));
+    if (outPath.isEmpty())
+        return;     // 使用者取消
+
+    QTDebug(QString("[%1] 匯出 %2 份 log → %3")
+            .arg(functionName()).arg(paths.size()).arg(outPath));
+
+    QJsonArray logPathArray;
+    for (int i = 0; i < paths.size(); ++i)
+        logPathArray.append(paths.at(i));
+
+    QJsonObject params;
+    params.insert(QString("out_path"), QDir::toNativeSeparators(outPath));
+    params.insert(QString("log_paths"), logPathArray);
+
+    m_shell->runFunctionScript(
+                functionName(), QString(kExportScript),
+                QString("export_json"), params,
+                [this](const PythonRunner::PythonRunnerResult &result) {
+        if (!result.success) {
+            m_shell->showUI_ErrorMessageBox(
+                        QString("匯出 JSON 失敗：%1").arg(failureReason(result)));
+            return;
+        }
+
+        // 成功時也跳訊息框：匯出的檔案不在畫面上，沒有任何視覺變化可以
+        // 告訴使用者「好了、在這裡」。訊息裡帶路徑，他才知道去哪裡找。
+        m_shell->showUI_InfoMessageBox(
+                    QString("%1\n\n%2")
+                    .arg(result.message,
+                         result.data.value(QString("out_path")).toString()));
+    });
+}
+
+QStringList LogInfo::logPaths() const
+{
+    QStringList paths;
+    for (int row = 0; row < m_sourceModel->rowCount(); ++row)
+        paths.append(m_sourceModel->item(row)->data(kPathRole).toString());
+    return paths;
+}
+
+void LogInfo::updateButtonStates()
+{
+    if (m_widgets.exportJsonButton)
+        m_widgets.exportJsonButton->setEnabled(m_sourceModel->rowCount() > 0);
+}
+
 QList<LogInfo::FileEntry> LogInfo::parseFiles(const QJsonObject &data)
 {
     QList<FileEntry> entries;
@@ -272,6 +346,10 @@ void LogInfo::setSourceEntries(const QList<FileEntry> &entries)
         item->setToolTip(entries.at(i).path);
         m_sourceModel->appendRow(item);
     }
+
+    // 清單換了，能不能匯出就跟著換。寫在這裡而不是在每一個呼叫端：清單
+    // 只在這一個函式裡變動，放在這裡就不會有「某一條路徑忘了更新」。
+    updateButtonStates();
 }
 
 void LogInfo::clearInfoFields()

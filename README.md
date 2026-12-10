@@ -131,6 +131,7 @@ PPS2_0DevTool/
 │   │   ├── README.md         FEATURE_VERSION 的變更記錄
 │   │   ├── log_info_list_source.py              取得來源清單
 │   │   ├── log_info_parse.py                    解析一份 log
+│   │   ├── log_info_export.py                   清單上的 log 全部匯出成一份 JSON
 │   │   └── samples/          寫死內容的測試用 log（**暫定版面**）
 │   │       ├── sample_pass.log
 │   │       └── sample_fail.log
