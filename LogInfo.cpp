@@ -197,6 +197,7 @@ void LogInfo::applyInfo(const QJsonObject &info)
     const QJsonObject pattern      = info.value(QString("pattern")).toObject();
     const QJsonObject log          = info.value(QString("log")).toObject();
     const QJsonObject device       = info.value(QString("device")).toObject();
+    const QJsonObject stage        = info.value(QString("stage")).toObject();
     const QJsonObject gitPattern   = info.value(QString("git_pattern")).toObject();
 
     struct Pair
@@ -211,6 +212,9 @@ void LogInfo::applyInfo(const QJsonObject &info)
         { &pattern,    "version",       m_widgets.patternVersionEdit },
         { &log,        "execute_time",  m_widgets.logExecuteTimeEdit },
         { &log,        "result",        m_widgets.logResultEdit },
+        { &stage,      "pre",           m_widgets.stagePreEdit },
+        { &stage,      "main",          m_widgets.stageMainEdit },
+        { &stage,      "post",          m_widgets.stagePostEdit },
         { &device,     "name",          m_widgets.deviceNameEdit },
         { &device,     "capacity",      m_widgets.deviceCapacityEdit },
         { &device,     "version",       m_widgets.deviceVersionEdit },
@@ -281,6 +285,9 @@ void LogInfo::clearInfoFields()
         m_widgets.patternVersionEdit,
         m_widgets.logExecuteTimeEdit,
         m_widgets.logResultEdit,
+        m_widgets.stagePreEdit,
+        m_widgets.stageMainEdit,
+        m_widgets.stagePostEdit,
         m_widgets.deviceNameEdit,
         m_widgets.deviceCapacityEdit,
         m_widgets.deviceVersionEdit,

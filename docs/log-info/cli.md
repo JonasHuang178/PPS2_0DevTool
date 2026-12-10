@@ -162,6 +162,7 @@ log 上出現。
 | 14 | 結果區塊改成以判定那一行為錨點（不再數分隔線）；取值範圍改成 `post` 到檔案結尾 |
 | 15 | **重新定義五段的邊界**（改用 `----> Start Test....` 等階段標記，分隔線不再是邊界）；加上階段判定 `verdict`、`post.regions`（四個小區域）與 `gaps` |
 | 16 | `post` 也有 `verdict`（由兩個小區域彙總）；加上 `skipped_sections`（整段沒跑到的區段），`truncated_at` 不再把它們誤報成中斷 |
+| 17 | `info` 加上 `stage` 群組（畫面上的 Pre / Main / Post Process 三欄與只記錄的 `failed`） |
 
 **找到 0 個欄位是 `PASS` 而不是 `FAIL`** —— 那代表「這份 log 不是這個版面」，
 而腳本分不出它與「這份 log 壞了」的差別。回 FAIL 會讓使用者在前者看到一個
@@ -805,6 +806,29 @@ Time : 2026/12/03 17:34:07 -> 2026/12/03 18:30:00
 |---|---|---|
 | `result` | ✅ Result | 整次執行的判定，來自 `test_result.verdict` |
 | `execute_time` | ✅ Execute Time | **執行時長**（`00:01:45`），不是開始的時間點。來自 `test_result.duration` |
+
+#### `info.stage`（Log Info 群組的後三列）
+
+| 鍵 | 畫面 | 用途 |
+|---|---|---|
+| `pre` | ✅ Pre Process | `PASS` / `FAIL` / `Not Run` / 空字串 |
+| `main` | ✅ Main Process | 同上 |
+| `post` | ✅ Post Process | 同上，`FAIL` 會附上掛掉的小區域：`FAIL (Create Server Result)` |
+| `failed` | ❌ 只記錄 | **最早**失敗的那一階段的顯示名稱（`Main Process`）。都沒失敗就是空字串 |
+
+這四個值是**顯示用的文字**，在 Python 決定（Qt 只做 GUI）。要比對的程式讀
+`sections.<段>.verdict`，那裡是原樣的 `PASS` / `FAIL`。
+
+三種狀態刻意分得開：
+
+| 畫面上看到 | 意思 |
+|---|---|
+| `PASS` / `FAIL` | 這一段跑完了，判定是這個 |
+| `Not Run` | **整段沒跑到**（pre 判定 FAIL 時的 main）。這是正常的執行結果 |
+| 空白 | log 斷在這一段，或這個版面沒有這個標記 —— 和其他欄位「沒有就空白」一致 |
+
+`Not Run` 不用空白表示，因為空白會把「沒跑到」和「抓不到判定」混成同一個
+樣子，而前者是 log 正確的樣子、後者是解析出問題。
 
 #### `info.pattern`（Pattern Info 群組）
 

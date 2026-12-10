@@ -57,3 +57,4 @@
 | `v2.14.0` | 2026-12-09 | 結果區塊改以判定那一行為錨點（`post` 之後最後一對分隔線，中間可夾 Dump register / Local log 等區塊）；取值範圍改成 `post` 到檔案結尾 |
 | `v3.0.0` | 2026-12-09 | **重新定義五段的邊界**：改用 `----> Start Test....` / `----> Run Pattern....` / `----> Exit Test....` 等階段標記，分隔線不再是邊界。新增階段判定 `verdict`、`post` 的四個小區域（`regions`）與 `gaps`；新增 `sample_partial.log` |
 | `v3.1.0` | 2026-12-09 | 支援三種失敗情境：pre 失敗時**沒有 main 這一段**（`skipped_sections`，不再誤報成中斷）、main 失敗、post 失敗（`post.verdict` 由兩個小區域彙總，任一個 Fail 就 Fail）。新增 `sample_pre_fail.log` 與 `sample_post_fail.log` |
+| `v3.2.0` | 2026-12-10 | 畫面上的 Log Info 多三列：Pre / Main / Post Process（`info.stage`）。post 的 FAIL 會附上掛掉的小區域，整段沒跑到顯示 `Not Run`；視窗高度 830 → 920 |

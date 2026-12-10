@@ -82,7 +82,8 @@ __all__ = ["SCHEMA_VERSION", "SECTION_ORDER", "SECTIONS", "FIELD_PATHS",
            "Section", "split_sections", "parse_entry",
            "find_result_block", "parse_test_result", "empty_test_result",
            "empty_info", "parse_fields", "parse_text", "parse_file",
-           "section_gaps", "skipped_sections", "truncated_at", "post_verdict"]
+           "section_gaps", "skipped_sections", "truncated_at", "post_verdict",
+           "stage_fields"]
 
 # 輸出結構的版號。欄位增刪或改名時累加。
 #
@@ -92,7 +93,7 @@ __all__ = ["SCHEMA_VERSION", "SECTION_ORDER", "SECTIONS", "FIELD_PATHS",
 #   1  只有 info（鍵 : 值 的扁平結果）
 #   2  加上 sections（五段切割）與 truncated_at
 #   3  加上 test_result（post 末尾結果區塊的判定與執行時間）
-SCHEMA_VERSION = 16
+SCHEMA_VERSION = 17
 
 
 # ---------------------------------------------------------------------------
@@ -1206,6 +1207,93 @@ def pattern_fields_from_result(result):
     return fields, found
 
 
+# ---------------------------------------------------------------------------
+# 階段判定 → 畫面上的 Stage 三欄
+# ---------------------------------------------------------------------------
+#
+# 畫面上顯示的是**文字**，而文字在這裡決定，不在 Qt 裡：Qt 只做 GUI 是本專案
+# 的頂層原則。`sections` 裡的 PASS / FAIL 仍然是原樣的機器值，兩者各有用途 ——
+# 要比對的程式讀 sections，要顯示的讀這裡。
+
+# 畫面上的三個階段 → sections 裡的區段名稱。
+STAGE_FIELDS = (
+    ("pre",  "pre",  "Pre Process"),
+    ("main", "main", "Main Process"),
+    ("post", "post", "Post Process"),
+)
+
+# 整段沒跑到時顯示這個，而不是留空白。
+#
+# 「沒跑到」與「抓不到判定」是兩件不同的事，而留空白會把它們混成同一個樣子：
+# pre 失敗的 log 本來就不會有 main，那是正常的執行結果，不是解析失敗。
+STAGE_NOT_RUN = "Not Run"
+
+# post 判定 FAIL 時，順手指出是哪一個小區域掛的 —— 「post 失敗」這句話本身
+# 不夠用，使用者接下來就是要問「是 Exit Test 還是 Create Server Result」。
+POST_FAIL_LABELS = (
+    ("exit_test",            "Exit Test"),
+    ("create_server_result", "Create Server Result"),
+)
+
+
+def stage_fields(sections):
+    """把各段的階段判定轉成 info["stage"]，回傳 (欄位, 找到的數量)。
+
+    四個鍵：`pre` / `main` / `post` 是顯示用的文字，`failed` 是第一個判定
+    FAIL 的階段（沒有就是空字串，只記錄不顯示）。
+
+    三種狀態分得開：
+
+      有判定      "PASS" / "FAIL"（post 的 FAIL 會附上掛掉的小區域）
+      整段沒跑到  "Not Run"
+      其餘        空字串 —— log 斷在這一段，或這個版面沒有這個標記
+    """
+    skipped = set(skipped_sections(sections))
+    fields = {}
+    found = 0
+
+    for field, name, _label in STAGE_FIELDS:
+        section = sections.get(name)
+        verdict = section.verdict if section is not None else ""
+
+        if verdict == "FAIL" and name == "post":
+            text = "FAIL (%s)" % _post_fail_detail(section)
+        elif verdict:
+            text = verdict
+        elif name in skipped:
+            text = STAGE_NOT_RUN
+        else:
+            text = ""
+
+        fields[field] = text
+        if text:
+            found += 1
+
+    # 第一個 FAIL 的階段。順序走 STAGE_FIELDS，所以拿到的是**最早**失敗的
+    # 那一個 —— 後面的階段可能因為它而連帶失敗。
+    fields["failed"] = ""
+    for field, name, label in STAGE_FIELDS:
+        section = sections.get(name)
+        if section is not None and section.verdict == "FAIL":
+            fields["failed"] = label
+            found += 1
+            break
+
+    return fields, found
+
+
+def _post_fail_detail(post):
+    """post 判定 FAIL 時，回傳掛掉的那一個小區域的顯示名稱。"""
+    regions = getattr(post, "regions", None) or {}
+    for name, label in POST_FAIL_LABELS:
+        region = regions.get(name)
+        if region is not None and region.verdict == "FAIL":
+            return label
+    # 彙總出 FAIL 卻找不到是哪一個：理論上不會發生（FAIL 只能由小區域來），
+    # 但寧可顯示一個誠實的問號，也不要顯示一個空括號讓人以為是漏字。
+    return "?"
+
+
 def log_fields_from_result(result):
     """把 test_result 的判定與時長轉成 info["log"]，回傳 (欄位, 找到的數量)。
 
@@ -1331,6 +1419,12 @@ def FIELD_PATHS():
     for field in ("author", "version", "sha"):
         seen.add(("pattern", field))
         paths.append(("pattern", field))
+    # Stage 三欄與 failed 由各段的階段判定推導，也不在任何一張表裡。
+    for field, _name, _label in STAGE_FIELDS:
+        seen.add(("stage", field))
+        paths.append(("stage", field))
+    seen.add(("stage", "failed"))
+    paths.append(("stage", "failed"))
     # 兩張表都走：device 已經在 FIELD_RULES，其餘欄位還在 SECTIONS。
     for section_name, group, field, _matcher in FIELD_RULES:
         if (group, field) not in seen:
@@ -1449,6 +1543,10 @@ def parse_text(text, path="", include_lines=False):
     author_fields, author_found = parse_pattern_author(sections, test_result)
     info.setdefault("pattern", {}).update(author_fields)
     found += author_found
+
+    stage, stage_found = stage_fields(sections)
+    info.setdefault("stage", {}).update(stage)
+    found += stage_found
 
     return {
         "schema_version": SCHEMA_VERSION,
