@@ -253,12 +253,12 @@ python tools/build_single_file.py
 
 ```
   collect_rules_from_confluence   1903 行  tools/collect_rules_from_confluence.py
-  analyze_log                     3007 行  tools/analyze_log.py
+  analyze_log                     2952 行  tools/analyze_log.py
   format_report_note               453 行  tools/format_report_note.py
   run_all                          506 行  tools/run_all.py
 
 寫出 : /…/tools/add_note.py
-共   : 6188 行、203908 字元（4 支來源 5869 行）
+共   : 6133 行、201711 字元（4 支來源 5814 行）
 ```
 
 `add_note.py` 就是要上傳的那一個檔案。命令列和 `run_all.py` 一模一樣：
@@ -1284,9 +1284,9 @@ log 分析結果（sample_fail.log）
 * **不失敗退出。** 判定段落、整次的判定、執行時間、device／pattern 那十幾格
   欄位都還是有用的，而使用者要的常常正是那些。為了缺一份清單把它們全部丟掉
   不划算。
-* **不退回內建規則**（和 `main` 不一樣，見第 6 節）：內建的那一份是 `main` 的
-  案例，拿去判 `pre` 會得到一個**看起來完全正常**的錯答案 —— 案例編號是真的、
-  句子是真的，只是那一份清單根本不是在講這個階段。
+* **不拿別的清單頂上去。** 三份清單一對一，`main` 的案例不會被拿去判 `pre`
+  —— 那樣會得到一個**看起來完全正常**的錯答案：案例編號是真的、句子是真的，
+  只是那一份清單根本不是在講這個階段。腳本裡也沒有內建的可以頂（見第 6 節）。
 
 #### 真的壞掉的時候才失敗
 
@@ -1618,25 +1618,43 @@ python tools/analyze_log.py --log-json log.json
 
 這條路徑上**舊的 `rules.json` 不會被動到**，所以上一次收下來的規則還在。
 
-### 讀不到 rules.json 會退回內建規則
+### 讀不到 rules.json 就直接失敗
 
-退回 `analyze_log.py` 裡的 `FALLBACK_EXTRACTS`／`FALLBACK_CASES`，
-但會大聲標明：
+**腳本裡沒有任何一條額外資訊、也沒有任何一個案例。** 判斷依據只有一個來源：
+Confluence。所以讀不到規則 JSON（不存在、壞掉、裡面一條規則都沒有）的時候不分
+析，直接失敗：
 
 ```
-⚠️ 使用內建規則，不是 Confluence 的那一份 —— 讀不到 .../tools/rules.json
-⚠️ 分析結果可能和 Confluence 上現在寫的不一樣。
+規則載入失敗：讀不到 .../tools/rules.json（No such file or directory）
+（額外資訊與案例只能來自 Confluence，這個腳本裡沒有可以頂上去的 —— 先用 --paths 收一份，
+或把 RULES_JSON 指到已經收好的那一份）
 ```
 
-而且 summary 裡有一行 `規則來源`，所以拿到結果的人也看得到用了哪一份。
+判 `pre`／`post` 的時候訊息會多講一句是哪一頁：
 
-> 真正要防的是「悄悄用了舊規則」，所以標明就夠了 —— 這支工具的使用者是測試人員，
-> 分析整個停擺的成本比用到舊規則高。
+```
+規則載入失敗：讀不到 .../tools/rules.json（No such file or directory）
+（判定的是 pre 段，而那一段的案例清單只能來自 Confluence 上的「Pre-process」那一頁）
+```
+
+> 以前讀不到會退回 `analyze_log.py` 裡的一份內建規則，大聲標明之後照跑。那一份
+> 已經整個拿掉了，連設定開關（`ON_MISSING_RULES`）一起。
 >
-> 要改成直接失敗就把 `ON_MISSING_RULES` 設成 `"fail"`。
+> 理由是那條路生出來的是**看起來完全正常的錯答案**：報告照排、欄位照填、判定也
+> 有，只有判斷依據是別人的，而報告上唯一的線索是一行「規則來源」。缺規則該停下
+> 來，不該出一份。
+>
+> summary 裡那一行 `規則來源` 留著 —— 現在它永遠是一個檔案路徑。
+>
+> 唯一的例外是 `--demo`：那是**收集腳本**裡的一棵假頁面樹，給「不連線也要確認
+> 解析對不對」用的（見第 5 節）。它要自己加旗標才會走到，而且第一行會印
+> 「來源 : 內建假樹（沒有連線）」。分析腳本這一邊一條規則都沒有。
 
-> **判 `pre`／`post` 的時候沒有這條退路**，直接失敗（見 4.6）。內建的那一份是
-> `main` 的案例，拿去判 `pre` 會得到一個看起來完全正常的錯答案。
+> 三份清單之間也**不互相頂替**：判 `pre` 讀不到 Pre-process 那一頁的清單就失敗，
+> 不會拿 `main` 的案例去判 `pre`（見 4.6）。
+>
+> 那一頁有、但案例是空的（還沒寫）**不算錯誤** —— 報告照出，只有那一筆判定寫
+> 「找不到案例清單」。
 
 ---
 
