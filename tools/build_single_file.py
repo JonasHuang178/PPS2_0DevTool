@@ -96,6 +96,11 @@ SETTINGS = (
      "頁面階層第二層的頁面名稱（固定不變的那一層）", True),
     ("PATH_LEVEL_1_WHEN_MISSING", "run_all",
      "log 裡沒有 APP Release Version 時，第一層用這個字串", True),
+    ("TITLE_FORMAT", "collect_rules_from_confluence",
+     "路徑的某一層在頁面上叫什麼標題。{name}＝這一層的名字、{path}＝整條串起來"
+     "（同一個空間要擺好幾個產品時用它）", True),
+    ("TITLE_JOIN", "collect_rules_from_confluence",
+     "{path} 用什麼把各層串起來", True),
     ("CONFLUENCE_URL", "collect_rules_from_confluence",
      "Confluence 站台根網址，例如 https://wiki.example.com"),
     ("CONFLUENCE_TOKEN", "collect_rules_from_confluence",

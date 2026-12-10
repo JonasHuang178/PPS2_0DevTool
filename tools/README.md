@@ -235,13 +235,13 @@ python tools/build_single_file.py
 ```
 
 ```
-  collect_rules_from_confluence   1801 行  tools/collect_rules_from_confluence.py
+  collect_rules_from_confluence   1870 行  tools/collect_rules_from_confluence.py
   analyze_log                     2942 行  tools/analyze_log.py
   format_report_note               453 行  tools/format_report_note.py
   run_all                          499 行  tools/run_all.py
 
 寫出 : /…/tools/add_note.py
-共   : 5998 行、196922 字元（4 支來源 5695 行）
+共   : 6075 行、199398 字元（4 支來源 5764 行）
 ```
 
 `add_note.py` 就是要上傳的那一個檔案。命令列和 `run_all.py` 一模一樣：
@@ -310,7 +310,8 @@ sys.modules["format_report_note"]
 
 | | |
 |---|---|
-| 要填的設定 | 單一檔**最上面**那個設定區：`UTILS_PATH`、`PATH_LEVEL_2`、`PATH_LEVEL_1_WHEN_MISSING`、`CONFLUENCE_URL`、`CONFLUENCE_TOKEN`、`ROOT_PAGE`、`SPACE_KEY`、`AI_CONNECTION`、`AI_API_KEY`。空字串＝不覆寫 |
+| 要填的設定 | 單一檔**最上面**那個設定區：`UTILS_PATH`、`PATH_LEVEL_2`、`PATH_LEVEL_1_WHEN_MISSING`、`TITLE_FORMAT`、
+`TITLE_JOIN`、`CONFLUENCE_URL`、`CONFLUENCE_TOKEN`、`ROOT_PAGE`、`SPACE_KEY`、`AI_CONNECTION`、`AI_API_KEY`。空字串＝不覆寫 |
 | 那兩個路徑設定 | 最上面直接寫著**現在的值**（`PATH_LEVEL_2 = "valition"`），不是空字串 —— 那是常要改的東西，寫空的話得翻到五千行下面才知道預設是什麼。值是打包時從來源讀的，不會有第二份會過期的複本 |
 | 其餘幾十個設定 | 在內嵌的原始碼裡，各支的設定區照原樣存在。要改那些就改來源再重新打包 |
 | 產出位置 | 預設和單一檔同一個資料夾（`rules.json`、`report.json`、`note.txt`）。唯讀的話用 `--out-dir` |
@@ -635,6 +636,65 @@ v2.0
 
 **路徑上每一頁都收，深的覆蓋淺的。** 覆蓋時位置不動 —— 案例的順序就是優先順序，
 一覆蓋就跳到最後的話，優先順序會跟著變。沒有表格的頁面（純分類頁）自動跳過。
+
+---
+
+### 同一個空間要擺好幾個產品：`TITLE_FORMAT`
+
+Confluence 的頁面標題在**整個空間**裡不能重複 —— 不是兄弟之間，是整個空間。所以
+同一個空間裡擺兩個產品、而兩邊都有一頁叫 `develop` 的時候，第二頁建不起來。
+**在上面多加一層產品頁解決不了**，父頁面不參與唯一性。
+
+`TITLE_FORMAT` 說「路徑的第 n 層，那一頁的標題怎麼組」：
+
+| 設定 | 第 1、2、3 層的標題長什麼樣 |
+|---|---|
+| `"{name}"`（預設） | `valition`、`develop`、`E27T` |
+| `"{path}"` | `valition`、`valition - develop`、`valition - develop - E27T` |
+
+串接用的字串是 `TITLE_JOIN`（預設 `" - "`）。
+
+**只帶一段前綴不夠。** 同一個產品底下 `develop` 和 `v1.0` 各有一頁 `E27T`，
+前綴法兩邊都組出 `valition-E27T`，照樣撞 —— 名字會在同一個深度、不同的父頁
+底下重複出現。實測同一棵樹的 9 頁：
+
+| | 空間裡重複的標題 |
+|---|---|
+| `"{name}"` | 3 個（也就是現在的問題） |
+| `"{top}-{name}"` | 3 個 |
+| `"{path}"` | **0 個** |
+
+**只影響「去哪一頁找」。** 路徑本身、`PATH_DEPTH`、覆蓋規則（誰的路徑是誰的
+前綴）、訊息裡印的路徑，用的都還是路徑上那些名字：
+
+```bash
+python tools/collect_rules_from_confluence.py "v1.0, ssd, feat, p1"
+```
+
+```
+路徑     : v1.0 / ssd / feat / p1          ← 路徑沒變
+  v1.0 / ssd / v1.0 - ssd - Pre-process   額外資訊 0、案例 2、pre 階段
+```
+
+走不到的時候會把它**找的那個標題**印出來，和那是第幾層：
+
+```
+路徑 valition / nope / E27T / x 走不下去：「valition」底下沒有「valition - nope」（第 2 層 nope）。那一層有：valition - develop、valition - v1.0
+```
+
+階段頁（`Pre-process` / `Post-process`）和路徑上那幾頁住在同一個空間，一樣會撞
+名，所以它們的標題也要帶上下文（`v1.0 - ssd - Pre-process`）。認那兩頁的時候是
+**認結尾** —— 它們不在路徑上，沒有層數可以算。所以 `TITLE_FORMAT` 組出來的標題
+一定要以**這一層自己的名字**收尾。
+
+`--demo` 的假樹會跟著 `TITLE_FORMAT` 改名，所以不連線也驗得到這個設定。
+
+> **複製一棵樹來開新產品，要先確認你的 Confluence 能不能改標題的「中間那一段」。**
+> 原生的複製對話框只給前綴（Start titles with），`valition - develop` 複製出來
+> 會變成 `B - valition - develop`，不是 `B - develop`。整條取代（search／replace）
+> 在 Cloud 的 `pagehierarchy/copy` API 上有，Data Center 上那支是未公開 API
+> （有人回 404、有人說可用），第三方的 Copy Page Tree 有這個選項。先在你們的
+> 站台上試一頁，再決定要不要靠複製。
 
 ---
 

@@ -194,6 +194,33 @@ PAGE = "123456"
 # 路徑的分隔符號。"v1.0, ssd, feat, p1" 就是靠它切的。
 PATH_SEPARATOR = ","
 
+# 路徑上的某一層，在 Confluence 上的**頁面標題**長什麼樣。
+#
+# Confluence 的標題在**整個空間**裡不能重複 —— 不是兄弟之間，是整個空間。所以
+# 同一個空間裡要擺好幾個產品、而每個產品底下都有一頁叫 develop 的時候，那幾頁
+# 的標題就得自己帶上下文。這個格式說「路徑的第 n 層，那一頁的標題怎麼組」：
+#
+#   "{name}"        這一層自己的名字。預設 —— 標題和路徑上寫的一模一樣
+#   "{path}"        第一層到這一層，用 TITLE_JOIN 串起來：
+#                   valition、valition - develop、valition - develop - E27T
+#
+# **只帶一段前綴（"{top}-{name}"）不夠**：同一個產品底下 develop 和 v1.0 各有
+# 一頁 E27T，兩邊組出來都是 valition-E27T，照樣撞。要唯一就得整條帶上
+# （"{path}"）—— 名字會在同一個深度、不同的父頁底下重複出現，而撞名看的是
+# 整個空間。
+#
+# 只影響「去哪一頁找」。路徑本身、覆蓋規則（誰的路徑是誰的前綴）、訊息裡印的
+# 路徑，用的都還是路徑上那些名字 —— 標題怎麼擺是 Confluence 的限制，不是規則
+# 的一部分，混在一起的話「規則屬於哪一層」會跟著頁面改名而變。
+#
+# 組出來的標題要以**這一層的名字**收尾（上面三種都是）。階段頁（PHASE_PAGES）
+# 和路徑上的頁面住在同一個空間，一樣會撞名，所以它們的標題也得帶上下文，而
+# 認那幾頁的時候是認結尾 —— 它們不在路徑上，沒有層數可以算。
+TITLE_FORMAT = "{name}"
+
+# {path} 用什麼把各層串起來。
+TITLE_JOIN = " - "
+
 # 從起點往下最多走幾層。起點自己不算，所以 1 = 起點 + 它的直接子頁。
 # None = 不限層數（實際上用一個大數字當保險，免得資料有環時無止境地走）。
 SUBTREE_LEVELS = None
@@ -866,13 +893,29 @@ def phase_of(title):
     if not name:
         return ""
     for page_title, phase in PHASE_PAGES.items():
-        if page_title.strip().casefold() == name:
+        wanted = page_title.strip().casefold()
+        if name == wanted:
+            return phase
+        # TITLE_FORMAT 帶了上下文的時候，階段頁的標題也帶（它和路徑上那幾頁
+        # 住在同一個空間，一樣不能重複）。三種格式組出來都以這一層的名字收尾，
+        # 所以認結尾就夠 —— 而且這裡本來就沒有祖先鏈可用：take() 看到的是
+        # 「某一頁」，--page 看到的是單獨一頁。
+        if TITLE_FORMAT != "{name}" and name.endswith(wanted):
             return phase
     return ""
 
 
 class PathNotFound(Exception):
     """有路徑走不到，而且 STRICT_PATHS 開著 —— 整個收集作廢。"""
+
+
+def page_title_of(path, depth):
+    """路徑的第 depth 層（1 起算）在頁面上叫什麼標題。見 TITLE_FORMAT。"""
+    names = list(path[:depth])
+    if not names:
+        return ""
+    return TITLE_FORMAT.format(name=names[-1], top=names[0],
+                               path=TITLE_JOIN.join(names))
 
 
 def parse_path(text):
@@ -1044,24 +1087,26 @@ def walk_path(pages, path, problems):
             return None, None
         return [node], [None]
 
-    node = pages.top(path[0])
+    node = pages.top(page_title_of(path, 1))
     if node is None:
         problems.append("找不到第一層「%s」—— %s"
-                        % (path[0],
+                        % (page_title_of(path, 1),
                            "請確認它在 ROOT_PAGE 底下" if ROOT_PAGE
                            else "請確認它在空間 %s 裡" % SPACE_KEY))
         return None, None
 
     chain = [node]
     kids = []
-    for title in path[1:]:
+    for depth, title in enumerate(path[1:], start=2):
         children = pages.children(node["id"])
         kids.append(children)
-        found = _match_title(children, title)
+        wanted = page_title_of(path, depth)
+        found = _match_title(children, wanted)
         if found is None:
             problems.append(
-                "路徑 %s 走不下去：「%s」底下沒有「%s」。那一層有：%s"
-                % (" / ".join(path), node.get("title"), title,
+                "路徑 %s 走不下去：「%s」底下沒有「%s」%s。那一層有：%s"
+                % (" / ".join(path), node.get("title"), wanted,
+                   "" if wanted == title else "（第 %d 層 %s）" % (depth, title),
                    "、".join(one.get("title") or "?" for one in children)
                    or "（一頁都沒有）"))
             return None, None
@@ -1466,6 +1511,28 @@ FAKE_TREE = {
 _FAKE_ROOT = "0"
 
 
+def _retitled(tree):
+    """假樹的標題照 TITLE_FORMAT 重新命名一遍。
+
+    假樹裡寫的是「每一層自己的名字」（v1.0、ssd…），也就是 TITLE_FORMAT 預設
+    的那一種。換成帶上下文的格式時，真的 Confluence 上那些頁面是會改名的，假樹
+    不跟著改的話 --demo 會在第一層就走不到 —— 而那看起來像設定寫錯，不像
+    「假樹沒跟上」。
+    """
+    out = {}
+    for page_id, row in tree.items():
+        names = []
+        node = page_id
+        while node != _FAKE_ROOT and node in tree:
+            names.insert(0, tree[node]["title"])
+            node = tree[node]["parent"]
+        new = dict(row)
+        if names:
+            new["title"] = page_title_of(names, len(names))
+        out[page_id] = new
+    return out
+
+
 class FakePages(object):
     """--demo 用的：介面和 ConfluencePages 一樣，但不連線。
 
@@ -1475,6 +1542,8 @@ class FakePages(object):
 
     def __init__(self, tree=None):
         self._tree = tree if tree is not None else FAKE_TREE
+        if TITLE_FORMAT != "{name}":
+            self._tree = _retitled(self._tree)
 
     def _page(self, page_id):
         row = self._tree[page_id]
