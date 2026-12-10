@@ -33,7 +33,6 @@ Confluence 上第三層以下的頁面不存在是另一回事，那由收集腳
 
     python tools/run_all.py mylog.log
     python tools/run_all.py mylog.log --out-dir ./out
-    python tools/run_all.py mylog.log --demo          # 不連線，用內建的假頁面
     python tools/run_all.py mylog.log --skip-collect  # 用現成的 rules.json
     python tools/run_all.py mylog.log --phase pre     # 指定判哪一段
     python tools/run_all.py mylog.log --path "v1.0, ssd, feat, p1"
@@ -323,14 +322,14 @@ def run_step(index, total, title, argv, ok_codes, warn_codes):
 def _produced(path, what):
     """那一步說它成功了，確認檔案真的在。
 
-    這一關擋的是「回 0 但沒寫出檔案」：那三支寫檔失敗時有幾條路是印一行警告、
-    照樣回 0（報告已經印在畫面上了，對它們來說不算失敗）。沒有這一關的話，
-    下一步會去讀一個不存在的檔，而錯誤訊息會變成「找不到 report.json」，
-    離成因兩步遠。
+    這一關擋的是「沒判失敗但沒寫出檔案」：那三支寫檔失敗時有幾條路是印一行
+    警告、照樣回 0（報告已經印在畫面上了，對它們來說不算失敗），而警告碼 1
+    本來就是照樣往下走。沒有這一關的話，下一步會去讀一個不存在的檔，而錯誤
+    訊息會變成「找不到 report.json」，離成因兩步遠。
     """
     if os.path.isfile(path):
         return True
-    logger.error("那一步回 0，但是 %s 沒有出現在 %s —— 上面應該有一行寫檔的警告。"
+    logger.error("那一步沒有判失敗，但是 %s 沒有出現在 %s —— 上面應該有一行寫檔的警告。"
                  % (what, path))
     return False
 
@@ -356,9 +355,6 @@ def main():
     parser.add_argument("--out-dir", metavar="資料夾",
                         help="四個產出寫到這裡；不給就用設定區的 OUT_DIR"
                              "（預設是這個檔案所在的資料夾）")
-    parser.add_argument("--demo", action="store_true",
-                        help="收規則那一步用收集腳本的內建假頁面，不連線、"
-                             "不需要 requests")
     parser.add_argument("--skip-collect", action="store_true",
                         help="不收規則，直接用產出資料夾裡現成的 %s"
                              % RULES_NAME)
@@ -462,8 +458,6 @@ def main():
         if "--all" not in COLLECT_ARGS:
             argv.append(("%s " % PATH_SEPARATOR).join(levels))
         argv += ["-o", rules_path]
-        if args.demo:
-            argv.append("--demo")
         _clear(rules_path)
         if not run_step(2, total, title, argv, ok_codes, warn_codes):
             _why_path_failed(levels, fallback)

@@ -7,7 +7,6 @@
     # 從 ROOT_PAGE 一路往下收完，不挑 —— 不帶參數就是這個
     python tools/collect_rules_from_confluence.py            # 寫到 OUTPUT_JSON
     python tools/collect_rules_from_confluence.py -o out.json   # 改寫到別的檔
-    python tools/collect_rules_from_confluence.py --demo --all
 
     # 只收某一支：用階層路徑（命令列優先於設定區的 PATHS）
     python tools/collect_rules_from_confluence.py "v1.0, ssd, feat, p1"
@@ -15,7 +14,6 @@
     python tools/collect_rules_from_confluence.py "v1.0"                 # 整個 v1.0
     python tools/collect_rules_from_confluence.py "v1.0, ssd" "v2.0, sd" # 兩支一起收
 
-    python tools/collect_rules_from_confluence.py --demo "v1.0"   # 內建假樹，不連線
     python tools/collect_rules_from_confluence.py --file page.xml  # 單頁，存下來的 storage
     python tools/collect_rules_from_confluence.py --page 123456    # 單頁，用 id
     python tools/collect_rules_from_confluence.py "v1.0" -o rules.json
@@ -54,8 +52,9 @@ stdout）、2 路徑層數不對或走不到（什麼都沒產）。
 ⚠️ 一個節點一次請求：走路徑是一層一次，收子樹是一頁一次。整個 v1.0 收下來
 是幾十次請求，所以 MAX_PAGES 留了上限。
 
---demo 使用內建的假頁面階層，不需要 requests、不需要 PAT、不需要連得到
-Confluence，可以先用它確認解析規則符合實際頁面的長相，再換成真的頁面。
+這一支**沒有**任何內建的頁面或規則：規則只有一個來源，就是真的 Confluence。
+想不連線先確認解析對不對，就在瀏覽器上把那一頁的 storage 存下來，用
+--file 去解析它（那還是那一頁的原文，不是這裡寫死的一份）。
 
 頁面長相（一頁，兩個區段，每個區段下面一張表）：
 
@@ -989,7 +988,7 @@ class ConfluencePages(object):
     expand = "body.storage"
 
     def __init__(self):
-        # 到這裡才 import，--demo／--file 就不需要 requests。
+        # 到這裡才 import，--file 就不需要 requests。
         from script_utils import confluence_utils
         self._api = confluence_utils
 
@@ -1332,287 +1331,7 @@ def collect(pages, paths, problems):
 
 
 # ---------------------------------------------------------------------------
-# 六、內建範例：不連線也能確認解析規則
-# ---------------------------------------------------------------------------
-
-def _cell(text, tag="td"):
-    """一格。
-
-    text 給 list 就一段一個 <p>，模擬頁面上分行寫的樣子；開頭是 "<" 的字串
-    當成現成的標籤原樣放進去（拿來塞 <ol> 清單）。
-    """
-    if isinstance(text, (list, tuple)):
-        body = "".join("<p>%s</p>" % one for one in text)
-    elif text.startswith("<"):
-        body = text
-    else:
-        body = "<p>%s</p>" % text if text else ""
-    return "<%s>%s</%s>" % (tag, body, tag)
-
-
-def _table(header, rows):
-    out = ["<tr>%s</tr>" % "".join(_cell(one, "th") for one in header)]
-    for row in rows:
-        out.append("<tr>%s</tr>" % "".join(_cell(one) for one in row))
-    return "<table><tbody>%s</tbody></table>" % "".join(out)
-
-
-# 刻意做得和真頁面一樣彎：項目符號當區段標題、標頭多一欄「備註」、條件與輸出
-# 寫在同一格用 1. 2. 3. 分段、K-006 的條件用 Confluence 的自動編號清單
-# （文字裡沒有數字，只剩順序）。
-_E_HEAD = ["編號", "項目名稱", "怎麼找", "要取什麼", "多筆處理",
-           "輸出條件", "輸出", "備註"]
-_C_HEAD = ["編號", "案例名稱", "判定條件", "根本原因", "處理方式"]
-
-# 加了純紀錄欄的版本。假樹刻意**只有一部分頁面**有這一欄 —— 混著用才測得到
-# 「舊頁面沒加也照跑」這件事。
-_C_HEAD_JIRA = _C_HEAD + [CASE_OPTIONAL_FIELDS["jira"]]
-
-# 三個條件 + 預設輸出，兩格都手打號碼。
-_R_MODE = [
-    "K-001", "測試模式", '在 log 裡找出現 "support mode:" 的那一行。',
-    '取 "support mode:" 這個冒號後面的全部內容，到該行結尾為止。',
-    "只取第一個",
-    ["1. 如果這一條一次都沒命中。",
-     '2. 如果 log 裡有出現 "Test Case Fail"，而且取到的值包含 "debug mode"。',
-     '3. 如果 log 裡有出現 "Test Case Fail"，而且取到的值不包含 "debug mode"。'],
-    ["0. 此測試模式為 `&lt;取到的內容&gt;`",
-     "1. log 裡沒有記錄測試模式",
-     "2. 本次測試為 Fail，並開啟 debug mode",
-     "3. 本次測試為 Fail，沒有開啟 debug mode"],
-    "優先度低"]
-
-# 沒有條件：輸出整格就是預設輸出。
-_R_DEVICE = [
-    "K-003", "連接裝置", '在 log 裡找出現 "Device connected:" 的那些行。',
-    '取 "Device connected:" 冒號後面的第一個字，遇到空白或括號就停。',
-    "全部列出", "", "此次連接的裝置為 `&lt;取到的內容&gt;`", ""]
-
-# 條件那一格用 Confluence 的自動編號清單：文字裡沒有數字，只剩順序。輸出
-# 照樣要手打 0.，自動清單從 1 開始、表達不出預設輸出。
-_R_VERSION = [
-    "K-006", "套件版本",
-    '在 log 裡找同一行裡先出現 "Package version"、後面又出現 '
-    '"from JIRA key" 的那一行。',
-    "取兩個值：版本號與 JIRA key，value 回陣列。",
-    "只取第一個",
-    "<ol><li><p>如果這一條一次都沒命中。</p></li></ol>",
-    ["0. Package version is &lt;取到的內容1&gt; 是從 &lt;取到的內容2&gt; 找到的",
-     "1. can not find version"],
-    ""]
-
-# p1 的專屬版本：項目名稱和 _R_MODE 一樣，所以會覆蓋掉 v1.0 的通則。
-_R_MODE_P1 = [
-    "K-001", "測試模式", '在 log 裡找出現 "support mode:" 的那一行。',
-    '取 "support mode:" 冒號後面的全部內容。p1 這一頁的格式多一個前綴，'
-    '取到的值要去掉開頭的 "pps2-"。',
-    "只取第一個", "", "p1 的測試模式為 `&lt;取到的內容&gt;`", ""]
-
-_R_FAILED_ITEM = [
-    "K-004", "失敗的測項", '在 log 裡找出現 "Test Case Fail:" 的那些行。',
-    '取 "Test Case Fail:" 冒號後面的測項名稱，遇到空白或左括號就停。',
-    "全部列出", "", "失敗的測項為 `&lt;取到的內容&gt;`", ""]
-
-_R_STATS = [
-    "K-005", "測試結果統計", '在 log 裡找出現 "TestRunner finished:" 的那一行。',
-    '取 "TestRunner finished:" 冒號後面的全部內容，到該行結尾為止。',
-    "只取第一個", "", "此次測試結果為 `&lt;取到的內容&gt;`", ""]
-
-_C_FAIL = ["CASE-001", "測試案例失敗", 'log 裡出現 "Test Case Fail" 這個字串。',
-           "測試項目的實際結果與預期值不符，待測程式或測項條件其中一方有問題。",
-           "比對該測項的預期值與實際值，再回報給該測項的負責人。"]
-# 這一筆多了 JIRA 連結，而且是「貼網址被 Confluence 自動變成連結」的樣子 ——
-# 顯示文字是單號加標題，收下來的要是 href 裡的網址。
-_C_DEVICE = ["CASE-002", "裝置未連接", 'log 裡出現 "Device not found"。',
-             "測試開始前裝置沒有被正確連上，或中途斷線。",
-             "檢查傳輸線與電源，重新插拔裝置後再重跑一次。",
-             '<a href="https://jira.example.com/browse/PPS-1234">'
-             'PPS-1234: 裝置連線不穩</a>']
-# 這一筆只打單號，沒有貼成連結 —— 那也是有效的紀錄。
-_C_TIMEOUT = ["CASE-003", "連線逾時", 'log 裡出現 "Timeout" 或 "timed out"。',
-              "與目標服務或裝置的連線在時限內沒有完成。",
-              "確認網路與對端服務是否存活，必要時調高逾時秒數後重試。",
-              "PPS-5678"]
-
-
-# 階段頁上的案例。編號前綴刻意和主流程的 CASE-xxx 不一樣，但**就算一樣也不會
-# 互相覆蓋** —— 它們在不同的桶裡。
-_C_PRE_MOUNT = ["PRE-001", "掛載失敗", 'log 裡出現 "mount failed"。',
-                "測試開始前 device 沒有被掛起來，後面的測項一個都不會跑。",
-                "確認 device 有沒有被別的程序佔住，重新掛載後再跑一次。",
-                "PPS-2001"]
-_C_PRE_FW = ["PRE-002", "韌體版本不符",
-             'log 裡出現 "firmware mismatch"。',
-             "燒進去的韌體不是這一輪要測的版本，前置檢查就擋下來了。",
-             "重新燒錄這一輪指定的版本，再從頭跑一次。"]
-_C_POST_UNMOUNT = ["POST-001", "卸載逾時", 'log 裡出現 "unmount timeout"。',
-                   "收尾時 device 還在忙，卸載等不到回應。",
-                   "確認背景還有沒有沒結束的寫入，調長等待秒數後重跑收尾。"]
-_C_POST_COLLECT = ["POST-002", "log 收集失敗",
-                   'log 裡出現 "collect log failed"。',
-                   "收尾要把 device 上的 log 撈回來，但路徑不存在或權限不足。",
-                   "檢查收集路徑與權限，手動撈一次確認撈得到。"]
-
-
-# CASE-001 的 p1 專屬版本：編號一樣，所以會覆蓋 v1.0 的那一份。
-_C_FAIL_P1 = ["CASE-001", "測試案例失敗（p1）",
-              'log 裡出現 "Test Case Fail" 這個字串。',
-              "p1 這一支的測項條件比通則嚴，實際值差一個 LSB 就算失敗。",
-              "先確認是不是量測誤差，再回報給 p1 的負責人。"]
-
-
-def _rules_page(erows, crows, note=""):
-    """組一頁規則頁的 storage。
-
-    案例表的標頭**照列的長度挑** —— 有任何一列帶了純紀錄欄就用加長版的標頭。
-    用旗標的話，加了欄位忘了改旗標就會得到「某列比標頭多一格」，而那個錯訊息
-    講的是合併儲存格，離成因很遠。
-    """
-    wide = any(len(row) > len(_C_HEAD) for row in crows)
-    head = ""
-    if note:
-        # 最後一層的頁面才有這一段，而且它在兩張表**前面** —— 順序照使用者
-        # 頁面上的寫法。
-        head = ("<ul><li><p>%s</p></li></ul>" % SECTION_NOTE
-                + "".join("<p>%s</p>" % one for one in note.split("\n")))
-    return (head
-            + "<ul><li><p>額外資訊</p></li></ul>" + _table(_E_HEAD, erows)
-            + "<ul><li><p>案例清單</p></li></ul>"
-            + _table(_C_HEAD_JIRA if wide else _C_HEAD, crows))
-
-
-def _cases_page(crows):
-    """組一頁**階段頁**的 storage：只有案例清單，沒有另外兩個區段。
-
-    有任何一列帶了純紀錄欄就用加長版的標頭，短的那幾列補空格 —— 真的表格是
-    長方形的，某一列少一格會被當成合併儲存格，那是這個假樹不該製造的雜訊。
-    """
-    head = _C_HEAD_JIRA if any(len(row) > len(_C_HEAD) for row in crows) else _C_HEAD
-    rows = [list(row) + [""] * (len(head) - len(row)) for row in crows]
-    return ("<ul><li><p>%s</p></li></ul>" % SECTION_CASES
-            + _table(head, rows))
-
-
-# --file 以外的單頁範例：三條規則、兩個案例，全在一頁。
-SAMPLE_STORAGE = _rules_page([_R_MODE, _R_DEVICE, _R_VERSION],
-                             [_C_FAIL, _C_TIMEOUT])
-
-# 分類頁：只有說明，沒有表格 —— 收集時要被靜靜跳過。
-_CONTAINER = "<p>這一層只是分類，規則寫在底下的頁面。</p>"
-
-# 內建的假頁面階層，供 --demo 使用：
-#   v1.0 / ssd / feat / p1、p2        v1.0 / sd / feat / p3
-#   v1.0 / ssd / Pre-process、Post-process      （階段頁，只有案例清單）
-#   v2.0 / ssd、sd                    （v2.0 底下還沒寫規則）
-FAKE_TREE = {
-    # "0" 就是 ROOT_PAGE 那一頁：版本頁的共同父頁面。
-    "0": {"title": "規則根", "parent": None, "storage": _CONTAINER},
-
-    # 規則分散在各層：淺的是通則，深的是專屬。p1 的「測試模式」與 CASE-001
-    # 和 v1.0 同名，所以會覆蓋掉 v1.0 的那一份。
-    "100": {"title": "v1.0", "parent": "0",
-            "storage": _rules_page([_R_MODE], [_C_FAIL])},
-    "110": {"title": "ssd", "parent": "100",
-            "storage": _rules_page([_R_DEVICE], [_C_DEVICE])},
-    "111": {"title": "feat", "parent": "110",
-            "storage": _rules_page([_R_VERSION], [_C_TIMEOUT])},
-    "112": {"title": "p1", "parent": "111",
-            "storage": _rules_page([_R_MODE_P1], [_C_FAIL_P1],
-                                   note="本測項是一個測試 device 是否正常運作"
-                                        "的基本功能測試。")},
-    # 階段頁：掛在 ssd 這一層，是 feat 的兄弟。路徑指到 p1 時它們既不在路徑上、
-    # 也不在 p1 的子樹裡 —— 靠 PHASE_PAGES 認標題才收得到。
-    "115": {"title": "Pre-process", "parent": "110",
-            "storage": _cases_page([_C_PRE_MOUNT, _C_PRE_FW])},
-    "116": {"title": "Post-process", "parent": "110",
-            "storage": _cases_page([_C_POST_UNMOUNT, _C_POST_COLLECT])},
-    "113": {"title": "p2", "parent": "111",
-            "storage": _rules_page([_R_FAILED_ITEM], [],
-                                   note="本測項逐一跑完全部測項並收集失敗清單。"
-                                        "\n跑完整輪約需四十分鐘，中途斷電要重跑。")},
-    "120": {"title": "sd", "parent": "100", "storage": _CONTAINER},
-    "121": {"title": "feat", "parent": "120", "storage": _CONTAINER},
-    "122": {"title": "p3", "parent": "121",
-            "storage": _rules_page([_R_STATS], [],
-                                   note="本測項只看最後的統計數字，不看個別測項。")},
-    "200": {"title": "v2.0", "parent": "0", "storage": _CONTAINER},
-    "210": {"title": "ssd", "parent": "200", "storage": _CONTAINER},
-    "220": {"title": "sd", "parent": "200", "storage": _CONTAINER},
-}
-
-
-_FAKE_ROOT = "0"
-
-
-def _retitled(tree):
-    """假樹的標題照 TITLE_FORMAT 重新命名一遍。
-
-    假樹裡寫的是「每一層自己的名字」（v1.0、ssd…），也就是 TITLE_FORMAT 預設
-    的那一種。換成帶上下文的格式時，真的 Confluence 上那些頁面是會改名的，假樹
-    不跟著改的話 --demo 會在第一層就走不到 —— 而那看起來像設定寫錯，不像
-    「假樹沒跟上」。
-    """
-    out = {}
-    for page_id, row in tree.items():
-        names = []
-        node = page_id
-        while node != _FAKE_ROOT and node in tree:
-            names.insert(0, tree[node]["title"])
-            node = tree[node]["parent"]
-        new = dict(row)
-        if names:
-            new["title"] = page_title_of(names, len(names))
-        out[page_id] = new
-    return out
-
-
-class FakePages(object):
-    """--demo 用的：介面和 ConfluencePages 一樣，但不連線。
-
-    介面一樣才有意義 —— 收集那一段程式是同一份，所以 --demo 驗到的行為就是
-    真的跑起來的行為，差別只在資料從哪裡來。
-    """
-
-    def __init__(self, tree=None):
-        self._tree = tree if tree is not None else FAKE_TREE
-        if TITLE_FORMAT != "{name}":
-            self._tree = _retitled(self._tree)
-
-    def _page(self, page_id):
-        row = self._tree[page_id]
-        return {"id": page_id, "title": row["title"],
-                "body": {"storage": {"value": row["storage"]}}}
-
-    def root(self):
-        return self._page(_FAKE_ROOT)
-
-    def top(self, title):
-        return _match_title(self.children(_FAKE_ROOT), title)
-
-    def children(self, page_id):
-        return [self._page(one) for one, row in sorted(self._tree.items())
-                if row["parent"] == page_id]
-
-    def subtree(self, page_id):
-        out = []
-
-        def walk(parent, depth):
-            if depth > subtree_levels():
-                return
-            for child in self.children(parent):
-                out.append({"depth": depth, "parent_id": parent,
-                            "page": child})
-                walk(child["id"], depth + 1)
-
-        walk(page_id, 1)
-        return out
-
-    def page(self, page_id):
-        return self._page(page_id)
-
-
-# ---------------------------------------------------------------------------
-# 七、入口
+# 六、入口
 # ---------------------------------------------------------------------------
 
 def _check_url():
@@ -1634,10 +1353,6 @@ def run_single(args, problems):
             storage = handle.read()
         where = args.file
         page = {"id": None, "title": None}
-    elif args.demo:
-        logger.info("來源     : 內建單頁範例（沒有連線）")
-        storage, where = SAMPLE_STORAGE, "demo"
-        page = {"id": "demo", "title": "內建範例"}
     else:
         _check_url()
         pages = ConfluencePages()
@@ -1699,15 +1414,11 @@ def run_paths(args, problems):
         paths = [parse_path(one) for one in given]
         check_depths(paths)
 
-    if args.demo:
-        logger.info("來源     : 內建假樹（沒有連線）")
-        pages = FakePages()
-    else:
-        _check_url()
-        logger.info("站台     : %s" % CONFLUENCE_URL)
-        logger.info("第一層   : %s" % ("ROOT_PAGE %s 的子頁" % ROOT_PAGE if ROOT_PAGE
-                                       else "空間 %s" % SPACE_KEY))
-        pages = ConfluencePages()
+    _check_url()
+    logger.info("站台     : %s" % CONFLUENCE_URL)
+    logger.info("第一層   : %s" % ("ROOT_PAGE %s 的子頁" % ROOT_PAGE if ROOT_PAGE
+                                   else "空間 %s" % SPACE_KEY))
+    pages = ConfluencePages()
 
     for path in paths:
         if path:
@@ -1755,8 +1466,6 @@ def main():
                         help='頁面階層的路徑，逗號分隔，例如 "v1.0, ssd, feat"')
     parser.add_argument("--all", action="store_true",
                         help="不挑路徑，從 ROOT_PAGE 一路往下收完")
-    parser.add_argument("--demo", action="store_true",
-                        help="用內建資料，不連線、不需要 requests")
     parser.add_argument("--file", help="單頁模式：解析存下來的 storage 檔")
     parser.add_argument("--page", help="單頁模式：頁面 id 或網址")
     parser.add_argument("-o", "--out",

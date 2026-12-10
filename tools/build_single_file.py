@@ -137,7 +137,6 @@ HEADER = '''#!/usr/bin/env python3
 
     python @@OUT@@ mylog.log
     python @@OUT@@ mylog.log --out-dir ./out
-    python @@OUT@@ mylog.log --demo          # 不連線，用內建的假頁面
     python @@OUT@@ mylog.log --skip-collect  # 用現成的 rules.json
     python @@OUT@@ mylog.log --phase pre     # 指定判哪一段
 
@@ -541,7 +540,7 @@ def main():
     print("")
     print("這一個檔案就是要上傳的東西。它旁邊要有 script_utils 這個資料夾")
     print("（或填它最上面的 UTILS_PATH）。試跑：")
-    print("  python %s <log 路徑> --demo" % OUT_NAME)
+    print("  python %s <log 路徑>" % OUT_NAME)
     return 0
 
 

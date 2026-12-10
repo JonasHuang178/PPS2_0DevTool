@@ -219,7 +219,6 @@ PATH_FIELD_LEVELS = (2, 3, 4)      # 上面那三個各是第幾層
 | 參數 | |
 |---|---|
 | `--out-dir DIR` | 四個產出寫到這裡。不給就是 `tools/`，也就是那三支腳本的預設位置 |
-| `--demo` | 收規則那一步用內建假頁面，不連線、不需要 `requests` |
 | `--skip-collect` | 不收規則，用產出資料夾裡現成的 `rules.json`（Confluence 連不上的時候） |
 | `--phase pre\|main\|post` | 轉交給 `analyze_log.py`，指定判哪一段 |
 | `--path "a, b, c, d"` | 不照 log 組路徑，直接用這一條（驗規則、或樹還沒長好時用） |
@@ -252,13 +251,13 @@ python tools/build_single_file.py
 ```
 
 ```
-  collect_rules_from_confluence   1903 行  tools/collect_rules_from_confluence.py
-  analyze_log                     2952 行  tools/analyze_log.py
+  collect_rules_from_confluence   1612 行  tools/collect_rules_from_confluence.py
+  analyze_log                     2945 行  tools/analyze_log.py
   format_report_note               453 行  tools/format_report_note.py
-  run_all                          506 行  tools/run_all.py
+  run_all                          500 行  tools/run_all.py
 
 寫出 : /…/tools/add_note.py
-共   : 6133 行、201711 字元（4 支來源 5814 行）
+共   : 5828 行、190802 字元（4 支來源 5510 行）
 ```
 
 `add_note.py` 就是要上傳的那一個檔案。命令列和 `run_all.py` 一模一樣：
@@ -333,7 +332,7 @@ sys.modules["format_report_note"]
 | 其餘幾十個設定 | 在內嵌的原始碼裡，各支的設定區照原樣存在。要改那些就改來源再重新打包 |
 | 產出位置 | 預設和單一檔同一個資料夾（`rules.json`、`report.json`、`note.txt`）。唯讀的話用 `--out-dir` |
 | 旁邊要有什麼 | `script_utils/`（或填 `UTILS_PATH`） |
-| 還要裝什麼 | 只有 `requests`（第 2 節）。`--demo` 連它都不用 |
+| 還要裝什麼 | 只有 `requests`（第 2 節） |
 
 > **單一檔是產生物，不要手改。** 檔頭也寫著同一句。要改行為就改 `tools/` 底下
 > 那四支，再跑一次打包。它**不進 git**（見第 7 節）—— 同一份程式碼有兩份在版控
@@ -382,8 +381,8 @@ pip install requests
 AI 呼叫失敗（AI_ERROR）：缺少 requests 套件，無法呼叫 REST API。
 ```
 
-`format_report_note.py` 只讀本機檔案，不需要 `requests`。
-`--demo`、`--file` 這兩種離線模式也不需要。
+`format_report_note.py` 只讀本機檔案，不需要 `requests`。收集腳本的 `--file`
+（解析存下來的 storage 檔）也不需要 —— 那是唯一的離線模式。
 
 ---
 
@@ -704,8 +703,6 @@ python tools/collect_rules_from_confluence.py "v1.0, ssd, feat, p1"
 **認結尾** —— 它們不在路徑上，沒有層數可以算。所以 `TITLE_FORMAT` 組出來的標題
 一定要以**這一層自己的名字**收尾。
 
-`--demo` 的假樹會跟著 `TITLE_FORMAT` 改名，所以不連線也驗得到這個設定。
-
 > **複製一棵樹來開新產品，要先確認你的 Confluence 能不能改標題的「中間那一段」。**
 > 原生的複製對話框只給前綴（Start titles with），`valition - develop` 複製出來
 > 會變成 `B - valition - develop`，不是 `B - develop`。整條取代（search／replace）
@@ -800,7 +797,7 @@ python tools/collect_rules_from_confluence.py "v1.0, ssd, feat, p1"
 | 臨時比對另一份規則 | `--rules other.json mylog.log` |
 | 報告也留一份檔案 | `-o report.json`（見 4.4） |
 | 不想每次打路徑 | 寫死在收集腳本的 `PATHS`，然後不給 `--paths` |
-| 不連線先看格式對不對 | 加 `--demo`（用內建假樹；分析腳本的 `--demo` 要配 `--paths`） |
+| 不連線先看格式對不對 | 把一頁的 storage 存下來，收集腳本下 `--file page.xml` |
 | 分析預設的 `tools/test.log` | 不給 log 參數 |
 | 指定判定哪一段 | `--phase pre`／`--phase main`／`--phase post`（見 4.6） |
 | 只看切段和 prompt，不呼叫 AI | `--dry-run` |
@@ -1535,24 +1532,20 @@ diff a.txt b.txt          # 沒有差異
 
 不要從最外層猜。由內往外，每一段都有自己的最小測試。
 
-**一、解析規則對不對** —— 不連線，用內建的假頁面階層：
-
-```bash
-python tools/collect_rules_from_confluence.py --demo --all
-```
-
-產出 JSON → 解析那一段是好的，問題在連線或頁面。
-
-**二、自己的頁面解析得動嗎** —— 在 Confluence 上用「檢視原始碼」把一頁的
-storage 格式存成檔案，然後離線餵進去：
+**一、頁面解析得動嗎** —— 在 Confluence 上用「檢視原始碼」把一頁的 storage
+格式存成檔案，然後離線餵進去。這是唯一不需要連線的一步：
 
 ```bash
 python tools/collect_rules_from_confluence.py --file page.xml
 ```
 
-解析得動 → 頁面格式沒問題。報錯的話，訊息會指到**具體哪一欄**。
+產出 JSON → 解析那一段是好的，問題在連線或階層。報錯的話，訊息會指到**具體
+哪一欄**。
 
-**三、連線與權限通不通** —— 只讀一頁，不走階層：
+> 腳本裡沒有任何內建的頁面或規則可以拿來試，所以這一步要自己存一份 storage。
+> 存一次就可以一直用 —— 那是真的頁面原文，比寫死在腳本裡的一份準。
+
+**二、連線與權限通不通** —— 只讀一頁，不走階層：
 
 ```bash
 python tools/collect_rules_from_confluence.py --page 123456
@@ -1560,7 +1553,7 @@ python tools/collect_rules_from_confluence.py --page 123456
 
 讀得到 → 網址、PAT、權限都通。讀不到就是下面那四種成因之一。
 
-**四、階層走得到嗎** —— 這才開始走路徑：
+**三、階層走得到嗎** —— 這才開始走路徑：
 
 ```bash
 python tools/collect_rules_from_confluence.py "v1.0, ssd, feat, p1"
@@ -1568,7 +1561,7 @@ python tools/collect_rules_from_confluence.py "v1.0, ssd, feat, p1"
 
 走得到 → 收集這一段整個是好的，剩下的問題在 AI 那一端。
 
-**五、AI 端點通不通** —— 拿一份 sample log 跑完整兩步：
+**四、AI 端點通不通** —— 拿一份 sample log 跑完整兩步：
 
 ```bash
 python tools/pps_log.py tools/samples/sample_fail.log --json --text > log.json
@@ -1646,9 +1639,9 @@ Confluence。所以讀不到規則 JSON（不存在、壞掉、裡面一條規�
 >
 > summary 裡那一行 `規則來源` 留著 —— 現在它永遠是一個檔案路徑。
 >
-> 唯一的例外是 `--demo`：那是**收集腳本**裡的一棵假頁面樹，給「不連線也要確認
-> 解析對不對」用的（見第 5 節）。它要自己加旗標才會走到，而且第一行會印
-> 「來源 : 內建假樹（沒有連線）」。分析腳本這一邊一條規則都沒有。
+> **收集腳本那一邊也一樣**：`--demo` 和它那棵假頁面樹已經整個拿掉了。要不連線
+> 確認解析對不對，就把一頁的 storage 存下來用 `--file`（見第 5 節）—— 那是真
+> 的頁面原文，不是寫死在腳本裡的一份。
 
 > 三份清單之間也**不互相頂替**：判 `pre` 讀不到 Pre-process 那一頁的清單就失敗，
 > 不會拿 `main` 的案例去判 `pre`（見 4.6）。

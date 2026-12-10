@@ -44,7 +44,6 @@ log 比對（見下面的「值的來源檢查」）。
     # 先去 Confluence 收規則（覆寫 RULES_JSON），再分析
     python tools/analyze_log.py --paths "v1.0, ssd, feat, p1" --log-json log.json
     python tools/analyze_log.py --paths "v1.0, ssd" --paths "v2.0, sd"
-    python tools/analyze_log.py --paths "v1.0" --demo --log-json log.json
 
     # 臨時讀別的規則檔，不連線、不動 RULES_JSON
     python tools/analyze_log.py --rules other_rules.json --log-json log.json
@@ -1281,7 +1280,7 @@ def load_rules(path, phase=""):
         "那一份）" % why)
 
 
-def collect_rules(paths, demo=False):
+def collect_rules(paths):
     """叫 COLLECTOR 去 Confluence 收規則，覆寫 RULES_JSON。回它的回傳值。
 
     走子行程而不是 import 那支來用，有兩個理由：
@@ -1302,8 +1301,6 @@ def collect_rules(paths, demo=False):
     # sys.executable 而不是 "python"：在 venv 或 py launcher 下，"python" 不保證
     # 是現在跑著的這一個。
     command = [sys.executable, script] + list(paths) + ["-o", out]
-    if demo:
-        command.append("--demo")
 
     logger.info("收集規則 : %s" % " ".join(command[1:]))
     logger.info("=" * 60)
@@ -2697,8 +2694,6 @@ def main():
                              "規則並覆寫 RULES_JSON；可以重複給好幾條")
     parser.add_argument("--rules", metavar="JSON",
                         help="臨時改讀別的規則 JSON，不動設定區的 RULES_JSON")
-    parser.add_argument("--demo", action="store_true",
-                        help="--paths 時用收集腳本的內建假樹，不連線")
     parser.add_argument("-o", "--out", metavar="JSON",
                         help="把報告也寫成這個 JSON 檔（相對於執行時的工作目錄）；"
                              "不給就看設定區的 REPORT_JSON，那個也空的就只印在畫面上")
@@ -2719,8 +2714,6 @@ def main():
     args = parser.parse_args()
     logger.set_verbose(args.verbose)
 
-    if args.demo and not args.paths:
-        raise SystemExit("--demo 要配 --paths 才有意義（它是收集那一段的選項）")
     if args.log_json and args.log:
         raise SystemExit(
             "--log-json 和 log 路徑不能一起給：一份已經切好段了，一份要現場切，"
@@ -2743,7 +2736,7 @@ def main():
     # 「收」和「載」分成兩步，中間夾著切段 —— 載的時候要知道判定哪一段（段落
     # 不同、案例清單就不同），而那要先把 log 切開才知道。
     if args.paths:
-        code, out = collect_rules(args.paths, demo=args.demo)
+        code, out = collect_rules(args.paths)
         if code == 2:
             logger.error("規則沒收到（收集腳本回 2），不分析 —— 少收一頁的規則拿去跑"
                          "分析只會得到安靜的錯答案。")
