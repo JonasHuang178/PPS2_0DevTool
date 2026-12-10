@@ -117,14 +117,14 @@ log      : /…/mylog.log
 
 === 1/4 讀 log ===
 解析     : 51 行，五段完整，找到 21 個欄位
-  第 1 層 APP Release Version : v1.0
+  第 2 層 APP Release Version : v1.0
   第 3 層 Category            : E27T
   第 4 層 Pattern Name        : PPS2_E27T_RDT
-路徑     : v1.0 / valition / E27T / PPS2_E27T_RDT
+路徑     : valition / v1.0 / E27T / PPS2_E27T_RDT
 寫出     : /…/tools/log.json
 
 === 2/4 收規則 ===
-（collect_rules_from_confluence.py "v1.0, valition, E27T, PPS2_E27T_RDT" 的輸出）
+（collect_rules_from_confluence.py "valition, v1.0, E27T, PPS2_E27T_RDT" 的輸出）
 
 === 3/4 分析 log ===
 （analyze_log.py --log-json log.json 的輸出）
@@ -145,22 +145,22 @@ log      : /…/mylog.log
 
 | 層 | 從哪裡來 | 範例 |
 |---|---|---|
-| 第一層 | log 裡的 **APP Release Version** | `v1.0` |
-| 第二層 | **固定**，設定區最上面的 `PATH_LEVEL_2` | `valition` |
+| 第一層 | **固定**，設定區最上面的 `PATH_LEVEL_1` —— 產品那一頁 | `valition` |
+| 第二層 | log 裡的 **APP Release Version** | `v1.0` |
 | 第三層 | **Category** | `E27T` |
 | 第四層 | **Pattern Name** | `PPS2_E27T_RDT` |
 
 所以同一支工具對不同的 log 會去收不同的規則 —— 規則跟著測項走，不跟著工具走。
-一、三、四層各取解析結果 `info` 底下的哪一個欄位，寫在設定區的 `PATH_FIELDS`
-（第二層不在這張表裡 —— 它是固定字串）：
+二、三、四層各取解析結果 `info` 底下的哪一個欄位，寫在設定區的 `PATH_FIELDS`
+（第一層不在這張表裡 —— 它是固定字串）：
 
 ```python
 PATH_FIELDS = (
-    ("pattern", "tool_version"),   # 第一層：APP Release Version
+    ("pattern", "tool_version"),   # 第二層：APP Release Version
     ("pattern", "category"),       # 第三層：Category
     ("pattern", "name"),           # 第四層：Pattern Name
 )
-PATH_FIELD_LEVELS = (1, 3, 4)      # 上面那三個各是第幾層
+PATH_FIELD_LEVELS = (2, 3, 4)      # 上面那三個各是第幾層
 ```
 
 那張表寫成設定而不是寫死：哪個欄位對應階層的哪一層，是「Confluence 上那棵樹
@@ -170,7 +170,7 @@ PATH_FIELD_LEVELS = (1, 3, 4)      # 上面那三個各是第幾層
 
 | | |
 |---|---|
-| log 裡沒有 APP Release Version | 第一層用 `PATH_LEVEL_1_WHEN_MISSING`（預設 `develop`）—— 還沒出版的 pattern 跑在那條分支上，那是正常狀況 |
+| log 裡沒有 APP Release Version | 第二層用 `PATH_LEVEL_2_WHEN_MISSING`（預設 `develop`）—— 還沒出版的 pattern 跑在那條分支上，那是正常狀況 |
 | 有 APP Release Version，但 Confluence 上沒有那一頁 | **停**，回 `1`。收集腳本自己會印「哪一層走不下去、那一層有哪些頁面」，`run_all.py` 再補一句「這條路徑是照這份 log 組出來的」 |
 | Category 或 Pattern Name 取不到 | **停**，回 `2`，並說哪一層缺了 |
 
@@ -235,13 +235,13 @@ python tools/build_single_file.py
 ```
 
 ```
-  collect_rules_from_confluence   1870 行  tools/collect_rules_from_confluence.py
+  collect_rules_from_confluence   1871 行  tools/collect_rules_from_confluence.py
   analyze_log                     2942 行  tools/analyze_log.py
   format_report_note               453 行  tools/format_report_note.py
-  run_all                          499 行  tools/run_all.py
+  run_all                          502 行  tools/run_all.py
 
 寫出 : /…/tools/add_note.py
-共   : 6075 行、199398 字元（4 支來源 5764 行）
+共   : 6079 行、199579 字元（4 支來源 5768 行）
 ```
 
 `add_note.py` 就是要上傳的那一個檔案。命令列和 `run_all.py` 一模一樣：
@@ -310,9 +310,9 @@ sys.modules["format_report_note"]
 
 | | |
 |---|---|
-| 要填的設定 | 單一檔**最上面**那個設定區：`UTILS_PATH`、`PATH_LEVEL_2`、`PATH_LEVEL_1_WHEN_MISSING`、`TITLE_FORMAT`、
+| 要填的設定 | 單一檔**最上面**那個設定區：`UTILS_PATH`、`PATH_LEVEL_1`、`PATH_LEVEL_2_WHEN_MISSING`、`TITLE_FORMAT`、
 `TITLE_JOIN`、`CONFLUENCE_URL`、`CONFLUENCE_TOKEN`、`ROOT_PAGE`、`SPACE_KEY`、`AI_CONNECTION`、`AI_API_KEY`。空字串＝不覆寫 |
-| 那兩個路徑設定 | 最上面直接寫著**現在的值**（`PATH_LEVEL_2 = "valition"`），不是空字串 —— 那是常要改的東西，寫空的話得翻到五千行下面才知道預設是什麼。值是打包時從來源讀的，不會有第二份會過期的複本 |
+| 那兩個路徑設定 | 最上面直接寫著**現在的值**（`PATH_LEVEL_1 = "valition"`），不是空字串 —— 那是常要改的東西，寫空的話得翻到五千行下面才知道預設是什麼。值是打包時從來源讀的，不會有第二份會過期的複本 |
 | 其餘幾十個設定 | 在內嵌的原始碼裡，各支的設定區照原樣存在。要改那些就改來源再重新打包 |
 | 產出位置 | 預設和單一檔同一個資料夾（`rules.json`、`report.json`、`note.txt`）。唯讀的話用 `--out-dir` |
 | 旁邊要有什麼 | `script_utils/`（或填 `UTILS_PATH`） |
@@ -649,8 +649,8 @@ Confluence 的頁面標題在**整個空間**裡不能重複 —— 不是兄弟
 
 | 設定 | 第 1、2、3 層的標題長什麼樣 |
 |---|---|
-| `"{name}"`（預設） | `valition`、`develop`、`E27T` |
-| `"{path}"` | `valition`、`valition - develop`、`valition - develop - E27T` |
+| `"{path}"`（預設） | `valition`、`valition - develop`、`valition - develop - E27T` |
+| `"{name}"` | `valition`、`develop`、`E27T` —— 一個空間只擺一個產品時才夠 |
 
 串接用的字串是 `TITLE_JOIN`（預設 `" - "`）。
 
@@ -660,7 +660,7 @@ Confluence 的頁面標題在**整個空間**裡不能重複 —— 不是兄弟
 
 | | 空間裡重複的標題 |
 |---|---|
-| `"{name}"` | 3 個（也就是現在的問題） |
+| `"{name}"` | 3 個 |
 | `"{top}-{name}"` | 3 個 |
 | `"{path}"` | **0 個** |
 

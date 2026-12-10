@@ -16,13 +16,13 @@ log 只解析一次：第一步的那一份 JSON 既拿來組路徑，也直接�
 
 四層路徑是怎麼來的
 ------------------
-    第一層   log 裡的 APP Release Version
-    第二層   固定不變，設定區最上面的 PATH_LEVEL_2
+    第一層   固定不變，設定區最上面的 PATH_LEVEL_1 —— 產品那一頁
+    第二層   log 裡的 APP Release Version
     第三層   Category
     第四層   Pattern Name
 
 所以同一支工具對不同的 log 會去收不同的規則 —— 規則跟著測項走，不跟著工具走。
-第一層在 log 裡找不到時退到 PATH_LEVEL_1_WHEN_MISSING（預設 "develop"）；第三、
+第二層在 log 裡找不到時退到 PATH_LEVEL_2_WHEN_MISSING（預設 "develop"）；第三、
 四層沒有退路，缺了就停（為什麼，見 derive_path 的說明）。
 
 用法：
@@ -79,20 +79,23 @@ from script_utils import pps_log_utils     # noqa: E402
 # 去 Confluence 收規則時走的那四層路徑
 # ---------------------------------------------------------------------------
 
-# 【第二層，固定不變】版本頁底下那一層的頁面名稱。要改就改這一行。
-PATH_LEVEL_2 = "valition"
+# 【第一層，固定不變】產品那一頁的名稱。要改就改這一行。
+#
+# 先寫死一個產品。要改成跟著 log 走的話，log 裡有 ModelNumber（SSD-E27T-1TB）
+# 和 Category（E27T）可以用 —— 把它加進下面的 PATH_FIELDS、層號填 1 就好。
+PATH_LEVEL_1 = "valition"
 
-# 第一層是 log 裡的 APP Release Version。log 裡沒有那一行（或那一行是空的）時
+# 第二層是 log 裡的 APP Release Version。log 裡沒有那一行（或那一行是空的）時
 # 用這個字串 —— 還沒出版的 pattern 就是跑在那條分支上。
-PATH_LEVEL_1_WHEN_MISSING = "develop"
+PATH_LEVEL_2_WHEN_MISSING = "develop"
 
-# 第一、三、四層各取 pps_log_utils 解析結果 info 底下的哪一個欄位。
-#   (群組, 欄位)，順序就是第一、三、四層 —— 第二層是上面那個固定字串。
+# 第二、三、四層各取 pps_log_utils 解析結果 info 底下的哪一個欄位。
+#   (群組, 欄位)，順序就是第二、三、四層 —— 第一層是上面那個固定字串。
 #
 # 這張表寫成設定而不是寫死：哪一個欄位對應頁面階層的哪一層，是 Confluence 上
 # 那棵樹怎麼長的問題，不是解析 log 的問題。樹改了只要動這三行。
 PATH_FIELDS = (
-    ("pattern", "tool_version"),   # 第一層：APP Release Version
+    ("pattern", "tool_version"),   # 第二層：APP Release Version
     ("pattern", "category"),       # 第三層：Category（E27T 這種）
     ("pattern", "name"),           # 第四層：Pattern Name（PPS2_E27T_RDT 這種）
 )
@@ -100,8 +103,8 @@ PATH_FIELDS = (
 # 畫面上印這三層時用的標籤，順序和 PATH_FIELDS 相同。
 PATH_FIELD_LABELS = ("APP Release Version", "Category", "Pattern Name")
 
-# 上面那三個欄位各是第幾層。沒列到的那一層（第二層）就是固定字串 PATH_LEVEL_2。
-PATH_FIELD_LEVELS = (1, 3, 4)
+# 上面那三個欄位各是第幾層。沒列到的那一層（第一層）就是固定字串 PATH_LEVEL_1。
+PATH_FIELD_LEVELS = (2, 3, 4)
 
 # 四層之間用什麼隔開。要和收集腳本設定區的 PATH_SEPARATOR 一致 —— 那一支拿到
 # 的是一個字串，由它自己切開。
@@ -205,9 +208,9 @@ def _field(doc, group, field):
 
 
 def derive_path(doc):
-    """照解析結果組出四層路徑，回 (四層, 第一層是不是退回預設值, 缺哪幾層)。
+    """照解析結果組出四層路徑，回 (四層, 第二層是不是退回預設值, 缺哪幾層)。
 
-    第一層（APP Release Version）找不到時退到 PATH_LEVEL_1_WHEN_MISSING ——
+    第二層（APP Release Version）找不到時退到 PATH_LEVEL_2_WHEN_MISSING ——
     還沒出版的 pattern 跑在那條分支上，那是正常狀況，不是錯誤。
 
     第三、四層**沒有退路**：category 和 pattern 名稱是「這份 log 是哪一個測項」
@@ -222,8 +225,8 @@ def derive_path(doc):
     for index, (group, field) in enumerate(PATH_FIELDS):
         value = _field(doc, group, field).strip()
         if not value:
-            if PATH_FIELD_LEVELS[index] == 1:
-                value = PATH_LEVEL_1_WHEN_MISSING
+            if PATH_FIELD_LEVELS[index] == 2:
+                value = PATH_LEVEL_2_WHEN_MISSING
                 fallback = True
             else:
                 missing.append("第 %d 層 %s（info[%r][%r]）"
@@ -231,8 +234,8 @@ def derive_path(doc):
                                   PATH_FIELD_LABELS[index], group, field))
         values.append(value)
 
-    # 四層照這一行組起來：log 讀到的三個值，加上固定的那一層。要再換層就改這裡。
-    levels = [values[0], PATH_LEVEL_2, values[1], values[2]]
+    # 四層照這一行組起來：固定的那一層，加上 log 讀到的三個值。要再換層就改這裡。
+    levels = [PATH_LEVEL_1, values[0], values[1], values[2]]
 
     return levels, fallback, missing
 
@@ -273,11 +276,11 @@ def _why_path_failed(levels, fallback):
     """
     logger.error("那一條路徑是照這份 log 組出來的：%s" % " / ".join(levels))
     if fallback:
-        logger.error("第一層是 %r —— 這份 log 裡沒有 APP Release Version，照設定退到"
-                     "這個值。" % levels[0])
+        logger.error("第二層是 %r —— 這份 log 裡沒有 APP Release Version，照設定退到"
+                     "這個值。" % levels[1])
     else:
-        logger.error("第一層 %r 是 log 裡的 APP Release Version。Confluence 上走不到"
-                     "的話，就是那一頁還沒建。" % levels[0])
+        logger.error("第二層 %r 是 log 裡的 APP Release Version。Confluence 上走不到"
+                     "的話，就是那一頁還沒建。" % levels[1])
     logger.error("要先驗規則、不想被路徑卡住，可以用 --path 指一條現成的，"
                  "或把設定區的 COLLECT_ARGS 改成 [\"--all\"]。")
 
@@ -422,7 +425,7 @@ def main():
                        value or "（log 裡沒有）"))
 
     if fallback:
-        logger.info("  ↑ 第一層沒有，照設定用 %r" % PATH_LEVEL_1_WHEN_MISSING)
+        logger.info("  ↑ 第二層沒有，照設定用 %r" % PATH_LEVEL_2_WHEN_MISSING)
 
     if missing and not args.path:
         logger.error("組不出路徑：%s —— 這幾層沒有退路。" % "、".join(missing))

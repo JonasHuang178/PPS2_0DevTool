@@ -89,16 +89,16 @@ BY_SCRIPT = {
 #
 # 第四個欄位 True＝把來源裡那一行**現在的值**原樣抄到產出檔最上面，而不是留
 # 空字串。給那種「本來就有一個有意義的預設、而且使用者常常要改」的設定用：
-# 留空字串的話，使用者在最上面看到的是 `PATH_LEVEL_2 = ""`，得翻到五千行下面
+# 留空字串的話，使用者在最上面看到的是 `PATH_LEVEL_1 = ""`，得翻到五千行下面
 # 才知道預設是什麼。值是打包時從來源讀的，所以不會有第二份會過期的複本。
 SETTINGS = (
-    ("PATH_LEVEL_2", "run_all",
-     "頁面階層第二層的頁面名稱（固定不變的那一層）", True),
-    ("PATH_LEVEL_1_WHEN_MISSING", "run_all",
-     "log 裡沒有 APP Release Version 時，第一層用這個字串", True),
+    ("PATH_LEVEL_1", "run_all",
+     "頁面階層第一層的頁面名稱（固定不變的那一層，產品）", True),
+    ("PATH_LEVEL_2_WHEN_MISSING", "run_all",
+     "log 裡沒有 APP Release Version 時，第二層用這個字串", True),
     ("TITLE_FORMAT", "collect_rules_from_confluence",
-     "路徑的某一層在頁面上叫什麼標題。{name}＝這一層的名字、{path}＝整條串起來"
-     "（同一個空間要擺好幾個產品時用它）", True),
+     "路徑的某一層在頁面上叫什麼標題。{path}＝整條串起來（同一個空間擺好幾個"
+     "產品就要這個）、{name}＝只有這一層自己的名字", True),
     ("TITLE_JOIN", "collect_rules_from_confluence",
      "{path} 用什麼把各層串起來", True),
     ("CONFLUENCE_URL", "collect_rules_from_confluence",
@@ -142,8 +142,8 @@ HEADER = '''#!/usr/bin/env python3
     3. 組 prompt、問 AI、四道守門、組報告            →  report.json
     4. 把報告排成要貼的那一段文字                    →  note.txt
 
-那四層是：log 裡的 APP Release Version（沒有就用 PATH_LEVEL_1_WHEN_MISSING）、
-固定的 PATH_LEVEL_2、Category、Pattern Name。兩個都在下面的設定區。
+那四層是：固定的 PATH_LEVEL_1（產品）、log 裡的 APP Release Version（沒有就用
+PATH_LEVEL_2_WHEN_MISSING）、Category、Pattern Name。兩個都在下面的設定區。
 
 跑得動要兩件事：
 
