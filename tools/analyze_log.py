@@ -640,10 +640,29 @@ VERDICT_COUNT_RULE_MULTI = (
 VERDICT_ORDER_RULE_SINGLE = "6. verdict 就那一筆，沒有排序的問題。"
 VERDICT_ORDER_RULE_MULTI = "6. verdict 的排序：照各筆 evidence 在 log 裡出現的先後。"
 
-# 判 main 時 prompt 送的是整份 log，所以要明講「判定只能用哪幾行」。
+# 判 main 的時候，prompt 裡放 log 的哪幾段。
+#
+#   ("main",)                    只有 main。預設 —— log 一大，整份送進去
+#                                prompt 就跟著大，而判定本來就只看 main
+#   ("front_info", "main")       再加前面那段欄位。額外資訊的規則指到
+#                                DeviceName、ModelNumber、SHA 這種欄位時要它
+#                                —— 那些行在 front_info，不在 main
+#   ("front_info", "pre", "main", "post", "back_info")
+#                                整份（這是以前的行為）
+#
+# 名字打錯不會悄悄少送：不是 pps_log_utils.SECTION_ORDER 裡的名字就直接失敗。
+# 判 pre／post 時不看這個設定 —— 那兩段一向只送自己那一段。
+MAIN_SECTIONS = ("main",)
+
+# 判 main 時 prompt 送的不只 main 那一段時，要明講「判定只能用哪幾行」。
 # 判 pre／post 時送的就只有那一段，所以不必（送什麼就是範圍）。
 SECTION_RULE = """0. 這份 log 由 pre-process／main-process／post-process 三段組成，而這次要判定的是 **{name}** 那一段，也就是第 {first} 到 {last} 行。判定與 evidence 都只能出自那個範圍 —— 其他行只是給上面「擷取額外資訊」用的，不要拿來判定案例。
 """
+# 送進去的就只有那一段時用這一句。講「其他行不要拿來判定」反而像在說還有別的
+# 行可以看 —— 而 prompt 裡一行都沒有，那會讓 AI 去找它看不到的東西。
+SECTION_RULE_ONLY = """0. 下面這份 log 只有 **{name}** 那一段（它在整份 log 裡是第 {first} 到 {last} 行）。判定與 evidence 都出自它。
+"""
+
 SECTION_RULE_NONE = ""
 
 PROMPT_TEMPLATE = """你是一個 log 分析助手。請對下面這份 log 做兩件事：擷取額外資訊、判定所屬案例。
@@ -1763,6 +1782,17 @@ def section_text(doc, name):
     return "\n".join(section.get("text") or ())
 
 
+def sections_text(doc, names):
+    """那幾段的原文，照 log 裡的順序接起來。
+
+    照 SECTION_ORDER 的順序而不是 names 的順序：設定裡怎麼寫都好，送進 AI 的
+    順序要和 log 裡一樣 —— 倒過來的 log 讀起來像另一份 log。
+    """
+    parts = [section_text(doc, one) for one in pps_log_utils.SECTION_ORDER
+             if one in names]
+    return "\n".join(one for one in parts if one)
+
+
 def collect_facts(doc, log_path):
     """把一份 log 裡「我們需要的內容」整理成可直接序列化的 dict。
 
@@ -2073,8 +2103,11 @@ def _key_doc(schema):
     )
 
 
-def build_prompt(log_text, name="", first=0, last=0):
+def build_prompt(log_text, name="", first=0, last=0, whole=False):
     """組 prompt。name／first／last 是這次要判定的段落與它的行號範圍。
+
+    whole＝送進去的是整份 log（不只那一段），那一句規則要換成「判定只能用
+    哪幾行」的版本。
 
     規則集裡一條額外資訊都沒有時（階段頁只有案例清單）換成只做判定的那一份
     樣板。照原樣送出去的話，「第一件事」會帶著一份空的額外資訊清單和一句
@@ -2106,7 +2139,9 @@ def build_prompt(log_text, name="", first=0, last=0):
 
     section_rule = SECTION_RULE_NONE
     if name and first:
-        section_rule = _fill(SECTION_RULE, "SECTION_RULE",
+        template, where = ((SECTION_RULE, "SECTION_RULE") if whole
+                           else (SECTION_RULE_ONLY, "SECTION_RULE_ONLY"))
+        section_rule = _fill(template, where,
                              name=name, first=first, last=last)
 
     return _fill(
@@ -2224,9 +2259,11 @@ def _check_evidence_in_section(data, log_lines, first, last):
     """verdict 的 evidence 必須落在這次判定的那一段裡。
 
     「evidence 是不是 log 裡的完整一行」已經由 _check_values_come_from_log()
-    驗過了，這一條驗的是**哪一行**。判 main 的時候整份 log 都在 prompt 裡，
-    所以「拿 post 的某一行來判定 main」是驗得出來的 —— 而不驗就看不出來：
-    案例編號是真的、句子通順、依據也真的是 log 裡的一行。
+    驗過了，這一條驗的是**哪一行**。整份 log 都送進 prompt 的時候（設定區的
+    MAIN_SECTIONS 給全部），「拿 post 的某一行來判定 main」是驗得出來的 ——
+    而不驗就看不出來：案例編號是真的、句子通順、依據也真的是 log 裡的一行。
+    只送那一段時呼叫端會關掉這一關（first／last 給 0），因為 prompt 裡每一行
+    本來就都在範圍內。
 
     同一行文字在 log 裡出現好幾次時，只要**有一次**落在範圍內就算過。log 裡
     重複的行（"Close device"）本來就分不出 AI 指的是哪一次，判成錯會在正常的
@@ -2835,19 +2872,45 @@ def main():
 
     # 送進 prompt 的是哪些行：
     #
-    #   main      **整份** log。額外資訊的規則可能指到 front_info 的欄位
-    #             （Device Name、SHA 之類），只送 main 的話那些一條都取不到。
-    #             判定的範圍靠 prompt 裡那一句，加上程式端的
-    #             _check_evidence_in_section() 守。
     #   pre／post 只送那一段。那兩頁上沒有額外資訊規則，所以沒有「規則指到別
-    #             一段」的問題，而送整份只是讓 prompt 大十倍。
+    #             一段」的問題，而送整份只是讓 prompt 大好幾倍。
+    #   main      看設定區的 MAIN_SECTIONS，預設也只送那一段。
+    #
+    # _check_evidence_in_section()（evidence 落在第幾行）只有在**整份** log 都
+    # 送進去時才開：行號是拿 AI 回的那一行去 prompt 裡的文字數出來的，送的不是
+    # 整份的話數出來的是「第幾行**在送出去的那幾段裡**」，和段落的絕對行號不是
+    # 同一個座標系 —— 開著會把每一筆都擋掉。而送的只有那一段時，那一關本來就
+    # 沒有東西可以擋：prompt 裡每一行都在範圍內。
+    whole = set(MAIN_SECTIONS) == set(pps_log_utils.SECTION_ORDER)
     if phase:
         check_first, check_last = 0, 0
-    else:
+        sent_what = "%s 段的第 %d - %d 行" % (section, first, last)
+    elif whole:
         sent_text = log_text
         check_first, check_last = first, last
+        sent_what = "整份 log，判定限第 %d - %d 行" % (first, last)
+    else:
+        unknown = [one for one in MAIN_SECTIONS
+                   if one not in pps_log_utils.SECTION_ORDER]
+        if unknown:
+            logger.error("設定區的 MAIN_SECTIONS 有不認得的段落名稱：%s"
+                         % "、".join(unknown))
+            logger.error("可以用的是：%s"
+                         % "、".join(pps_log_utils.SECTION_ORDER))
+            return 2
+        sent_text = sections_text(doc, MAIN_SECTIONS)
+        check_first, check_last = 0, 0
+        if not sent_text.strip():
+            logger.error("MAIN_SECTIONS 那幾段（%s）在這份 log 裡一行都沒有，"
+                         "prompt 裡會沒有 log。" % "、".join(MAIN_SECTIONS))
+            return 1
+        sent_what = ("%s 段的第 %d - %d 行" % (section, first, last)
+                     if tuple(MAIN_SECTIONS) == (section,)
+                     else "%s 這幾段（%s 是第 %d - %d 行）"
+                          % ("、".join(MAIN_SECTIONS), section, first, last))
 
-    prompt = build_prompt(sent_text, name=section, first=first, last=last)
+    prompt = build_prompt(sent_text, name=section, first=first, last=last,
+                          whole=whole)
     provider, url, share_code = ai_utils.split_connection(AI_CONNECTION)
 
     # 這幾行走 stderr，stdout 就只有 JSON。
@@ -2863,9 +2926,7 @@ def main():
         logger.info("端點     : %s" % url)
         logger.info("shareCode: %d 字元" % len(share_code))
         logger.info("prompt   : %d 字元（送進去的是 %s）"
-                    % (len(prompt),
-                       "%s 段的第 %d - %d 行" % (section, first, last) if phase
-                       else "整份 log，判定限第 %d - %d 行" % (first, last)))
+                    % (len(prompt), sent_what))
     logger.info("規則來源 : %s" % RULES_SOURCE)
     for rule in EXTRACT_RULES:
         logger.info("規則     : %-6s %-7s 條件 %d 條，可回 %s"

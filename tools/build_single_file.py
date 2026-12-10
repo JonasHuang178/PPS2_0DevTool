@@ -109,6 +109,9 @@ SETTINGS = (
      "版本頁（v1.0、v2.0…）的共同父頁面，數字 id 或網址。--all 要從這裡起步"),
     ("SPACE_KEY", "collect_rules_from_confluence",
      "空間代號。只在沒填 ROOT_PAGE、改用「空間＋標題」找第一層時用到"),
+    ("MAIN_SECTIONS", "analyze_log",
+     "判 main 時 prompt 裡放 log 的哪幾段。預設只有 main；額外資訊的規則指到"
+     "前面那段欄位時改成 (\"front_info\", \"main\")", True),
     ("AI_CONNECTION", "analyze_log",
      "AI 連線字串，格式 provider:endpoint:shareCode"),
     ("AI_API_KEY", "analyze_log", "AI 的 API key"),

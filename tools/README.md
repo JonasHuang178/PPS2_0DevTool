@@ -236,12 +236,12 @@ python tools/build_single_file.py
 
 ```
   collect_rules_from_confluence   1871 行  tools/collect_rules_from_confluence.py
-  analyze_log                     2942 行  tools/analyze_log.py
+  analyze_log                     3003 行  tools/analyze_log.py
   format_report_note               453 行  tools/format_report_note.py
   run_all                          502 行  tools/run_all.py
 
 寫出 : /…/tools/add_note.py
-共   : 6079 行、199579 字元（4 支來源 5768 行）
+共   : 6144 行、202168 字元（4 支來源 5829 行）
 ```
 
 `add_note.py` 就是要上傳的那一個檔案。命令列和 `run_all.py` 一模一樣：
@@ -311,7 +311,7 @@ sys.modules["format_report_note"]
 | | |
 |---|---|
 | 要填的設定 | 單一檔**最上面**那個設定區：`UTILS_PATH`、`PATH_LEVEL_1`、`PATH_LEVEL_2_WHEN_MISSING`、`TITLE_FORMAT`、
-`TITLE_JOIN`、`CONFLUENCE_URL`、`CONFLUENCE_TOKEN`、`ROOT_PAGE`、`SPACE_KEY`、`AI_CONNECTION`、`AI_API_KEY`。空字串＝不覆寫 |
+`TITLE_JOIN`、`MAIN_SECTIONS`、`CONFLUENCE_URL`、`CONFLUENCE_TOKEN`、`ROOT_PAGE`、`SPACE_KEY`、`AI_CONNECTION`、`AI_API_KEY`。空字串＝不覆寫 |
 | 那兩個路徑設定 | 最上面直接寫著**現在的值**（`PATH_LEVEL_1 = "valition"`），不是空字串 —— 那是常要改的東西，寫空的話得翻到五千行下面才知道預設是什麼。值是打包時從來源讀的，不會有第二份會過期的複本 |
 | 其餘幾十個設定 | 在內嵌的原始碼裡，各支的設定區照原樣存在。要改那些就改來源再重新打包 |
 | 產出位置 | 預設和單一檔同一個資料夾（`rules.json`、`report.json`、`note.txt`）。唯讀的話用 `--out-dir` |
@@ -1118,7 +1118,7 @@ python tools/analyze_log.py samples/sample_fail.log --dry-run
 判定段落 : main（log 說這一段 FAIL）
 測試結果 : Test Fail（第 44 - 47 行，執行 00:01:45，2026/11/19 19:37:18 → 2026/11/19 19:39:03）
   pattern  : PPS2_E21T_RDT（E21T）
-prompt   : 7622 字元（送進去的是 整份 log，判定限第 20 - 25 行）
+prompt   : 4681 字元（送進去的是 main 段的第 20 - 25 行）
 案例     : 3 個（CASE-001、CASE-002、CASE-003），來自 cases，只回一筆（清單順序＝優先順序）
 ```
 
@@ -1134,18 +1134,41 @@ prompt   : 1801 字元（送進去的是 pre 段的第 15 - 19 行）
 案例     : 2 個（PRE-001、PRE-002），來自 phase_cases.pre，只回一筆（清單順序＝優先順序）
 ```
 
-#### 送進 prompt 的範圍，兩種階段不一樣
+#### 送進 prompt 的只有要判定的那一段
 
 | 判哪一段 | prompt 裡的 log | prompt 的內容 |
 |---|---|---|
-| `main` | **整份** log | 擷取額外資訊 + 判定案例，並明講「判定只能用第 X 到 Y 行」 |
+| `main` | 設定區的 `MAIN_SECTIONS`，**預設只有 `main`** | 擷取額外資訊 + 判定案例 |
 | `pre`／`post` | **只有那一段** | 只有判定案例 |
 
-`main` 送整份是因為額外資訊的規則可能指到 `front_info` 的欄位（Device Name、SHA
-之類），只送 `main` 那些一條都取不到。代價是 AI 看得到別段的行，所以多一層把關：
-**evidence 必須落在判定那一段的行號範圍裡**（`CHECK_EVIDENCE_IN_SECTION`）。不驗
-的話那種錯答案看起來完全正常 —— 案例對、句子通順、依據也真的是 log 裡的一行，
-只是那一行屬於 `post`。
+log 一大，整份送進去 prompt 就跟著大，而判定本來就只看一段。同一份 51 行的 log：
+
+| `MAIN_SECTIONS` | prompt |
+|---|---|
+| `("main",)`（預設） | 4681 字元 |
+| `("front_info", "main")` | 5181 字元 |
+| 五段全給（以前的行為） | 7595 字元 |
+
+**代價在額外資訊。** 那些規則寫的是「在 log 裡找 `Device connected:` 那一行」，
+而 `main` 以外的行現在不在 prompt 裡 —— 指到 `front_info` 那些欄位（DeviceName、
+ModelNumber、SHA）的規則會變成「（沒找到）」。遇到這種就把那一段加回來：
+
+```python
+MAIN_SECTIONS = ("front_info", "main")
+```
+
+段落名稱打錯不會悄悄少送，直接失敗並列出可以用的名字：
+
+```
+設定區的 MAIN_SECTIONS 有不認得的段落名稱：mian
+可以用的是：front_info、pre、main、post、back_info
+```
+
+**evidence 的行號範圍檢查（`CHECK_EVIDENCE_IN_SECTION`）只有在五段全給的時候
+才開。** 行號是拿 AI 回的那一行去 prompt 裡的文字數出來的 —— 送的不是整份，數出
+來的就是「第幾行**在送出去的那幾段裡**」，和絕對行號不是同一個座標系，開著會把
+每一筆都擋掉。而只送那一段時那一關本來就沒東西可擋：prompt 裡每一行都在範圍內。
+`CHECK_EVIDENCE_IS_LINE`（evidence 必須是 log 裡完整的一行）照樣在。
 
 `pre`／`post` 那兩頁上**沒有額外資訊表**，所以：
 
