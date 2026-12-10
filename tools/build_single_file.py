@@ -101,6 +101,9 @@ SETTINGS = (
      "產品就要這個）、{name}＝只有這一層自己的名字", True),
     ("TITLE_JOIN", "collect_rules_from_confluence",
      "{path} 用什麼把各層串起來", True),
+    ("REQUIRED_DEPTH", "collect_rules_from_confluence",
+     "前幾層一定要有。走不到的那一層以下不收，前面幾層照收。要讓第二層也能"
+     "往下退就填 0（填 None 等於不覆寫，見上面）", True),
     ("CONFLUENCE_URL", "collect_rules_from_confluence",
      "Confluence 站台根網址，例如 https://wiki.example.com"),
     ("CONFLUENCE_TOKEN", "collect_rules_from_confluence",

@@ -182,6 +182,23 @@ COLLECT_ALONG_PATH = True
 #   "keep"      先收到的贏，後來的丟掉並記進 problems（回傳 1）
 ON_CONFLICT = "override"
 
+# 路徑走不到底的時候，前幾層是「一定要有」的。
+#
+# 走不到的那一層**以下就不收**，前面幾層照收，並記一筆進 problems（回傳 1，
+# 不是 2）—— 第三層（Category）在 Confluence 上還沒建，就拿第一、二層的規則
+# 去分析；第四層還沒建，就拿一到三層的。那是「這個測項還沒寫專屬規則」，不是
+# 錯誤，而上層的通則本來就適用。
+#
+#   2      前兩層一定要有（預設）。第一層是產品、第二層是版本 —— 那兩頁不存在
+#          表示路徑或設定錯了，不是「還沒寫規則」，照 STRICT_PATHS 處理
+#   None   都不要求，走到哪算哪
+#   4      四層都要有，等於以前的行為
+#
+# 第二層有一個例外在呼叫端（run_all.py）：log 裡沒有 APP Release Version 時
+# 第二層用 PATH_LEVEL_2_WHEN_MISSING（預設 "develop"）。那一頁也不在的時候，
+# 就是這裡說的「第二層走不到」—— 照樣失敗。
+REQUIRED_DEPTH = 2
+
 # 有路徑走不到時要不要整個判失敗。
 #   True   立刻停、不寫 JSON、回傳 2 —— 收到的規則少一頁就是錯的，
 #          那種 JSON 拿去跑分析只會得到「安靜的錯答案」
@@ -1079,6 +1096,11 @@ def walk_path(pages, path, problems):
 
     走不到回 (None, None)，並**把那一層有哪些頁面列出來** —— 路徑寫錯時那是
     唯一有用的資訊，沒有它只能去瀏覽器上一層一層對。
+
+    走不到的那一層比 REQUIRED_DEPTH 深時不算失敗：回到那一層為止的鏈（也就是
+    len(chain) < len(path)），呼叫端拿前幾層的規則去分析。那種情況 kids 的最後
+    一個**不是** None，而是走得到的最後一層的子頁 —— 階段頁要從那裡挖，而那時
+    候呼叫端不會去走子樹（走了就會收到別的測項的規則）。
     """
     if not path:
         # 空路徑 = 不挑，從 ROOT_PAGE 本身開始收。
@@ -1104,12 +1126,17 @@ def walk_path(pages, path, problems):
         wanted = page_title_of(path, depth)
         found = _match_title(children, wanted)
         if found is None:
-            problems.append(
-                "路徑 %s 走不下去：「%s」底下沒有「%s」%s。那一層有：%s"
-                % (" / ".join(path), node.get("title"), wanted,
-                   "" if wanted == title else "（第 %d 層 %s）" % (depth, title),
-                   "、".join(one.get("title") or "?" for one in children)
-                   or "（一頁都沒有）"))
+            where = ("路徑 %s：「%s」底下沒有「%s」%s。那一層有：%s"
+                     % (" / ".join(path), node.get("title"), wanted,
+                        "" if wanted == title else "（第 %d 層 %s）" % (depth, title),
+                        "、".join(one.get("title") or "?" for one in children)
+                        or "（一頁都沒有）"))
+            if REQUIRED_DEPTH is None or depth > REQUIRED_DEPTH:
+                problems.append(
+                    "%s —— 第 %d 層以下不收，只用前 %d 層（%s）的規則。"
+                    % (where, depth, depth - 1, " / ".join(path[:depth - 1])))
+                return chain, kids
+            problems.append("%s 走不下去。" % where)
             return None, None
         node = found
         chain.append(node)
@@ -1268,15 +1295,20 @@ def collect(pages, paths, problems):
 
         # 終點底下的子樹：get_descendant_pages 是深度優先，parent_id 讓我們
         # 接得出路徑。路徑指到葉頁時這裡什麼都不會多收。
-        last = chain[-1]
-        base = " / ".join(path) or (last.get("title") or "root")
-        titles = {last["id"]: base}
-        for row in pages.subtree(last["id"]):
-            child = row["page"]
-            parent = titles.get(row["parent_id"], base)
-            child_where = "%s / %s" % (parent, child.get("title") or "?")
-            titles[child["id"]] = child_where
-            take(child, child_where)
+        #
+        # 走不到底的時候**不收**：那時候「終點」是走得到的最後一層（例如版本
+        # 頁），它底下是所有 Category 的子樹 —— 收下去就是去收別的測項的規則，
+        # 而收到的規則看起來完全正常，分析照跑，最後給出一份張冠李戴的報告。
+        if len(chain) == len(path):
+            last = chain[-1]
+            base = " / ".join(path) or (last.get("title") or "root")
+            titles = {last["id"]: base}
+            for row in pages.subtree(last["id"]):
+                child = row["page"]
+                parent = titles.get(row["parent_id"], base)
+                child_where = "%s / %s" % (parent, child.get("title") or "?")
+                titles[child["id"]] = child_where
+                take(child, child_where)
 
         # 這一條路徑上找到了哪幾個階段。少的那些提醒一句 —— 頁面找到了但一個
         # 案例都沒收到是另一回事（那會進 problems），這裡只講「找不到那一頁」。

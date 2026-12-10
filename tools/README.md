@@ -171,13 +171,33 @@ PATH_FIELD_LEVELS = (2, 3, 4)      # 上面那三個各是第幾層
 | | |
 |---|---|
 | log 裡沒有 APP Release Version | 第二層用 `PATH_LEVEL_2_WHEN_MISSING`（預設 `develop`）—— 還沒出版的 pattern 跑在那條分支上，那是正常狀況 |
-| 有 APP Release Version，但 Confluence 上沒有那一頁 | **停**，回 `1`。收集腳本自己會印「哪一層走不下去、那一層有哪些頁面」，`run_all.py` 再補一句「這條路徑是照這份 log 組出來的」 |
-| Category 或 Pattern Name 取不到 | **停**，回 `2`，並說哪一層缺了 |
+| Category 或 Pattern Name 取不到 | **停**，回 `2`，並說哪一層缺了 —— 那兩個是「這份 log 是哪一個測項」的唯一依據，猜一個等於去收別人的規則 |
 
-第三、四層刻意**沒有退路**：category 和 pattern 名稱是「這份 log 是哪一個測項」
-的唯一依據。隨便挑一個或退到某個預設值，等於去收別人的規則 —— 而收到的規則
-看起來完全正常，分析也會照跑，最後給出一份有自信但張冠李戴的報告。停在這裡、
-說哪一層缺了，比那個便宜得多。
+**Confluence 上那一頁不在的時候**（上面講的是 log 裡取不到值，這裡是頁面不存在）：
+
+| 哪一層不在 | |
+|---|---|
+| 第一層（產品） | **停**，回 `1` |
+| 第二層（版本） | 先用 `PATH_LEVEL_2_WHEN_MISSING`（預設 `develop`）**再走一次**；那一頁也不在才停。新 release 出來、規則還沒搬過去的那段時間，規則就只在 `develop` 那一邊 |
+| 第三層（Category） | 只收前兩層的規則，**照樣分析**（收集腳本回 `1`，警告一句） |
+| 第四層（Pattern Name） | 只收前三層的規則，照樣分析 |
+
+第三、四層不在不算錯：上層的通則本來就適用，而「這個測項還沒寫專屬規則」是
+常態。哪幾層算「一定要有」寫在收集腳本的 `REQUIRED_DEPTH`（預設 `2`）。
+
+重試和截斷都會印出來，不會變成「安靜地換了一條路」：
+
+```
+第 2 步（收規則）失敗，回傳值 2 —— 還有一條路可以試。
+那條路徑走不到。第二層 'v1.0' 是 log 裡的 APP Release Version —— 改用 'develop' 再走一次。
+路徑     : valition / develop / E27T / PPS2_E27T_RDT（第二層退到設定的預設值）
+```
+
+```
+路徑 v1.0 / ssd / feat / nope：「v1.0 - ssd - feat」底下沒有「v1.0 - ssd - feat - nope」（第 4 層 nope）。那一層有：v1.0 - ssd - feat - p1、v1.0 - ssd - feat - p2 —— 第 4 層以下不收，只用前 3 層（v1.0 / ssd / feat）的規則。
+```
+
+`--path` 指定的路徑**不重試**也不退 —— 人指的就照人指的走。
 
 要繞過這一段（驗規則、Confluence 的樹還沒長好）就用 `--path` 指一條，或把設定
 區的 `COLLECT_ARGS` 改成 `["--all"]` 整棵收完。
@@ -235,13 +255,13 @@ python tools/build_single_file.py
 ```
 
 ```
-  collect_rules_from_confluence   1871 行  tools/collect_rules_from_confluence.py
+  collect_rules_from_confluence   1903 行  tools/collect_rules_from_confluence.py
   analyze_log                     3003 行  tools/analyze_log.py
   format_report_note               453 行  tools/format_report_note.py
-  run_all                          502 行  tools/run_all.py
+  run_all                          551 行  tools/run_all.py
 
 寫出 : /…/tools/add_note.py
-共   : 6144 行、202168 字元（4 支來源 5829 行）
+共   : 6229 行、205331 字元（4 支來源 5910 行）
 ```
 
 `add_note.py` 就是要上傳的那一個檔案。命令列和 `run_all.py` 一模一樣：
@@ -311,7 +331,7 @@ sys.modules["format_report_note"]
 | | |
 |---|---|
 | 要填的設定 | 單一檔**最上面**那個設定區：`UTILS_PATH`、`PATH_LEVEL_1`、`PATH_LEVEL_2_WHEN_MISSING`、`TITLE_FORMAT`、
-`TITLE_JOIN`、`MAIN_SECTIONS`、`CONFLUENCE_URL`、`CONFLUENCE_TOKEN`、`ROOT_PAGE`、`SPACE_KEY`、`AI_CONNECTION`、`AI_API_KEY`。空字串＝不覆寫 |
+`TITLE_JOIN`、`REQUIRED_DEPTH`、`MAIN_SECTIONS`、`CONFLUENCE_URL`、`CONFLUENCE_TOKEN`、`ROOT_PAGE`、`SPACE_KEY`、`AI_CONNECTION`、`AI_API_KEY`。空字串＝不覆寫 |
 | 那兩個路徑設定 | 最上面直接寫著**現在的值**（`PATH_LEVEL_1 = "valition"`），不是空字串 —— 那是常要改的東西，寫空的話得翻到五千行下面才知道預設是什麼。值是打包時從來源讀的，不會有第二份會過期的複本 |
 | 其餘幾十個設定 | 在內嵌的原始碼裡，各支的設定區照原樣存在。要改那些就改來源再重新打包 |
 | 產出位置 | 預設和單一檔同一個資料夾（`rules.json`、`report.json`、`note.txt`）。唯讀的話用 `--out-dir` |
@@ -790,8 +810,8 @@ python tools/collect_rules_from_confluence.py "v1.0, ssd, feat, p1"
 | 只把 log 裡的內容撈出來（判定、每一段） | `--facts`（見 4.7） |
 | 一步跑完，不留 `log.json` | `analyze_log.py mylog.log`（結果和兩步相同，見 4.8） |
 
-`--paths` 是**轉交**給收集腳本的：路徑寫法、層數檢查（`PATH_DEPTH`）、走不到
-怎麼辦（`STRICT_PATHS`）全由那一支決定。
+`--paths` 是**轉交**給收集腳本的：路徑寫法、層數檢查（`PATH_DEPTH`）、哪幾層
+一定要有（`REQUIRED_DEPTH`）、走不到怎麼辦（`STRICT_PATHS`）全由那一支決定。
 
 > **`--paths` 會覆寫 `rules.json`。** 不給 `--paths` 就只讀現成的那份，不連線。
 
@@ -814,7 +834,7 @@ python tools/collect_rules_from_confluence.py "v1.0, ssd, feat, p1"
 |---|---|
 | `0` | 正常 |
 | `1` | 有格式問題但 JSON 照產／分析失敗／log 找不到 |
-| `2` | （收集腳本）路徑層數不對或走不到，**什麼都沒產** |
+| `2` | （收集腳本）路徑層數不對，或前兩層走不到，**什麼都沒產** |
 
 ### 4.4 報告也寫成一個 JSON 檔
 
@@ -1552,10 +1572,10 @@ python tools/analyze_log.py --log-json log.json
 
 ### 收集失敗就不分析
 
-路徑有一條走不到，整個判失敗、不產生 JSON、不分析：
+**前兩層**（產品、版本）走不到的時候，整個判失敗、不產生 JSON、不分析：
 
 ```
-判定失敗：路徑「v1.0 / ssd / feat / 不存在」走不到，不產生 JSON（STRICT_PATHS=True）。
+判定失敗：路徑「valition / 不存在 / E27T / PPS2_E27T_RDT」走不到，不產生 JSON（STRICT_PATHS=True）。
 規則沒收到（收集腳本回 2），不分析 —— 少收一頁的規則拿去跑分析只會得到安靜的錯答案。
 ```
 
@@ -1563,6 +1583,11 @@ python tools/analyze_log.py --log-json log.json
 > 那種錯比直接失敗難查得多。
 >
 > 要改成「跳過走不到的、其餘照收」就把 `STRICT_PATHS` 設成 `False`。
+
+第三層以下走不到**不算失敗**：那一層以下不收，前面幾層照收，回 `1`（警告），
+分析照跑。界線在 `REQUIRED_DEPTH`（預設 `2`，見第 4 節）。走不到底的時候
+**不會**去收走得到的那一層底下的子樹 —— 那底下是所有 Category 的規則，收下去
+就是去收別的測項的。
 
 這條路徑上**舊的 `rules.json` 不會被動到**，所以上一次收下來的規則還在。
 
