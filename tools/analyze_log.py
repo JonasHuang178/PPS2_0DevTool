@@ -2927,6 +2927,10 @@ def main():
         logger.info("shareCode: %d 字元" % len(share_code))
         logger.info("prompt   : %d 字元（送進去的是 %s）"
                     % (len(prompt), sent_what))
+        # 全文走 DEBUG：-v 才印。真的送出去的就是這一份（下面交給
+        # ai_utils.ask() 的是同一個變數），重問那一次送的是這一份再加上
+        # ai_utils.REASK_HINT。要單獨拿這一份就用 --dry-run（走 stdout）。
+        logger.debug("prompt 全文：\n%s", prompt)
     logger.info("規則來源 : %s" % RULES_SOURCE)
     for rule in EXTRACT_RULES:
         logger.info("規則     : %-6s %-7s 條件 %d 條，可回 %s"

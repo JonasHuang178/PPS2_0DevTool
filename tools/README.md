@@ -253,12 +253,12 @@ python tools/build_single_file.py
 
 ```
   collect_rules_from_confluence   1903 行  tools/collect_rules_from_confluence.py
-  analyze_log                     3003 行  tools/analyze_log.py
+  analyze_log                     3007 行  tools/analyze_log.py
   format_report_note               453 行  tools/format_report_note.py
   run_all                          506 行  tools/run_all.py
 
 寫出 : /…/tools/add_note.py
-共   : 6184 行、203708 字元（4 支來源 5865 行）
+共   : 6188 行、203908 字元（4 支來源 5869 行）
 ```
 
 `add_note.py` 就是要上傳的那一個檔案。命令列和 `run_all.py` 一模一樣：
@@ -1186,6 +1186,36 @@ MAIN_SECTIONS = ("front_info", "main")
 來的就是「第幾行**在送出去的那幾段裡**」，和絕對行號不是同一個座標系，開著會把
 每一筆都擋掉。而只送那一段時那一關本來就沒東西可擋：prompt 裡每一行都在範圍內。
 `CHECK_EVIDENCE_IS_LINE`（evidence 必須是 log 裡完整的一行）照樣在。
+
+#### 看真的送出去的那一份 prompt
+
+兩條路，拿到的是**同一個字串**（`--dry-run` 印的和交給 `ai_utils.ask()` 的是同一
+個變數）：
+
+```bash
+# 一、不呼叫 AI，prompt 走 stdout —— 要存檔就重導
+python tools/analyze_log.py mylog.log --dry-run > prompt.txt
+
+# 二、真的跑那一次，全文走 DEBUG（stderr）
+python tools/analyze_log.py mylog.log -v 2> run.log
+```
+
+```
+prompt   : 4681 字元（送進去的是 main 段的第 20 - 25 行）     ← 一直都有
+[2026-12-10 14:36:36.124] [ PY DEBUG ] prompt 全文：          ← 只有 -v 才有
+你是一個 log 分析助手。請對下面這份 log 做兩件事：…
+```
+
+`run_all.py` / `add_note.py` 的 `-v` 會往下傳，所以整條流程跑一次也看得到。
+
+**重問那一次送出去的不是這一份。** 回覆的形狀不對時會重問（`AI_REASK`，預設 1
+次），那一次送的是這一份**再加上** `ai_utils.REASK_HINT`：
+
+```
+（原本那一整份）
+
+只回覆結果本身，不要任何開場白、說明或註解。
+```
 
 `pre`／`post` 那兩頁上**沒有額外資訊表**，所以：
 
