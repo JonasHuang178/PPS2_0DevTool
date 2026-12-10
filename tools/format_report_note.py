@@ -228,8 +228,19 @@ def note_lines(notes):
     return ([NOTE_LEAD] if NOTE_LEAD else []) + out
 
 
-def extract_lines(extracts, section=""):
-    """額外資訊，一條一行。section 是這份報告判的是哪一段。"""
+def extract_lines(extracts, section="", rules=None):
+    """額外資訊，一條一行。
+
+    section 是這份報告判的是哪一段；rules 是這一次**有幾條額外資訊規則**
+    （報告 JSON 的 extract_rules），舊報告沒有那個鍵時是 None。
+
+    規則一條都沒有的時候整區不出現，而不是印「（沒有抓到額外資訊）」：那句話
+    是給「有規則、這次沒命中」用的，而這裡是 Confluence 上根本沒有那張表 ——
+    印出來會讓看票的人去翻一張不存在的表。兩種分得開要靠 rules，因為
+    extracts 是空陣列這件事本身講不出是哪一種。
+    """
+    if rules == 0:
+        return []
     if not extracts and section in SECTIONS_WITHOUT_EXTRACTS:
         return []
 
@@ -296,6 +307,12 @@ def _section_name(report):
     return clean(section.get("name"))
 
 
+def _extract_rules(report):
+    """這份報告有幾條額外資訊規則。舊版的報告沒有這個鍵，回 None。"""
+    count = report.get("extract_rules")
+    return count if isinstance(count, int) else None
+
+
 def result_lines(report):
     """整次測試判定那一行。沒開、沒有那個鍵、或 log 裡沒有結果區塊時回 []。
 
@@ -332,7 +349,8 @@ def build_paragraphs(report):
 
     groups = [
         head + note_lines(report.get("notes") or []),
-        extract_lines(report.get("extracts") or [], _section_name(report)),
+        extract_lines(report.get("extracts") or [], _section_name(report),
+                      _extract_rules(report)),
         verdict_lines(report.get("verdict") or []),
         [CLOSING] if CLOSING else [],
     ]

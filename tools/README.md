@@ -252,12 +252,12 @@ python tools/build_single_file.py
 
 ```
   collect_rules_from_confluence   1612 行  tools/collect_rules_from_confluence.py
-  analyze_log                     3088 行  tools/analyze_log.py
-  format_report_note               453 行  tools/format_report_note.py
+  analyze_log                     3116 行  tools/analyze_log.py
+  format_report_note               471 行  tools/format_report_note.py
   run_all                          500 行  tools/run_all.py
 
 寫出 : /…/tools/add_note.py
-共   : 5971 行、195852 字元（4 支來源 5653 行）
+共   : 6017 行、197446 字元（4 支來源 5699 行）
 ```
 
 `add_note.py` 就是要上傳的那一個檔案。命令列和 `run_all.py` 一模一樣：
@@ -854,6 +854,7 @@ python tools/analyze_log.py --log-json log.json -o report.json
   "log": "/.../mylog.log",
   "log_json": "",
   "rules_source": "/.../tools/rules.json",
+  "extract_rules": 3,
   "section":  { "name": "main", "lines": [20, 25], "why": "log 說這一段 FAIL" },
   "test_result": { "present": true, "verdict": "FAIL", "passed": false,
                    "duration": "00:01:45",
@@ -869,6 +870,9 @@ python tools/analyze_log.py --log-json log.json -o report.json
 
 `report` 給人看，其餘欄位給程式接下一棒 —— 兩者出自同一次分析，不會對不起來。
 AI 回的 `conds`（它選了哪幾個編號）**不寫進去**，那是過程不是報告內容。
+
+`extract_rules` 是**這一次有幾條額外資訊規則**，不是 `extracts` 有幾筆。兩個都
+要是因為「有規則但這次沒命中」和「根本沒有那張表」要分得開（見 4.6）。
 
 `test_result` 和 `verdict` 是**兩件不同的事**，所以分兩個鍵：
 
@@ -1220,7 +1224,7 @@ prompt 有**三份**完整的樣板，照現行規則集挑 —— 空的那一�
 | 規則集 | 樣板 |
 |---|---|
 | 兩份清單都有 | `PROMPT_TEMPLATE`（兩件事） |
-| 一條額外資訊都沒有 | `PROMPT_TEMPLATE_CASES_ONLY`（判 `pre`／`post` 的常態） |
+| 一條額外資訊都沒有 | `PROMPT_TEMPLATE_CASES_ONLY`（判 `pre`／`post` 的常態，判 `main` 時也走這一份） |
 | 一個案例都沒有 | `PROMPT_TEMPLATE_EXTRACTS_ONLY`（那幾頁還沒寫案例，見 4.6） |
 
 `pre`／`post` 那兩頁上**沒有額外資訊表**，所以：
@@ -1321,14 +1325,35 @@ log 分析結果（sample_fail.log）
   —— 那樣會得到一個**看起來完全正常**的錯答案：案例編號是真的、句子是真的，
   只是那一份清單根本不是在講這個階段。腳本裡也沒有內建的可以頂（見第 6 節）。
 
-> **不能少的是額外資訊。** 一條都沒有（而且不是判 `pre`／`post`）就沒有要問
-> AI 的事，報告上只會剩一句「找不到案例清單」，所以那時直接失敗：
->
-> ```
-> 規則載入失敗：/…/rules.json 的內容有問題：/…/rules.json 裡一條額外資訊都沒有
-> ```
->
-> 兩邊都空的話訊息會多一句「（案例也一個都沒有）」。
+#### 額外資訊是空的時候：那一區輸出空字串
+
+對稱的那一邊，處置一樣 —— **不失敗**。`extracts` 是 `[]`（Confluence 上那幾層
+頁面都沒有「額外資訊」那一張表）時，案例照判，只有額外資訊那一區不出現：
+
+```
+⚠️ /…/rules.json 的 extracts 一條額外資訊都沒有 —— 路徑上那幾層頁面都沒有「額外資訊」
+那一張表，或是有表但標頭對不上（收集腳本會在那一頁印提醒）
+⚠️ 沒有額外資訊可以抓，所以報告上 [額外資訊] 那一區不出現（不是「0 筆」—— 那看起來像
+這次沒命中）。
+```
+
+prompt 換成只做「第二件事」的那一份（`PROMPT_TEMPLATE_CASES_ONLY`，和判
+`pre`／`post` 用的是同一份）。
+
+**「0 筆」和「整區不出現」是兩件不同的事**，要分得開：
+
+| | 意思 | 報告 | 貼用文字 |
+|---|---|---|---|
+| 有規則、這次沒命中 | 這份 log 裡沒有那些字串 | `[額外資訊] 0 筆`／`（無）` | `* （沒有抓到額外資訊）` |
+| 根本沒有額外資訊規則 | Confluence 上沒有那張表 | 整區不出現 | 整區不出現 |
+
+報告 JSON 多了一個 `extract_rules` 鍵（**這一次有幾條規則**，不是抓到幾筆）就是
+為了讓 `format_report_note.py` 分得出這兩種 —— 光看 `extracts` 是空陣列講不出是
+哪一種。沒有這個鍵的舊報告照原本的行為印。
+
+> 兩份清單都空的時候**連 AI 都不呼叫**，報告只剩 log 自己講的事實（判定段落、
+> 整次的判定、執行時間、device／pattern 那十幾格欄位）。那些照樣有用，所以也
+> 不失敗。
 
 #### 真的壞掉的時候才失敗
 
@@ -1338,8 +1363,8 @@ log 分析結果（sample_fail.log）
 |---|---|
 | `cases` 是 `[]`（判 `main`） | 照跑，只問額外資訊，報告寫「找不到案例清單」 |
 | `phase_cases.pre` 是 `[]`，或鍵不在 | 照跑，不呼叫 AI，報告寫「找不到案例清單」 |
-| `extracts` 是 `[]`（判 `main`） | **失敗**（沒有要問 AI 的事了） |
-| `extracts` 與 `cases` 都是 `[]` | **失敗** |
+| `extracts` 是 `[]` | 照跑，只判案例，額外資訊那一區不出現 |
+| `extracts` 與 `cases` 都是 `[]` | 照跑，不呼叫 AI，報告只剩 log 的事實 |
 | 整份 JSON 沒有 `phase_cases` | 失敗（這是舊版收集腳本產的，重跑一次就有） |
 | `phase_cases` 不是物件 | 失敗 |
 | `phase_cases.pre` 不是陣列 | 失敗 |

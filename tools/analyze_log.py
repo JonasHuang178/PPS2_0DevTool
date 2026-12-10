@@ -131,17 +131,23 @@ create_server_result 彙總（任一個 Fail 就算 post Fail），同樣已經�
 三份清單之間不互相頂替：判 pre 時讀不到 Pre-process 那一頁的清單就失敗，不會拿
 main 的案例去判 pre。
 
-**案例清單是空的不算錯誤**，哪一份都一樣（cases、phase_cases.pre、
-phase_cases.post）—— 那表示 Confluence 上那一頁還沒寫。這一支照跑完，報告上那
-一筆判定寫 NO_CASES_CASE，其餘欄位照出：
+**清單是空的一律不算錯誤**，哪一份都一樣（extracts、cases、phase_cases.pre、
+phase_cases.post）—— 那表示 Confluence 上那一頁還沒寫。這一支照跑完，缺的那
+一半在報告上寫明，其餘欄位照出：
 
-  * 額外資訊還有（判 main 的常態）→ prompt 只剩「第一件事」
-    （PROMPT_TEMPLATE_EXTRACTS_ONLY），照問、照出 [額外資訊] 區塊。判定那一半
-    不問 AI，因為清單是空的就沒有東西可選。
-  * 額外資訊也沒有（判 pre／post 的常態）→ 連 AI 都不呼叫。
+  * 只缺案例 → prompt 只剩「第一件事」（PROMPT_TEMPLATE_EXTRACTS_ONLY），額外
+    資訊照問照出；判定那一筆寫 NO_CASES_CASE，不問 AI（清單是空的就沒有東西
+    可選）。
+  * 只缺額外資訊 → prompt 只剩「第二件事」（PROMPT_TEMPLATE_CASES_ONLY），案例
+    照判；[額外資訊] 那一區**整區不出現**，不是「0 筆」—— 0 筆看起來像這次沒
+    命中，而實際上是根本沒有那張表。貼用文字那一邊靠報告 JSON 的 extract_rules
+    分辨這兩件事。
+  * 兩邊都缺 → 連 AI 都不呼叫，報告就只剩 log 自己講的那些事實（判定段落、整次
+    的判定、執行時間、device／pattern 那十幾格欄位）。那些照樣有用。
 
-不能少的是**額外資訊**：一條都沒有（而且不是判 pre／post）就沒有要問 AI 的事，
-報告上只會剩一句「找不到案例清單」，所以那時直接失敗。
+所以規則的內容**少到什麼程度都不會讓這一支失敗**。會失敗的是收不到規則（路徑
+走不到、JSON 讀不開）、log 本身讀不了或切不出階段、以及 AI 那一通呼叫失敗
+（逾時、連不上、回來的形狀重問完還是不對）。
 
 
 輸入的規則 JSON
@@ -1201,11 +1207,13 @@ def rules_text_from_json(data, where, phase=""):
     **一條都不讀**：那兩頁上沒有「額外資訊」表，額外資訊的規則寫在測項頁上、
     屬於 main。所以這條路上「一條額外資訊都沒有」是正常的，不是收漏了。
 
-    **案例一個都沒有不算錯**（哪一份清單都一樣）：把理由記在 NO_CASES_WHY 上，
-    報告那一筆判定寫 NO_CASES_CASE，額外資訊照問照出。額外資訊才是不能少的 ——
-    一條都沒有就沒有東西可以問了，那時才失敗。
+    **清單是空的一律不算錯**，哪一份都一樣：把理由記在 NO_CASES_WHY／
+    NO_EXTRACTS_WHY 上，有的那一半照問照出，缺的那一半在報告上寫明（案例寫
+    NO_CASES_CASE，額外資訊那一區整區不出現）。兩份都空的時候連 AI 都不呼叫，
+    報告就只剩 log 自己講的那些事實 —— 判定段落、整次的判定、執行時間、
+    device／pattern 那十幾格欄位。那些照樣有用，所以也不失敗。
     """
-    global NO_CASES_WHY
+    global NO_CASES_WHY, NO_EXTRACTS_WHY
 
     if not isinstance(data, dict):
         raise ValueError("%s 的最外層不是物件，而是 %s"
@@ -1222,11 +1230,10 @@ def rules_text_from_json(data, where, phase=""):
                 raise ValueError("%s 的 %s 不是陣列，而是 %s"
                                  % (where, name, type(rows).__name__))
         if not extracts:
-            # 額外資訊是這一支唯一非得有的東西：一條都沒有就沒有要問 AI 的事，
-            # 報告上會只剩「找不到案例清單」一句話。所以這裡才失敗。
-            raise ValueError(
-                "%s 裡一條額外資訊都沒有%s"
-                % (where, "（案例也一個都沒有）" if not cases else ""))
+            NO_EXTRACTS_WHY = (
+                "%s 的 extracts 一條額外資訊都沒有 —— 路徑上那幾層頁面都沒有"
+                "「額外資訊」那一張表，或是有表但標頭對不上（收集腳本會在那一頁"
+                "印提醒）" % where)
         if not cases:
             NO_CASES_WHY = (
                 "%s 的 cases 一個案例都沒有 —— 路徑上那幾層頁面都沒有「案例清單」"
@@ -1268,11 +1275,18 @@ RULE_BY_ITEM = {}
 ITEM_NAMES = []
 CASE_TABLE = {}
 
-# 階段頁的案例清單是空的時候，為什麼空的。空字串表示沒這回事。
+# 案例清單是空的時候，為什麼空的。空字串表示沒這回事。
 #
-# 由 _phase_cases() 填，load_rules() 每次重置。不是錯誤，而是一個要寫進報告的
-# 事實 —— 分析照跑，報告上那一筆判定寫 NO_CASES_CASE。
+# 由 _phase_cases()／rules_text_from_json() 填，load_rules() 每次重置。不是錯誤，
+# 而是一個要寫進報告的事實 —— 分析照跑，報告上那一筆判定寫 NO_CASES_CASE。
 NO_CASES_WHY = ""
+
+# 額外資訊清單是空的時候，為什麼空的。同樣不是錯誤。
+#
+# 判 pre／post 時那一份本來就是空的（那兩頁上沒有額外資訊表），所以**只有判
+# main 時才填** —— 每一次都填的話，stderr 上會多一句在講一件設計好的事。
+# 報告那一區整區不出現（SUMMARY_EXTRACT_BLOCK_NONE 是空字串）。
+NO_EXTRACTS_WHY = ""
 
 RULES_SOURCE = ""          # summary 與 stderr 都會印，免得悄悄用了舊規則
 NOTES = []                 # Confluence 上「測項說明」那一段，只印在報告上
@@ -1323,10 +1337,11 @@ def load_rules(path, phase=""):
     """
     full = path if os.path.isabs(path) else os.path.join(_HERE, path)
 
-    global NO_CASES_WHY
+    global NO_CASES_WHY, NO_EXTRACTS_WHY
     # 每次重置：這一支在同一個行程裡只載一次規則，但測試會連著呼叫好幾次，
     # 而上一次留下來的理由會讓下一次的報告寫上一份清單的事。
     NO_CASES_WHY = ""
+    NO_EXTRACTS_WHY = ""
 
     try:
         with open(full, "r", encoding="utf-8") as handle:
@@ -2733,6 +2748,11 @@ def build_report_json(data, report, log_path):
         # 的。直接讀檔時是空字串。
         "log_json": LOG_JSON_SOURCE,
         "rules_source": RULES_SOURCE,
+        # 這一次**有幾條額外資訊規則**，不是抓到幾筆。接手的程式要分得出
+        # 「這次沒命中」（有規則、extracts 是空的）和「根本沒有額外資訊規則」
+        # —— format_report_note.py 的「額外資訊」那一區就靠它決定要不要整區
+        # 不印。沒有這個鍵的舊報告照原本的行為走。
+        "extract_rules": len(EXTRACT_RULES),
         # 判定的是哪一段。接手的程式要能分出「這份報告在講 pre」和「在講
         # main」，而從案例編號上看不出來 —— 編號是 Confluence 上寫的，哪一頁
         # 都可以叫 CASE-001。
@@ -3013,6 +3033,14 @@ def main():
         # 0 個時不印空括號。「（）」看起來像清單讀壞了，而真正的情況是
         # 那一頁還沒寫 —— 底下那兩句 ⚠️ 會把成因講完。
         logger.info("案例     : 一個都沒有%s" % where_cases)
+
+    if NO_EXTRACTS_WHY:
+        # 額外資訊清單是空的。**不失敗** —— 報告上那一區整區不出現（空字串），
+        # 其餘照出。判 pre／post 時不會走到這裡（那一份本來就是空的，見
+        # NO_EXTRACTS_WHY 的註解）。
+        logger.warn("%s", NO_EXTRACTS_WHY)
+        logger.warn("沒有額外資訊可以抓，所以報告上 [額外資訊] 那一區不出現"
+                    "（不是「0 筆」—— 那看起來像這次沒命中）。")
 
     if NO_CASES_WHY:
         # 案例清單是空的。**不失敗** —— 報告照出，那一筆判定寫明找不到清單，
