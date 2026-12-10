@@ -317,6 +317,11 @@ import os                                   # noqa: E402
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(_REPO_ROOT, "scripts"))
 
+# 診斷訊息、警告、進度一律走 script_utils/logger —— 專案裡唯一設定 logging 的
+# 地方，全部等級都印在 stderr（openspec/specs/script-envelope「統一的診斷
+# 輸出模組」、「輸出通道分離」）。stdout 只留給結果。
+from script_utils import logger             # noqa: E402
+
 
 # ---------------------------------------------------------------------------
 # 一、把 storage 裡的表格拆成「列 × 格 × 段」
@@ -888,12 +893,10 @@ def check_depths(paths):
     if not bad:
         return
 
-    print("路徑必須是 %d 層（PATH_DEPTH），下面這幾條不對：" % PATH_DEPTH,
-          file=sys.stderr)
+    logger.error("路徑必須是 %d 層（PATH_DEPTH），下面這幾條不對：" % PATH_DEPTH)
     for path in bad:
-        print("  %d 層：%s" % (len(path), " / ".join(path)), file=sys.stderr)
-    print("要收整支而不是某一頁的話，把 PATH_DEPTH 設成 None，或改用 --all。",
-          file=sys.stderr)
+        logger.error("  %d 層：%s" % (len(path), " / ".join(path)))
+    logger.error("要收整支而不是某一頁的話，把 PATH_DEPTH 設成 None，或改用 --all。")
     # 和「路徑走不到」一樣算什麼都沒產出，所以同樣回 2。
     raise SystemExit(2)
 
@@ -950,8 +953,8 @@ class ConfluencePages(object):
             if len(rest) >= 2:
                 space_key = unquote(rest[0])
                 page_title = unquote(rest[1].replace("+", " "))
-                print("%s 是 display 連結，改用空間 + 標題尋找：%s / %s"
-                      % (what, space_key, page_title), file=sys.stderr)
+                logger.info("%s 是 display 連結，改用空間 + 標題尋找：%s / %s"
+                            % (what, space_key, page_title))
                 page = self._api.find_page(
                     CONFLUENCE_URL, CONFLUENCE_TOKEN, space_key, page_title,
                     verify_ssl=VERIFY_SSL)
@@ -959,7 +962,7 @@ class ConfluencePages(object):
                     raise SystemExit(
                         "%s：空間 %s 裡找不到標題為「%s」的頁面"
                         % (what, space_key, page_title))
-                print("%s 的 id = %s" % (what, page.get("id")), file=sys.stderr)
+                logger.info("%s 的 id = %s" % (what, page.get("id")))
                 return page.get("id") or ""
 
         raise SystemExit(
@@ -980,25 +983,24 @@ class ConfluencePages(object):
                 "只填 SPACE_KEY 的話請改用路徑模式，例如 PATHS = [\"v1.0\"]。")
 
         root_id = self.resolve_id(ROOT_PAGE, "ROOT_PAGE")
-        print("請求     : %s/rest/api/content/%s?expand=body.storage"
-              % (CONFLUENCE_URL.rstrip("/"), root_id), file=sys.stderr)
+        logger.info("請求     : %s/rest/api/content/%s?expand=body.storage"
+                    % (CONFLUENCE_URL.rstrip("/"), root_id))
         return self.page(root_id)
 
     def top(self, title):
         """路徑的第一層。ROOT_PAGE 有填就從它的子頁找，否則用空間 + 標題查。"""
         if ROOT_PAGE:
             root_id = self.resolve_id(ROOT_PAGE, "ROOT_PAGE")
-            print("請求     : %s/rest/api/content/%s/child/page"
-                  % (CONFLUENCE_URL.rstrip("/"), root_id), file=sys.stderr)
+            logger.info("請求     : %s/rest/api/content/%s/child/page"
+                        % (CONFLUENCE_URL.rstrip("/"), root_id))
             return _match_title(self.children(root_id), title)
 
         if not SPACE_KEY:
             raise SystemExit("ROOT_PAGE 與 SPACE_KEY 都沒填，沒辦法找第一層"
                              "「%s」—— 兩個填一個" % title)
 
-        print("請求     : %s/rest/api/content?spaceKey=%s&title=%s&type=page"
-              % (CONFLUENCE_URL.rstrip("/"), SPACE_KEY, title),
-              file=sys.stderr)
+        logger.info("請求     : %s/rest/api/content?spaceKey=%s&title=%s&type=page"
+                    % (CONFLUENCE_URL.rstrip("/"), SPACE_KEY, title))
         return self._api.find_page(CONFLUENCE_URL, CONFLUENCE_TOKEN,
                                    SPACE_KEY, title, expand=self.expand,
                                    verify_ssl=VERIFY_SSL)
@@ -1525,13 +1527,13 @@ def _check_url():
 def run_single(args, problems):
     """單頁模式：--file 或 --page。回和 collect() 一樣的形狀。"""
     if args.file:
-        print("來源     : %s" % args.file, file=sys.stderr)
+        logger.info("來源     : %s" % args.file)
         with open(args.file, encoding="utf-8") as handle:
             storage = handle.read()
         where = args.file
         page = {"id": None, "title": None}
     elif args.demo:
-        print("來源     : 內建單頁範例（沒有連線）", file=sys.stderr)
+        logger.info("來源     : 內建單頁範例（沒有連線）")
         storage, where = SAMPLE_STORAGE, "demo"
         page = {"id": "demo", "title": "內建範例"}
     else:
@@ -1539,13 +1541,13 @@ def run_single(args, problems):
         pages = ConfluencePages()
         page_id = pages.resolve_id(args.page or PAGE, "--page")
 
-        print("請求     : %s/rest/api/content/%s?expand=body.storage"
-              % (CONFLUENCE_URL.rstrip("/"), page_id), file=sys.stderr)
+        logger.info("請求     : %s/rest/api/content/%s?expand=body.storage"
+                    % (CONFLUENCE_URL.rstrip("/"), page_id))
         page = pages.page(page_id)
         storage = storage_of(page)
         where = page.get("title") or page_id
 
-    print("storage  : %d 字元" % len(storage), file=sys.stderr)
+    logger.info("storage  : %d 字元" % len(storage))
 
     # --page 指到階段頁時照階段頁解析（404 排查的流程就是「同一個 id 用 --page
     # 再跑一次」，那時候不該多報一條「找不到額外資訊」）。--file 認不出來 ——
@@ -1587,34 +1589,32 @@ def run_paths(args, problems):
     given = args.paths or PATHS
     if args.all or not given:
         paths = [[]]
-        print("範圍     : ROOT_PAGE 底下全部（%s）"
-              % ("--all" if args.all else "設定區的 PATHS 是空的"),
-              file=sys.stderr)
+        logger.info("範圍     : ROOT_PAGE 底下全部（%s）"
+                    % ("--all" if args.all else "設定區的 PATHS 是空的"))
     else:
         if not args.paths:
-            print("路徑來源 : 設定區的 PATHS（命令列沒給）", file=sys.stderr)
+            logger.info("路徑來源 : 設定區的 PATHS（命令列沒給）")
         paths = [parse_path(one) for one in given]
         check_depths(paths)
 
     if args.demo:
-        print("來源     : 內建假樹（沒有連線）", file=sys.stderr)
+        logger.info("來源     : 內建假樹（沒有連線）")
         pages = FakePages()
     else:
         _check_url()
-        print("站台     : %s" % CONFLUENCE_URL, file=sys.stderr)
-        print("第一層   : %s" % ("ROOT_PAGE %s 的子頁" % ROOT_PAGE if ROOT_PAGE
-                                 else "空間 %s" % SPACE_KEY), file=sys.stderr)
+        logger.info("站台     : %s" % CONFLUENCE_URL)
+        logger.info("第一層   : %s" % ("ROOT_PAGE %s 的子頁" % ROOT_PAGE if ROOT_PAGE
+                                       else "空間 %s" % SPACE_KEY))
         pages = ConfluencePages()
 
     for path in paths:
         if path:
-            print("路徑     : %s" % " / ".join(path), file=sys.stderr)
-    print("往下     : %s、最多 %s 頁"
-          % ("不限層數" if SUBTREE_LEVELS is None
-             else "最多 %d 層" % SUBTREE_LEVELS,
-             MAX_PAGES if MAX_PAGES is not None else "不限"),
-          file=sys.stderr)
-    print("-" * 60, file=sys.stderr)
+            logger.info("路徑     : %s" % " / ".join(path))
+    logger.info("往下     : %s、最多 %s 頁"
+                % ("不限層數" if SUBTREE_LEVELS is None
+                   else "最多 %d 層" % SUBTREE_LEVELS,
+                   MAX_PAGES if MAX_PAGES is not None else "不限"))
+    logger.info("-" * 60)
 
     return collect(pages, paths, problems)
 
@@ -1659,7 +1659,10 @@ def main():
     parser.add_argument("--page", help="單頁模式：頁面 id 或網址")
     parser.add_argument("-o", "--out",
                         help="JSON 寫到這個檔（相對於執行時的工作目錄）；不給就用設定區的 OUTPUT_JSON")
+    parser.add_argument("-v", "--verbose", action="store_true",
+                        help="連 DEBUG 等級的診斷訊息也印出來（一律走 stderr）")
     args = parser.parse_args()
+    logger.set_verbose(args.verbose)
 
     if (args.paths or args.all) and (args.file or args.page):
         raise SystemExit("路徑模式與單頁模式不能混用：給路徑或 --all，"
@@ -1681,38 +1684,31 @@ def main():
         # 走不到就作廢：少收一頁的 JSON 拿去跑分析，得到的是安靜的錯答案 ——
         # 比直接失敗難查得多。walk_path 已經把「那一層有哪些頁面」記下來了。
         for one in problems:
-            print("⚠️ %s" % one, file=sys.stderr)
-        print("", file=sys.stderr)
-        print("判定失敗：路徑「%s」走不到，不產生 JSON（STRICT_PATHS=True）。"
-              % exc, file=sys.stderr)
-        print("要讓它跳過走不到的路徑、其餘照收，把 STRICT_PATHS 設成 False。",
-              file=sys.stderr)
+            logger.warn("%s", one)
+        logger.error("判定失敗：路徑「%s」走不到，不產生 JSON（STRICT_PATHS=True）。"
+                     % exc)
+        logger.error("要讓它跳過走不到的路徑、其餘照收，把 STRICT_PATHS 設成 False。")
         return 2
     except Exception as exc:                    # noqa: BLE001
         # 連線類的錯誤帶 code（CONFLUENCE_401、CONFLUENCE_404…），印出來最有用。
         if isinstance(exc, SystemExit):
             raise
         code = getattr(exc, "code", type(exc).__name__)
-        print("拿不到頁面內容（%s）：%s" % (code, exc), file=sys.stderr)
+        logger.error("拿不到頁面內容（%s）：%s" % (code, exc))
 
         # 404 是最常見的失敗，而它的訊息看起來像「頁面不存在」，會讓人
         # 往路徑的方向查 —— 實際上四種成因裡有三種和路徑無關。
         if str(code).endswith("404"):
-            print("", file=sys.stderr)
-            print("CONFLUENCE_404 的四種成因，請照上面印出的「請求」那一行對：",
-                  file=sys.stderr)
-            print("  1. 那個 id 不存在 —— ROOT_PAGE／PAGE 還是範本裡的 123456？",
-                  file=sys.stderr)
-            print("  2. CONFLUENCE_URL 的 context path 不對（少了或多了 "
-                  "/confluence 這一段）", file=sys.stderr)
-            print("  3. PAT 看不到那一頁 —— Confluence 對**沒有權限**的頁面回 "
-                  "404 不回 403", file=sys.stderr)
-            print("  4. PAT 是 Jira 的 —— 兩邊的 token 不能互用，"
-                  "長度看起來一樣", file=sys.stderr)
-            print("", file=sys.stderr)
-            print("同一個 id 用 --page 再跑一次（只讀那一頁、不走階層）："
-                  "讀得到就是路徑或起點設錯，讀不到就是上面 1～4 其中一個。",
-                  file=sys.stderr)
+            logger.error("CONFLUENCE_404 的四種成因，請照上面印出的「請求」那一行對：")
+            logger.error("  1. 那個 id 不存在 —— ROOT_PAGE／PAGE 還是範本裡的 123456？")
+            logger.error("  2. CONFLUENCE_URL 的 context path 不對（少了或多了 "
+                         "/confluence 這一段）")
+            logger.error("  3. PAT 看不到那一頁 —— Confluence 對**沒有權限**的頁面回 "
+                         "404 不回 403")
+            logger.error("  4. PAT 是 Jira 的 —— 兩邊的 token 不能互用，"
+                         "長度看起來一樣")
+            logger.error("同一個 id 用 --page 再跑一次（只讀那一頁、不走階層）："
+                         "讀得到就是路徑或起點設錯，讀不到就是上面 1～4 其中一個。")
         return 1
 
     result = {
@@ -1728,51 +1724,48 @@ def main():
     }
 
     rules_pages = [one for one in collected["pages"] if not one["container"]]
-    print("頁面     : 看了 %d 頁，其中 %d 頁有規則、%d 頁是分類頁"
-          % (len(collected["pages"]), len(rules_pages),
-             len(collected["pages"]) - len(rules_pages)), file=sys.stderr)
-    print("額外資訊 : %d 條（共 %d 個輸出條件）"
-          % (len(result["extracts"]),
-             sum(len(one["conds"]) for one in result["extracts"])),
-          file=sys.stderr)
-    print("案例     : %d 個" % len(result["cases"]), file=sys.stderr)
-    print("階段案例 : %s"
-          % "、".join("%s %d 個" % (one, len(result["phase_cases"][one]))
-                      for one in phase_keys()), file=sys.stderr)
-    print("測項說明 : %d 份" % len(result["notes"]), file=sys.stderr)
+    logger.info("頁面     : 看了 %d 頁，其中 %d 頁有規則、%d 頁是分類頁"
+                % (len(collected["pages"]), len(rules_pages),
+                   len(collected["pages"]) - len(rules_pages)))
+    logger.info("額外資訊 : %d 條（共 %d 個輸出條件）"
+                % (len(result["extracts"]),
+                   sum(len(one["conds"]) for one in result["extracts"])))
+    logger.info("案例     : %d 個" % len(result["cases"]))
+    logger.info("階段案例 : %s"
+                % "、".join("%s %d 個" % (one, len(result["phase_cases"][one]))
+                            for one in phase_keys()))
+    logger.info("測項說明 : %d 份" % len(result["notes"]))
 
     for one in rules_pages:
-        print("  %-28s 額外資訊 %d、案例 %d%s"
-              % (one["path"], one["extracts"], one["cases"],
-                 ("、%s 階段" % one["phase"]) if one.get("phase")
-                 else ("、測項說明" if one.get("note") else "")),
-              file=sys.stderr)
+        logger.info("  %-28s 額外資訊 %d、案例 %d%s"
+                    % (one["path"], one["extracts"], one["cases"],
+                       ("、%s 階段" % one["phase"]) if one.get("phase")
+                       else ("、測項說明" if one.get("note") else "")))
 
     for one in result["notes"]:
         # 說明可能是好幾段，摘要只印第一行 —— 完整的在 JSON 裡。
         first = one["text"].splitlines()[0]
-        print("  %-28s %s%s"
-              % (one["source"]["path"], first[:40],
-                 "…" if len(first) > 40 or "\n" in one["text"] else ""),
-              file=sys.stderr)
+        logger.info("  %-28s %s%s"
+                    % (one["source"]["path"], first[:40],
+                       "…" if len(first) > 40 or "\n" in one["text"] else ""))
 
     if result["overrides"]:
-        print("-" * 60, file=sys.stderr)
+        logger.info("-" * 60)
         for one in result["overrides"]:
-            print("↑ %s" % one, file=sys.stderr)
+            logger.info("↑ %s" % one)
 
     # 缺階段頁：印在 problems **前面**，而且自己講清楚回傳值不會變 —— 兩種訊息
     # 都用 ⚠️ 開頭，不說的話看起來像同一類。
     if result["phase_missing"]:
-        print("-" * 60, file=sys.stderr)
+        logger.info("-" * 60)
         for one in result["phase_missing"]:
-            print("⚠️ %s" % one, file=sys.stderr)
-        print("（還沒寫那一頁不算格式錯，回傳值不變）", file=sys.stderr)
+            logger.warn("%s", one)
+        logger.info("（還沒寫那一頁不算格式錯，回傳值不變）")
 
     if problems:
-        print("-" * 60, file=sys.stderr)
+        logger.info("-" * 60)
         for one in problems:
-            print("⚠️ %s" % one, file=sys.stderr)
+            logger.warn("%s", one)
 
     text = json.dumps(result, ensure_ascii=False, indent=2)
 
@@ -1790,14 +1783,13 @@ def main():
         except (IOError, OSError) as exc:
             # 收完了才寫不出去，最慘的是連收到的東西一起丟掉 —— 所以改走
             # stdout，至少那份 JSON 還在。
-            print("⚠️ 寫不進 %s（%s），改印在 stdout"
-                  % (out_path, getattr(exc, "strerror", exc)), file=sys.stderr)
+            logger.warn("寫不進 %s（%s），改印在 stdout"
+                        % (out_path, getattr(exc, "strerror", exc)))
             print(text)
             return 1
 
-        print("-" * 60, file=sys.stderr)
-        print("寫出       : %s（%d 字元）" % (out_path, len(text)),
-              file=sys.stderr)
+        logger.info("-" * 60)
+        logger.info("寫出       : %s（%d 字元）" % (out_path, len(text)))
     else:
         print(text)
 

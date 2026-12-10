@@ -44,6 +44,7 @@ import sys
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(_ROOT, "scripts"))
 
+from script_utils import logger
 from script_utils import pps_log_utils
 
 
@@ -341,7 +342,10 @@ def main():
                              "（某一段切不開時跑這個）")
     parser.add_argument("--context", type=int, default=3,
                         help="搭配 --lines：每段頭尾各印幾行（預設 3）")
+    parser.add_argument("-v", "--verbose", action="store_true",
+                        help="連 DEBUG 等級的診斷訊息也印出來（一律走 stderr）")
     args = parser.parse_args()
+    logger.set_verbose(args.verbose)
 
     try:
         # include_lines 只在 --json 時有意義 —— 摘要／--lines／--markers 都是
@@ -350,7 +354,7 @@ def main():
                                        include_lines=args.text and args.json)
     except pps_log_utils.PpsLogError as exc:
         # 這支是給人用的，所以直接印一行話就結束，不丟 traceback 出來。
-        print("錯誤：%s" % exc, file=sys.stderr)
+        logger.error("錯誤：%s" % exc)
         return 1
 
     if args.json:

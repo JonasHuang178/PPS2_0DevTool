@@ -67,7 +67,8 @@ import unicodedata
 sys.path.insert(0, os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts"))
 
-from script_utils import pps_log_utils     # noqa: E402  （掛好路徑才 import）
+from script_utils import logger            # noqa: E402  （掛好路徑才 import）
+from script_utils import pps_log_utils     # noqa: E402
 
 
 # ===========================================================================
@@ -190,8 +191,8 @@ def _clear(path):
     try:
         os.remove(path)
     except (IOError, OSError) as exc:
-        print("⚠️ 刪不掉上一次的 %s（%s）—— 這一步要是失敗，留在那裡的會是舊檔"
-              % (path, getattr(exc, "strerror", exc)), file=sys.stderr)
+        logger.warn("刪不掉上一次的 %s（%s）—— 這一步要是失敗，留在那裡的會是舊檔"
+                    % (path, getattr(exc, "strerror", exc)))
 
 
 def _field(doc, group, field):
@@ -258,8 +259,7 @@ def write_log_json(doc, path):
             json.dump(doc, handle, ensure_ascii=False, indent=2)
             handle.write("\n")
     except (IOError, OSError, ValueError) as exc:
-        print("寫不出 %s（%s）" % (path, getattr(exc, "strerror", exc)),
-              file=sys.stderr)
+        logger.error("寫不出 %s（%s）" % (path, getattr(exc, "strerror", exc)))
         return False
     return True
 
@@ -271,17 +271,15 @@ def _why_path_failed(levels, fallback):
     它 —— 只補它不可能知道的那一件事：這四層不是誰手打的，是從這份 log 讀出來
     的，所以「頁面不存在」的意思是 Confluence 上還沒有這個測項的那一頁。
     """
-    print("", file=sys.stderr)
-    print("那一條路徑是照這份 log 組出來的：%s" % " / ".join(levels),
-          file=sys.stderr)
+    logger.error("那一條路徑是照這份 log 組出來的：%s" % " / ".join(levels))
     if fallback:
-        print("第一層是 %r —— 這份 log 裡沒有 APP Release Version，照設定退到"
-              "這個值。" % levels[0], file=sys.stderr)
+        logger.error("第一層是 %r —— 這份 log 裡沒有 APP Release Version，照設定退到"
+                     "這個值。" % levels[0])
     else:
-        print("第一層 %r 是 log 裡的 APP Release Version。Confluence 上走不到"
-              "的話，就是那一頁還沒建。" % levels[0], file=sys.stderr)
-    print("要先驗規則、不想被路徑卡住，可以用 --path 指一條現成的，"
-          "或把設定區的 COLLECT_ARGS 改成 [\"--all\"]。", file=sys.stderr)
+        logger.error("第一層 %r 是 log 裡的 APP Release Version。Confluence 上走不到"
+                     "的話，就是那一頁還沒建。" % levels[0])
+    logger.error("要先驗規則、不想被路徑卡住，可以用 --path 指一條現成的，"
+                 "或把設定區的 COLLECT_ARGS 改成 [\"--all\"]。")
 
 
 def run_step(index, total, title, argv, ok_codes, warn_codes):
@@ -291,30 +289,27 @@ def run_step(index, total, title, argv, ok_codes, warn_codes):
     印、要不要分流，而那三支是「診斷走 stderr、產出走 stdout」的，攔一手就會
     把那個分法弄壞（例如 analyze_log.py --dry-run 的 prompt 走 stdout）。
     """
-    print("")
-    print(STEP_BANNER.format(index=index, total=total, title=title))
-    # 標題要在子行程的輸出之前出現。繼承的檔案描述器各自有自己的緩衝區，
-    # 不先 flush 的話這一行會跑到後面去。
+    logger.info(STEP_BANNER.format(index=index, total=total, title=title))
+    # 標題要在子行程的輸出之前出現。logging 每寫一筆就 flush，所以 stderr
+    # 這一邊不必管；stdout 這一邊這支已經不印東西了，但子行程會印（產出），
+    # 而繼承來的那個描述器有自己的緩衝區 —— 保險起見照樣清一次。
     sys.stdout.flush()
-    sys.stderr.flush()
 
     try:
         code = subprocess.call([_python()] + argv)
     except (IOError, OSError) as exc:
-        print("跑不起來 %s（%s）" % (argv[0], getattr(exc, "strerror", exc)),
-              file=sys.stderr)
+        logger.error("跑不起來 %s（%s）" % (argv[0], getattr(exc, "strerror", exc)))
         return False
 
     if code in warn_codes:
-        print("⚠️ 這一步回 %d —— 上面那些問題照原樣留著，但產出有了，繼續往下。"
-              % code, file=sys.stderr)
+        logger.warn("這一步回 %d —— 上面那些問題照原樣留著，但產出有了，繼續往下。"
+                    % code)
 
     if code in ok_codes:
         return True
 
-    print("", file=sys.stderr)
-    print("第 %d 步（%s）失敗，回傳值 %d —— 停在這裡，後面兩步不跑。"
-          % (index, title, code), file=sys.stderr)
+    logger.error("第 %d 步（%s）失敗，回傳值 %d —— 停在這裡，後面兩步不跑。"
+                 % (index, title, code))
     return False
 
 
@@ -328,17 +323,17 @@ def _produced(path, what):
     """
     if os.path.isfile(path):
         return True
-    print("", file=sys.stderr)
-    print("那一步回 0，但是 %s 沒有出現在 %s —— 上面應該有一行寫檔的警告。"
-          % (what, path), file=sys.stderr)
+    logger.error("那一步回 0，但是 %s 沒有出現在 %s —— 上面應該有一行寫檔的警告。"
+                 % (what, path))
     return False
 
 
 def main():
     try:
-        # line_buffering：這一支的訊息有些走 stdout、有些走 stderr，而 stdout
-        # 被接到管線或檔案時是整塊緩衝的 —— 不開的話 `run_all.py … > out.txt`
-        # 裡面的順序會亂掉（stderr 的錯誤跑到 stdout 的標題前面）。
+        # 這一支自己只印診斷（走 logger，一律 stderr），stdout 從頭到尾留給
+        # 子行程的產出。line_buffering 還是要開：stdout 被接到管線或檔案時是
+        # 整塊緩衝的，而子行程的輸出和這一邊是兩個緩衝區 —— 不開的話
+        # `run_all.py … > out.txt` 裡面的順序會亂掉。
         sys.stdout.reconfigure(encoding="utf-8", errors="replace",
                                line_buffering=True)
         sys.stderr.reconfigure(encoding="utf-8", errors="replace")
@@ -367,13 +362,19 @@ def main():
     parser.add_argument("--path", metavar="四層路徑",
                         help="不照 log 的解析結果組路徑，直接用這一條，"
                              '逗號分隔，例如 "v1.0, ssd, feat, p1"')
+    parser.add_argument("-v", "--verbose", action="store_true",
+                        help="連 DEBUG 等級的診斷訊息也印出來（一律走 stderr）")
     args = parser.parse_args()
+    logger.set_verbose(args.verbose)
+
+    # -v 要往下傳：那三支各自有自己的 logger 設定（同一個模組，不同的行程）。
+    step_flags = ["-v"] if args.verbose else []
 
     log_path = os.path.abspath(args.log)
     if not os.path.isfile(log_path):
-        print("找不到 log：%s" % log_path, file=sys.stderr)
+        logger.error("找不到 log：%s" % log_path)
         if os.path.isdir(log_path):
-            print("（那是一個目錄，不是檔案）", file=sys.stderr)
+            logger.error("（那是一個目錄，不是檔案）")
         return 2
 
     out_dir = args.out_dir or OUT_DIR or _HERE
@@ -382,8 +383,8 @@ def main():
         try:
             os.makedirs(out_dir)
         except (IOError, OSError) as exc:
-            print("建不出 --out-dir %s（%s）"
-                  % (out_dir, getattr(exc, "strerror", exc)), file=sys.stderr)
+            logger.error("建不出 --out-dir %s（%s）"
+                         % (out_dir, getattr(exc, "strerror", exc)))
             return 2
 
     log_json_path = os.path.join(out_dir, LOG_NAME)
@@ -393,71 +394,64 @@ def main():
 
     # 路徑都換成絕對路徑再交出去。那三支的相對路徑規則不一樣（命令列的 -o 相對
     # 於工作目錄，--rules 相對於 tools/），絕對路徑在三支底下都是同一個意思。
-    print("%s: %s" % (_pad("log"), log_path))
-    print("%s: %s" % (_pad("產出"), out_dir))
+    logger.info("%s: %s" % (_pad("log"), log_path))
+    logger.info("%s: %s" % (_pad("產出"), out_dir))
 
     total = 1 + len(STEPS)
 
     # ---- 1. 讀 log -------------------------------------------------------
-    print("")
-    print(STEP_BANNER.format(index=1, total=total, title=PARSE_TITLE))
+    logger.info(STEP_BANNER.format(index=1, total=total, title=PARSE_TITLE))
     _clear(log_json_path)
     try:
         doc = pps_log_utils.parse_file(log_path, include_lines=True)
     except pps_log_utils.PpsLogError as exc:
-        print("讀不了這份 log：%s" % exc, file=sys.stderr)
+        logger.error("讀不了這份 log：%s" % exc)
         return 2
 
-    print("%s: %d 行，%s，找到 %d 個欄位"
-          % (_pad("解析"), doc["source"]["line_count"],
-             _sections_line(doc), doc["found"]))
+    logger.info("%s: %d 行，%s，找到 %d 個欄位"
+                % (_pad("解析"), doc["source"]["line_count"],
+                   _sections_line(doc), doc["found"]))
 
     levels, fallback, missing = derive_path(doc)
     width = max(len(one) for one in PATH_FIELD_LABELS)
     for index, label in enumerate(PATH_FIELD_LABELS):
         group, field = PATH_FIELDS[index]
         value = _field(doc, group, field).strip()
-        print("  第 %d 層 %-*s : %s"
-              % (PATH_FIELD_LEVELS[index], width, label,
-                 value or "（log 裡沒有）"))
+        logger.info("  第 %d 層 %-*s : %s"
+                    % (PATH_FIELD_LEVELS[index], width, label,
+                       value or "（log 裡沒有）"))
 
     if fallback:
-        print("  ↑ 第一層沒有，照設定用 %r" % PATH_LEVEL_1_WHEN_MISSING)
+        logger.info("  ↑ 第一層沒有，照設定用 %r" % PATH_LEVEL_1_WHEN_MISSING)
 
     if missing and not args.path:
-        print("", file=sys.stderr)
-        print("組不出路徑：%s —— 這幾層沒有退路。" % "、".join(missing),
-              file=sys.stderr)
-        print("這份 log 的結果區塊裡應該有一行「Category, Pattern Name」。"
-              "先用 analyze_log.py <log> --facts 看看解析到了什麼。",
-              file=sys.stderr)
+        logger.error("組不出路徑：%s —— 這幾層沒有退路。" % "、".join(missing))
+        logger.error("這份 log 的結果區塊裡應該有一行「Category, Pattern Name」。"
+                     "先用 analyze_log.py <log> --facts 看看解析到了什麼。")
         return 2
 
     if args.path:
         levels = [one.strip() for one in args.path.split(PATH_SEPARATOR)]
-        print("%s: %s（--path 指定的，不是照 log 組的）"
-              % (_pad("路徑"), " / ".join(levels)))
+        logger.info("%s: %s（--path 指定的，不是照 log 組的）"
+                    % (_pad("路徑"), " / ".join(levels)))
     else:
-        print("%s: %s" % (_pad("路徑"), " / ".join(levels)))
+        logger.info("%s: %s" % (_pad("路徑"), " / ".join(levels)))
 
     if not write_log_json(doc, log_json_path):
         return 1
-    print("%s: %s" % (_pad("寫出"), log_json_path))
+    logger.info("%s: %s" % (_pad("寫出"), log_json_path))
 
     # ---- 2. 收規則 -------------------------------------------------------
     title, script, ok_codes, warn_codes = STEPS[0]
     if args.skip_collect:
-        print("")
-        print(STEP_BANNER.format(index=2, total=total, title=title))
-        print("--skip-collect：不收規則，用現成的 %s" % rules_path)
+        logger.info(STEP_BANNER.format(index=2, total=total, title=title))
+        logger.info("--skip-collect：不收規則，用現成的 %s" % rules_path)
         if not os.path.isfile(rules_path):
-            print("", file=sys.stderr)
-            print("但是那個檔案不在。先不帶 --skip-collect 跑一次，"
-                  "或用 --out-dir 指到已經有 %s 的資料夾。" % RULES_NAME,
-                  file=sys.stderr)
+            logger.error("但是那個檔案不在。先不帶 --skip-collect 跑一次，"
+                         "或用 --out-dir 指到已經有 %s 的資料夾。" % RULES_NAME)
             return 2
     else:
-        argv = [_script(script)] + list(COLLECT_ARGS)
+        argv = [_script(script)] + step_flags + list(COLLECT_ARGS)
         if "--all" not in COLLECT_ARGS:
             argv.append(("%s " % PATH_SEPARATOR).join(levels))
         argv += ["-o", rules_path]
@@ -473,7 +467,7 @@ def main():
     # ---- 3. 分析 ---------------------------------------------------------
     title, script, ok_codes, warn_codes = STEPS[1]
     argv = [_script(script), "--log-json", log_json_path,
-            "--rules", rules_path, "-o", report_path]
+            "--rules", rules_path, "-o", report_path] + step_flags
     if args.phase:
         argv += ["--phase", args.phase]
     _clear(report_path)
@@ -484,20 +478,19 @@ def main():
 
     # ---- 4. 組文字 -------------------------------------------------------
     title, script, ok_codes, warn_codes = STEPS[2]
-    argv = [_script(script), report_path, "-o", note_path]
+    argv = [_script(script), report_path, "-o", note_path] + step_flags
     _clear(note_path)
     if not run_step(4, total, title, argv, ok_codes, warn_codes):
         return 1
     if not _produced(note_path, "貼上用的文字"):
         return 1
 
-    print("")
-    print(DONE_LEAD)
+    logger.info(DONE_LEAD)
     for label, path in (("log JSON", log_json_path),
                         ("規則", rules_path),
                         ("報告", report_path),
                         ("貼上用", note_path)):
-        print(DONE_LINE.format(label=_pad(label), path=path))
+        logger.info(DONE_LINE.format(label=_pad(label), path=path))
 
     return 0
 

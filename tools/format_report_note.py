@@ -38,6 +38,15 @@ import json
 import os
 import sys
 
+# 診斷訊息、警告、進度一律走 script_utils/logger —— 專案裡唯一設定 logging 的
+# 地方，全部等級都印在 stderr（openspec/specs/script-envelope「統一的診斷
+# 輸出模組」、「輸出通道分離」）。stdout 只留給結果。
+# scripts/ 不是安裝進去的套件，要自己把它掛上 sys.path。
+sys.path.insert(0, os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts"))
+
+from script_utils import logger            # noqa: E402  （掛好路徑才 import）
+
 
 # ===========================================================================
 # 設定區：版面與句子樣板
@@ -399,7 +408,10 @@ def main():
                              "不給就用設定區的 REPORT_JSON")
     parser.add_argument("-o", "--out", metavar="檔案",
                         help="把這段話寫成純文字檔；不給就只印在畫面上")
+    parser.add_argument("-v", "--verbose", action="store_true",
+                        help="連 DEBUG 等級的診斷訊息也印出來（一律走 stderr）")
     args = parser.parse_args()
+    logger.set_verbose(args.verbose)
 
     path = input_path(args.report)
     report = load_report(path)
@@ -407,12 +419,11 @@ def main():
     try:
         text = build_text(report)
     except ValueError as exc:
-        print("句子樣板有問題：%s" % exc, file=sys.stderr)
+        logger.error("句子樣板有問題：%s" % exc)
         return 1
 
     if not text.strip():
-        print("組出來是空的 —— 設定區的樣板是不是全被設成空字串了？",
-              file=sys.stderr)
+        logger.error("組出來是空的 —— 設定區的樣板是不是全被設成空字串了？")
         return 1
 
     print(text)
@@ -423,17 +434,17 @@ def main():
             try:
                 os.makedirs(folder)
             except (IOError, OSError) as exc:
-                print("⚠️ 建不出資料夾 %s（%s），沒寫成檔案"
-                      % (folder, getattr(exc, "strerror", exc)), file=sys.stderr)
+                logger.warn("建不出資料夾 %s（%s），沒寫成檔案"
+                            % (folder, getattr(exc, "strerror", exc)))
                 return 0
         try:
             with open(args.out, "w", encoding="utf-8") as handle:
                 handle.write(text + "\n")
         except (IOError, OSError) as exc:
-            print("⚠️ 寫不進 %s（%s），沒寫成檔案"
-                  % (args.out, getattr(exc, "strerror", exc)), file=sys.stderr)
+            logger.warn("寫不進 %s（%s），沒寫成檔案"
+                        % (args.out, getattr(exc, "strerror", exc)))
             return 0
-        print("寫出 : %s（%d 字）" % (args.out, len(text)), file=sys.stderr)
+        logger.info("寫出 : %s（%d 字）" % (args.out, len(text)))
 
     return 0
 

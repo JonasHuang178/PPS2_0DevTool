@@ -60,6 +60,49 @@ python tools/format_report_note.py report.json
 `--text` **不能省**：`log.json` 裡沒有每一段的原文，就組不出 prompt，也沒辦法把
 AI 的回答拿去跟 log 比對。忘了加會被明確擋下（見 4.8）。
 
+### 訊息走 stderr，產出走 stdout
+
+每一支的診斷、警告、進度都交給 [`script_utils/logger.py`](../scripts/script_utils/logger.py)
+—— 專案裡唯一設定 logging 的地方，格式和 `scripts/` 底下所有程式、和 Qt 端的
+debug console 對齊：
+
+```
+[2026-12-10 10:14:00.566] [ PY INFO  ] === 1/4 讀 log ===
+[2026-12-10 10:14:00.568] [ PY INFO  ] 解析     : 51 行，五段完整，找到 21 個欄位
+[2026-12-10 10:14:00.594] [ PY WARN  ] 路徑 v1.0 / valition 走不下去：「v1.0」底下沒有「valition」
+[2026-12-10 10:14:00.596] [ PY ERROR ] 第 2 步（收規則）失敗，回傳值 2 —— 停在這裡
+```
+
+**那些全部走 stderr。stdout 只留給產出**，一行診斷都不混進去
+（openspec/specs/script-envelope 的「輸出通道分離」）：
+
+| 走 stdout 的 | |
+|---|---|
+| `analyze_log.py` | 沒帶 `-o` 時的 `report.json`、`--facts` 的 JSON、`--dry-run` 的 prompt |
+| `collect_rules_from_confluence.py` | `-o` 和設定區的 `OUTPUT_JSON` 都沒有（或寫檔失敗）時的 `rules.json` |
+| `format_report_note.py` | 要貼的那一段文字 |
+| `pps_log.py` | 切段摘要、`--json` 的那一份 |
+| `run_all.py` | 自己什麼都不印 —— 它的 stdout 完全空的，產出都在檔案裡 |
+
+所以這樣是安全的，不會有半行訊息跑進去：
+
+```bash
+python tools/analyze_log.py mylog.log --facts > facts.json
+python tools/format_report_note.py report.json > note.txt
+```
+
+`-v`（每一支都有）連 DEBUG 等級一起印，包含 `pps_log_utils` 自己那幾行：
+
+```
+[2026-12-10 10:14:11.958] [ PY DEBUG ] 解析 /…/mylog.log：51 行，完整，找到 21 個欄位
+```
+
+`run_all.py` 的 `-v` 會往下傳給那三支。
+
+> **底下的輸出範例都把 `[時間] [ PY INFO  ] ` 那個前綴省掉了**，只留訊息本身
+> —— 不省的話每一行都多四十個字元，看的是同一件事。範例裡行首的 `⚠️` 代表
+> 那一行實際上是 `[ PY WARN  ]`。
+
 ### 一個指令跑完：`run_all.py`
 
 平常的跑法是一個 log 進去、一段可以貼的文字出來，中間四步不必自己接：
@@ -163,6 +206,7 @@ PATH_FIELD_LEVELS = (1, 3, 4)      # 上面那三個各是第幾層
 | `--skip-collect` | 不收規則，用產出資料夾裡現成的 `rules.json`（Confluence 連不上的時候） |
 | `--phase pre\|main\|post` | 轉交給 `analyze_log.py`，指定判哪一段 |
 | `--path "a, b, c, d"` | 不照 log 組路徑，直接用這一條（驗規則、或樹還沒長好時用） |
+| `-v` / `--verbose` | 連 DEBUG 等級的訊息也印（一律 stderr）。會往下傳給那三支 |
 
 | 回傳值 | |
 |---|---|
@@ -191,13 +235,13 @@ python tools/build_single_file.py
 ```
 
 ```
-  collect_rules_from_confluence   1809 行  tools/collect_rules_from_confluence.py
-  analyze_log                     2964 行  tools/analyze_log.py
-  format_report_note               442 行  tools/format_report_note.py
-  run_all                          498 行  tools/run_all.py
+  collect_rules_from_confluence   1801 行  tools/collect_rules_from_confluence.py
+  analyze_log                     2942 行  tools/analyze_log.py
+  format_report_note               453 行  tools/format_report_note.py
+  run_all                          499 行  tools/run_all.py
 
 寫出 : /…/tools/add_note.py
-共   : 6024 行、197278 字元（4 支來源 5721 行）
+共   : 5998 行、196922 字元（4 支來源 5695 行）
 ```
 
 `add_note.py` 就是要上傳的那一個檔案。命令列和 `run_all.py` 一模一樣：
@@ -374,7 +418,7 @@ AI 呼叫失敗（AI_ERROR）：缺少 requests 套件，無法呼叫 REST API�
 
 > ⚠️ **這一欄原本叫 `關鍵資訊`。** 既有頁面要一頁一頁改標題，因為沒有別名。
 > 忘了改的症狀不是整個失敗，而是：那一頁的額外資訊**收到 0 條**（案例照收），
-> 收集腳本印上面那行 `⚠️` 並回傳 `1`，而分析會「有格式問題但照跑」。
+> 收集腳本以 `[ PY WARN  ]` 印上面那行並回傳 `1`，而分析會「有格式問題但照跑」。
 > 所以看到那行警告就要去改頁面，不要只看回傳值。
 
 用什麼排版都行（項目符號、標題 `h1`～`h6`、一般段落、粗體、有序清單），
@@ -768,9 +812,9 @@ AI 回的 `conds`（它選了哪幾個編號）**不寫進去**，那是過程�
 `log` 那一欄兩種情況都有值，但兩步跑的時候它只是**記錄**——log 的內容是從
 `log_json` 來的，不是從那個路徑讀的。
 
-> **寫檔失敗不會讓整支失敗**（回傳值還是 `0`），只在 stderr 印一行 `⚠️`。
+> **寫檔失敗不會讓整支失敗**（回傳值還是 `0`），只印一行 `[ PY WARN  ]`。
 > 報告已經印出來、分析也真的做完了，為了一個寫檔權限把結果丟掉不划算 —— 但
-> 看到那行 `⚠️` 就是檔案沒寫成，不要以為有。
+> 看到那行 `WARN` 就是檔案沒寫成，不要以為有。
 
 ### 4.5 把報告讀成一段往別處貼的文字
 

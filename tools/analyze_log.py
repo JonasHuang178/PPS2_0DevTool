@@ -856,6 +856,7 @@ _REPO_ROOT = os.path.dirname(_HERE)
 sys.path.insert(0, os.path.join(_REPO_ROOT, "scripts"))
 
 from script_utils import ai_utils          # noqa: E402  （掛好路徑才 import）
+from script_utils import logger            # noqa: E402
 from script_utils import pps_log_utils     # noqa: E402
 
 
@@ -1092,8 +1093,7 @@ def _extract_block(rule, where):
         if not value and key != "item":
             # 項目名稱缺了下面的解析會擋；其餘三欄缺了只是 AI 少了線索，
             # 不該整批失敗，但要讓人看得到。
-            print("⚠️ %s 的 %s 沒有「%s」" % (where, ident, label),
-                  file=sys.stderr)
+            logger.warn("%s 的 %s 沒有「%s」" % (where, ident, label))
             continue
         lines.append("%s：%s" % (label, value))
 
@@ -1281,12 +1281,8 @@ def apply_rules(extracts_text, cases_text, source, notes=None):
 def use_fallback_rules(why):
     """退回這個檔裡的內建規則。"""
     apply_rules(FALLBACK_EXTRACTS, FALLBACK_CASES, "內建規則（%s）" % why)
-    print("", file=sys.stderr)
-    print("⚠️ 使用內建規則，不是 Confluence 的那一份 —— %s" % why,
-          file=sys.stderr)
-    print("⚠️ 分析結果可能和 Confluence 上現在寫的不一樣。",
-          file=sys.stderr)
-    print("", file=sys.stderr)
+    logger.warn("使用內建規則，不是 Confluence 的那一份 —— %s" % why)
+    logger.warn("分析結果可能和 Confluence 上現在寫的不一樣。")
 
 
 def load_rules(path, phase=""):
@@ -1356,10 +1352,10 @@ def collect_rules(paths, demo=False):
     if demo:
         command.append("--demo")
 
-    print("收集規則 : %s" % " ".join(command[1:]), file=sys.stderr)
-    print("=" * 60, file=sys.stderr)
+    logger.info("收集規則 : %s" % " ".join(command[1:]))
+    logger.info("=" * 60)
     code = subprocess.call(command)
-    print("=" * 60, file=sys.stderr)
+    logger.info("=" * 60)
     return code, out
 
 
@@ -1499,12 +1495,10 @@ def log_text_from_doc(doc, where):
         # 直接報錯的話，一份好端端的 log（pre 判定 FAIL、main 整段沒跑）會
         # 整條流程跑不動；靜靜跳過的話，後面每一行的行號都會差。
         shown = "、".join(str(one) for one in holes[:10])
-        print("⚠️ %s 第 %s%s 行不屬於任何區段，--text 沒有帶它們的原文；"
-              "那幾行以佔位字串代替，行號不受影響。"
-              % (where, shown, " 等" if len(holes) > 10 else ""),
-              file=sys.stderr)
-        print("⚠️ 要那幾行的原文，改走一步的路：analyze_log.py <log>（直接讀 log 檔）。",
-              file=sys.stderr)
+        logger.warn("%s 第 %s%s 行不屬於任何區段，--text 沒有帶它們的原文；"
+                    "那幾行以佔位字串代替，行號不受影響。"
+                    % (where, shown, " 等" if len(holes) > 10 else ""))
+        logger.warn("要那幾行的原文，改走一步的路：analyze_log.py <log>（直接讀 log 檔）。")
         for number in holes:
             slots[number - 1] = GAP_PLACEHOLDER % number
 
@@ -1559,8 +1553,7 @@ def load_log_doc(path):
         if STRICT_LOG_JSON_VERSION:
             raise SystemExit(line + "\n（設定區的 STRICT_LOG_JSON_VERSION 設成 "
                                     "False 就只警告不擋）")
-        print("⚠️ " + line + "：照跑，但某一段讀不到的話先想這件事。",
-              file=sys.stderr)
+        logger.warn(line + "：照跑，但某一段讀不到的話先想這件事。")
 
     try:
         log_text = log_text_from_doc(doc, where)
@@ -1857,38 +1850,35 @@ def collect_facts(doc, log_path):
     }
 
 
-def print_test_result(doc, stream=None):
+def print_test_result(doc):
     """把 log 自己講的判定印在診斷那幾行裡。
 
     和 tools/pps_log.py 的「測試結果」那一段看到的是同一份資料，排版壓成兩行
     —— 這裡是診斷，要看完整的就跑那一支。
     """
-    stream = stream or sys.stderr
     result = doc.get("test_result") or {}
 
     if not result.get("present"):
-        print("測試結果 : （找不到結果區塊：post 之後沒有 [Test Pass ] / "
-              "[Test Fail ]，或它上下沒有分隔線夾住）", file=stream)
+        logger.info("測試結果 : （找不到結果區塊：post 之後沒有 [Test Pass ] / "
+                    "[Test Fail ]，或它上下沒有分隔線夾住）")
         return
 
     when = ""
     if result.get("start_time"):
         when = "，%s → %s" % (result["start_time"], result["end_time"])
-    print("測試結果 : %s（第 %s 行，執行 %s%s）"
-          % (result.get("verdict_text") or "（找不到判定）",
-             "%d - %d" % tuple(result["lines"]) if result.get("lines") else "?",
-             result.get("duration") or "算不出來",
-             when),
-          file=stream)
+    logger.info("測試結果 : %s（第 %s 行，執行 %s%s）"
+                % (result.get("verdict_text") or "（找不到判定）",
+                   "%d - %d" % tuple(result["lines"]) if result.get("lines") else "?",
+                   result.get("duration") or "算不出來",
+                   when))
 
     if result.get("pattern_name") or result.get("pattern_category"):
-        print("  pattern  : %s（%s）"
-              % (result.get("pattern_name") or "（拆不出來）",
-                 result.get("pattern_category") or "?"),
-              file=stream)
+        logger.info("  pattern  : %s（%s）"
+                    % (result.get("pattern_name") or "（拆不出來）",
+                       result.get("pattern_category") or "?"))
 
 
-def warn_verdict_mismatch(doc, stream=None):
+def warn_verdict_mismatch(doc):
     """整份的判定和挑段落的結果對不上時，警告一句。
 
     只警告，不改挑段落的結果 —— 兩邊問的是不同的問題（「這次測試過不過」與
@@ -1897,7 +1887,6 @@ def warn_verdict_mismatch(doc, stream=None):
     if not WARN_ON_VERDICT_MISMATCH:
         return
 
-    stream = stream or sys.stderr
     verdict, present = verdict_of(doc)
     if not present or not verdict:
         return
@@ -1905,20 +1894,18 @@ def warn_verdict_mismatch(doc, stream=None):
     failed = failed_sections(doc)
 
     if verdict in PASS_VERDICTS and failed:
-        print("⚠️ log 說整份 %s，但 %s 是失敗的（%s）—— 判定照那一段走。"
-              % (verdict,
-                 "／".join(name for name, _why in failed),
-                 "；".join(why for _name, why in failed)),
-              file=stream)
+        logger.warn("log 說整份 %s，但 %s 是失敗的（%s）—— 判定照那一段走。"
+                    % (verdict,
+                       "／".join(name for name, _why in failed),
+                       "；".join(why for _name, why in failed)))
     elif verdict not in PASS_VERDICTS and not failed:
         # 整份 FAIL 而三段的判定都不是 FAIL：失敗的跡象連 log 自己的階段判定
         # 都沒表達出來。判不出來的段落在 pick_section() 就擋掉了，所以走到這裡
         # 的情況是三段都明確說了不是 FAIL —— 那是 log 自己前後不一致。
-        print("⚠️ log 說整份 %s，但 %s 三段的判定都不是 %s —— "
-              "log 自己前後不一致，案例會拿 %s 去判。"
-              % (verdict, "／".join(SECTION_NAMES), SECTION_VERDICT_FAIL,
-                 SECTION_DEFAULT),
-              file=stream)
+        logger.warn("log 說整份 %s，但 %s 三段的判定都不是 %s —— "
+                    "log 自己前後不一致，案例會拿 %s 去判。"
+                    % (verdict, "／".join(SECTION_NAMES), SECTION_VERDICT_FAIL,
+                       SECTION_DEFAULT))
 
 
 def section_lines(doc, name):
@@ -1934,13 +1921,12 @@ def section_lines(doc, name):
     return "\n".join(section.get("text") or ()), span[0], span[1]
 
 
-def print_sections(doc, chosen="", why="", stream=None):
+def print_sections(doc, chosen="", why=""):
     """印出五段的行號範圍，以及這次挑中哪一段。
 
     版面刻意和 tools/pps_log.py 的摘要接近 —— 兩邊看到的是同一份切割，排版也
     一樣的話，拿兩邊的輸出互相核對才不用重新讀一次。
     """
-    stream = stream or sys.stderr
     # 「整段沒跑到」和「檔案斷在這裡」要分開講：pre 判定 FAIL 的 log 沒有
     # main，但它是完整的。混成一句的話，一份好端端的 log 會被說成壞的。
     skipped = doc.get("skipped_sections") or []
@@ -1952,7 +1938,7 @@ def print_sections(doc, chosen="", why="", stream=None):
         state = "完整，但 %s 整段沒跑到" % "、".join(skipped)
     else:
         state = "五段完整"
-    print("切段     : %s" % state, file=stream)
+    logger.info("切段     : %s" % state)
 
     for name in pps_log_utils.SECTION_ORDER:
         section = doc["sections"][name]
@@ -1967,12 +1953,11 @@ def print_sections(doc, chosen="", why="", stream=None):
                                    "" if section["complete"] else " *")
 
         mark = "  ←判定" if name == chosen else ""
-        print("  %-11s %-12s %5d 行%s" % (name, where,
-                                          section["line_count"], mark),
-              file=stream)
+        logger.info("  %-11s %-12s %5d 行%s" % (name, where,
+                                                section["line_count"], mark))
 
     if chosen:
-        print("判定段落 : %s（%s）" % (chosen, why), file=stream)
+        logger.info("判定段落 : %s（%s）" % (chosen, why))
 
 
 # ---------------------------------------------------------------------------
@@ -2683,8 +2668,8 @@ def write_report_json(path, payload):
         try:
             os.makedirs(folder)
         except (IOError, OSError) as exc:
-            print("⚠️ 建不出資料夾 %s（%s），報告沒寫成檔案"
-                  % (folder, getattr(exc, "strerror", exc)), file=sys.stderr)
+            logger.warn("建不出資料夾 %s（%s），報告沒寫成檔案"
+                        % (folder, getattr(exc, "strerror", exc)))
             return False
 
     text = json.dumps(payload, ensure_ascii=False, indent=2)
@@ -2692,11 +2677,11 @@ def write_report_json(path, payload):
         with open(path, "w", encoding="utf-8") as handle:
             handle.write(text + "\n")
     except (IOError, OSError) as exc:
-        print("⚠️ 寫不進 %s（%s），報告沒寫成檔案"
-              % (path, getattr(exc, "strerror", exc)), file=sys.stderr)
+        logger.warn("寫不進 %s（%s），報告沒寫成檔案"
+                    % (path, getattr(exc, "strerror", exc)))
         return False
 
-    print("報告     : %s（%d 字元）" % (path, len(text)), file=sys.stderr)
+    logger.info("報告     : %s（%d 字元）" % (path, len(text)))
     return True
 
 
@@ -2747,7 +2732,10 @@ def main():
                              "整次的判定（PASS／FAIL）、執行時間、"
                              "device／pattern 欄位、五段的行號與原文。"
                              "不需要規則、不呼叫 AI")
+    parser.add_argument("-v", "--verbose", action="store_true",
+                        help="連 DEBUG 等級的診斷訊息也印出來（一律走 stderr）")
     args = parser.parse_args()
+    logger.set_verbose(args.verbose)
 
     if args.demo and not args.paths:
         raise SystemExit("--demo 要配 --paths 才有意義（它是收集那一段的選項）")
@@ -2765,8 +2753,8 @@ def main():
     # 提一句 —— 不然它會被當成 log 讀進去，然後得到一個「AI 什麼都沒抓到」的
     # 結果，而那個結果看起來像規則寫壞了，離成因很遠。
     if args.log and args.log.lower().endswith(".json"):
-        print("⚠️ 第一個參數現在是 **log 的路徑**，不是規則 JSON。", file=sys.stderr)
-        print("⚠️ 要指定規則檔請用 --rules %s。" % args.log, file=sys.stderr)
+        logger.warn("第一個參數現在是 **log 的路徑**，不是規則 JSON。")
+        logger.warn("要指定規則檔請用 --rules %s。" % args.log)
 
     # 規則：--paths 就現在去收，否則讀現成的那一份。
     #
@@ -2775,12 +2763,11 @@ def main():
     if args.paths:
         code, out = collect_rules(args.paths, demo=args.demo)
         if code == 2:
-            print("規則沒收到（收集腳本回 2），不分析 —— 少收一頁的規則拿去跑"
-                  "分析只會得到安靜的錯答案。", file=sys.stderr)
+            logger.error("規則沒收到（收集腳本回 2），不分析 —— 少收一頁的規則拿去跑"
+                         "分析只會得到安靜的錯答案。")
             return 1
         if code == 1:
-            print("⚠️ 收集腳本回報格式問題（見上面），JSON 照產，繼續分析。",
-                  file=sys.stderr)
+            logger.warn("收集腳本回報格式問題（見上面），JSON 照產，繼續分析。")
         rules_path = out
     else:
         rules_path = args.rules or RULES_JSON
@@ -2801,9 +2788,9 @@ def main():
             log_path = os.path.join(_HERE, LOG_FILENAME)
 
         if not os.path.isfile(log_path):
-            print("找不到 log：%s" % log_path, file=sys.stderr)
+            logger.error("找不到 log：%s" % log_path)
             if os.path.isdir(log_path):
-                print("（那是一個目錄，不是檔案）", file=sys.stderr)
+                logger.error("（那是一個目錄，不是檔案）")
             return 1
 
         # utf-8-sig：log 由 Windows 上的工具產生，而那邊的編輯器會在檔頭寫一個
@@ -2817,7 +2804,7 @@ def main():
         doc = split_log(log_text, path=log_path)
 
     if not log_text.strip():
-        print("log 是空的：%s" % (LOG_JSON_SOURCE or log_path), file=sys.stderr)
+        logger.error("log 是空的：%s" % (LOG_JSON_SOURCE or log_path))
         return 1
 
     # 挑段落 → 載那一段的案例清單。
@@ -2828,8 +2815,7 @@ def main():
     if args.facts:
         print(json.dumps(collect_facts(doc, log_path),
                          ensure_ascii=False, indent=2))
-        print("--facts：log 的內容印在 stdout，沒有讀規則也沒有呼叫 AI。",
-              file=sys.stderr)
+        logger.info("--facts：log 的內容印在 stdout，沒有讀規則也沒有呼叫 AI。")
         return 0
 
     section, why = pick_section(doc, args.phase or "")
@@ -2840,9 +2826,9 @@ def main():
 
     if not first:
         # present 但一行都沒有：結束標記就落在它的第一行，而那一行屬於下一段。
-        print("%s 段一行都沒有，沒有東西可以判定 —— 它的結束標記就落在第一行。"
-              % section, file=sys.stderr)
-        print("（--phase 可以指定別的段）", file=sys.stderr)
+        logger.error("%s 段一行都沒有，沒有東西可以判定 —— 它的結束標記就落在第一行。"
+                     % section)
+        logger.error("（--phase 可以指定別的段）")
         return 1
 
     load_rules(rules_path, phase)
@@ -2865,64 +2851,57 @@ def main():
     provider, url, share_code = ai_utils.split_connection(AI_CONNECTION)
 
     # 這幾行走 stderr，stdout 就只有 JSON。
-    print("log      : %s（%d 字元）" % (log_path, len(log_text)), file=sys.stderr)
+    logger.info("log      : %s（%d 字元）" % (log_path, len(log_text)))
     if LOG_JSON_SOURCE:
-        print("log JSON : %s（已經切好段，沒有再讀 log 檔）" % LOG_JSON_SOURCE,
-              file=sys.stderr)
+        logger.info("log JSON : %s（已經切好段，沒有再讀 log 檔）" % LOG_JSON_SOURCE)
     print_sections(doc, section, why)
     print_test_result(doc)
     warn_verdict_mismatch(doc)
     # 端點／shareCode／prompt 這三行只有真的要問 AI 時才印。案例清單是空的時候
     # 印了會誤導 —— 看起來像「送出去了」，而其實這條路一個 byte 都不會送。
     if not NO_CASES_WHY:
-        print("端點     : %s" % url, file=sys.stderr)
-        print("shareCode: %d 字元" % len(share_code), file=sys.stderr)
-        print("prompt   : %d 字元（送進去的是 %s）"
-              % (len(prompt),
-                 "%s 段的第 %d - %d 行" % (section, first, last) if phase
-                 else "整份 log，判定限第 %d - %d 行" % (first, last)),
-              file=sys.stderr)
-    print("規則來源 : %s" % RULES_SOURCE, file=sys.stderr)
+        logger.info("端點     : %s" % url)
+        logger.info("shareCode: %d 字元" % len(share_code))
+        logger.info("prompt   : %d 字元（送進去的是 %s）"
+                    % (len(prompt),
+                       "%s 段的第 %d - %d 行" % (section, first, last) if phase
+                       else "整份 log，判定限第 %d - %d 行" % (first, last)))
+    logger.info("規則來源 : %s" % RULES_SOURCE)
     for rule in EXTRACT_RULES:
-        print("規則     : %-6s %-7s 條件 %d 條，可回 %s"
-              % (rule["ident"], rule["item"], len(rule["conds"]),
-                 "/".join(allowed_conds(rule))), file=sys.stderr)
+        logger.info("規則     : %-6s %-7s 條件 %d 條，可回 %s"
+                    % (rule["ident"], rule["item"], len(rule["conds"]),
+                       "/".join(allowed_conds(rule))))
     where_cases = ("，來自 phase_cases.%s" % phase) if phase else "，來自 cases"
     if CASE_TABLE:
-        print("案例     : %d 個（%s）%s%s"
-              % (len(CASE_TABLE), "、".join(sorted(CASE_TABLE)), where_cases,
-                 "，只回一筆（清單順序＝優先順序）" if SINGLE_VERDICT
-                 else "，符合幾個回幾筆"),
-              file=sys.stderr)
+        logger.info("案例     : %d 個（%s）%s%s"
+                    % (len(CASE_TABLE), "、".join(sorted(CASE_TABLE)), where_cases,
+                       "，只回一筆（清單順序＝優先順序）" if SINGLE_VERDICT
+                       else "，符合幾個回幾筆"))
     else:
         # 0 個時不印空括號。「（）」看起來像清單讀壞了，而真正的情況是
         # 那一頁還沒寫 —— 底下那兩句 ⚠️ 會把成因講完。
-        print("案例     : 一個都沒有%s" % where_cases, file=sys.stderr)
+        logger.info("案例     : 一個都沒有%s" % where_cases)
 
     if NO_CASES_WHY:
         # 案例清單是空的。不失敗、也不問 AI —— prompt 裡那句話是「只能從案例
         # 清單裡選」，清單空的就沒有東西可選，問了只會逼它回 UNKNOWN 或自己
         # 編一個。報告照出，那一筆判定寫明找不到清單，其餘（判定段落、整次的
         # 判定、執行時間、device／pattern 欄位）都還是真的。
-        print("", file=sys.stderr)
-        print("⚠️ %s" % NO_CASES_WHY, file=sys.stderr)
-        print("⚠️ 沒有案例可以對，所以不呼叫 AI —— 報告上那一筆判定寫「%s」，"
-              "其餘內容照出。" % NO_CASES_CASE["case_name"], file=sys.stderr)
-        print("", file=sys.stderr)
+        logger.warn("%s", NO_CASES_WHY)
+        logger.warn("沒有案例可以對，所以不呼叫 AI —— 報告上那一筆判定寫「%s」，"
+                    "其餘內容照出。" % NO_CASES_CASE["case_name"])
         data = no_cases_data()
 
         if args.dry_run:
             # 沒有 prompt 可印（上面那一份的案例清單是空的，印出來只會誤導），
             # 所以這條路上 --dry-run 直接把報告印在 stdout。
-            print("--dry-run：沒有案例可以對，本來就不會呼叫 AI。",
-                  file=sys.stderr)
+            logger.info("--dry-run：沒有案例可以對，本來就不會呼叫 AI。")
 
     else:
         if args.dry_run:
             # prompt 走 stdout，上面那些診斷走 stderr，所以 > 出來的就只有 prompt。
             print(prompt)
-            print("", file=sys.stderr)
-            print("--dry-run：prompt 印在 stdout，沒有呼叫 AI。", file=sys.stderr)
+            logger.info("--dry-run：prompt 印在 stdout，沒有呼叫 AI。")
             return 0
 
         try:
@@ -2937,8 +2916,7 @@ def main():
                 reask=AI_REASK,
             )
         except ai_utils.AiError as exc:
-            print("AI 呼叫失敗（%s）：%s" % (getattr(exc, "code", "AI"), exc),
-                  file=sys.stderr)
+            logger.error("AI 呼叫失敗（%s）：%s" % (getattr(exc, "code", "AI"), exc))
             return 1
 
     # 要看原始 JSON 就把這行的註解拿掉。
@@ -2947,7 +2925,7 @@ def main():
     try:
         report = render_summary(data, log_name=os.path.basename(log_path))
     except ValueError as exc:
-        print("summary 樣板有問題：%s" % exc, file=sys.stderr)
+        logger.error("summary 樣板有問題：%s" % exc)
         return 1
 
     # 先印再寫。報告是主產出，不能因為寫檔那一步出事就看不到。
