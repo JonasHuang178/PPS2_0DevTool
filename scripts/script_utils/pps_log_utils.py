@@ -1208,14 +1208,17 @@ def pattern_fields_from_result(result):
 
 
 # ---------------------------------------------------------------------------
-# 階段判定 → 畫面上的 Stage 三欄
+# 階段判定 → info["stage"]（只記錄，畫面不顯示）
 # ---------------------------------------------------------------------------
 #
-# 畫面上顯示的是**文字**，而文字在這裡決定，不在 Qt 裡：Qt 只做 GUI 是本專案
-# 的頂層原則。`sections` 裡的 PASS / FAIL 仍然是原樣的機器值，兩者各有用途 ——
-# 要比對的程式讀 sections，要顯示的讀這裡。
+# 畫面上只有一個 Result（整次執行的判定）。這一組是**給人讀的字串**，記進
+# JSON 供之後的 Export JSON 與 Jira 報告用。
+#
+# 文字在這裡決定而不是在呼叫端：`sections` 裡的 PASS / FAIL 是原樣的機器值，
+# 要比對的程式讀那裡；要印給人看的讀這裡。兩邊各寫一份字串的話，改了一邊沒
+# 改另一邊是靜默的。
 
-# 畫面上的三個階段 → sections 裡的區段名稱。
+# 三個階段 → sections 裡的區段名稱。
 STAGE_FIELDS = (
     ("pre",  "pre",  "Pre Process"),
     ("main", "main", "Main Process"),
@@ -1239,8 +1242,8 @@ POST_FAIL_LABELS = (
 def stage_fields(sections):
     """把各段的階段判定轉成 info["stage"]，回傳 (欄位, 找到的數量)。
 
-    四個鍵：`pre` / `main` / `post` 是顯示用的文字，`failed` 是第一個判定
-    FAIL 的階段（沒有就是空字串，只記錄不顯示）。
+    四個鍵都**只記錄到 JSON，畫面上不顯示**：`pre` / `main` / `post` 是給人
+    讀的字串，`failed` 是第一個判定 FAIL 的階段（沒有就是空字串）。
 
     三種狀態分得開：
 
@@ -1257,7 +1260,7 @@ def stage_fields(sections):
         verdict = section.verdict if section is not None else ""
 
         if verdict == "FAIL" and name == "post":
-            text = "FAIL (%s)" % _post_fail_detail(section)
+            text = "FAIL (%s)" % _post_fail_detail(section)  # 是哪一個小區域掛的
         elif verdict:
             text = verdict
         elif name in skipped:
@@ -1290,7 +1293,7 @@ def _post_fail_detail(post):
         if region is not None and region.verdict == "FAIL":
             return label
     # 彙總出 FAIL 卻找不到是哪一個：理論上不會發生（FAIL 只能由小區域來），
-    # 但寧可顯示一個誠實的問號，也不要顯示一個空括號讓人以為是漏字。
+    # 但寧可留一個誠實的問號，也不要留一個空括號讓人以為是漏字。
     return "?"
 
 

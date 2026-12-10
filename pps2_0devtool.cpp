@@ -97,18 +97,18 @@ void PPS2_0DevTool::UI_Init()
 {
     setWindowTitle(QString("%1 %2").arg(TOOL_NAME, TOOL_VERSION));
 
-    // 固定尺寸 1280x920。
+    // 固定尺寸 1280x830。
     //
     // 寬度從 1200 加到 1280 是為了 MR 表格：固定欄（編號 / 作者 / 建立日期 /
     // 狀態）合計約 330，左欄約 460，1200 之下標題欄只剩約 324px —— 中文標題
     // 看得到約 22 字。標題是使用者唯一用來認出「是哪一筆 MR」的欄位，被截掉
     // 的話那張表就退化成一行字的清單。
     //
-    // 高度從 830 加到 920 是為了 Log Info 右欄多出來的三列（Pre / Main /
-    // Post Process）。視窗固定尺寸，所以內容長高之後不會出現捲軸，而是把
-    // 下面那幾組的輸入框壓扁 —— Device Info 七列的文字會貼到框線上。那不會
-    // 報任何錯，只是看起來「怪怪的」。
-    setFixedSize(1280, 920);
+    // 高度 830 容得下目前右欄的四組欄位。視窗是固定尺寸，所以右欄再長高
+    // 就不會出現捲軸，而是把下面那幾組的輸入框壓扁 —— Device Info 七列的
+    // 文字會貼到框線上。那不會報任何錯，只是看起來「怪怪的」，所以**往
+    // 右欄加欄位時要一起確認這個高度夠不夠**。
+    setFixedSize(1280, 830);
 
     // 共用的清單選取樣式。
     //
@@ -169,9 +169,6 @@ void PPS2_0DevTool::UI_SetupSignal()
         widgets.patternVersionEdit        = ui->liPatternVersionLineEdit;
         widgets.logExecuteTimeEdit        = ui->liLogExecuteTimeLineEdit;
         widgets.logResultEdit             = ui->liLogResultLineEdit;
-        widgets.stagePreEdit              = ui->liStagePreLineEdit;
-        widgets.stageMainEdit             = ui->liStageMainLineEdit;
-        widgets.stagePostEdit             = ui->liStagePostLineEdit;
         widgets.deviceNameEdit            = ui->liDeviceNameLineEdit;
         widgets.deviceCapacityEdit        = ui->liDeviceCapacityLineEdit;
         widgets.deviceVersionEdit         = ui->liDeviceVersionLineEdit;

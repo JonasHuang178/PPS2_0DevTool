@@ -11,7 +11,7 @@
 |---|---|
 | **Log list**（左） | 來源路徑該層的 `.log` 檔案清單；右下角 Export JSON 與 Export Jira Report |
 | **Pattern Info** | Author、Version |
-| **Log Info** | Execute Time、Result、Pre Process、Main Process、Post Process |
+| **Log Info** | Execute Time、Result |
 | **Device Info** | Device Name、Capacity、Version、Minor、Model Number、Serial Number、Chip ID |
 | **Git Info** | Pattern 分頁，有 Category、Branch、SHA |
 
@@ -45,7 +45,7 @@ Chip ID         : 98 3C 98 B3 76 D7 08 04
 |---|---|
 | Pattern Info 的 Author / Version | **已定案**：`…-… - Author : …, Version : …(g…)` 那一行 |
 | Log Info 的 Execute Time / Result | **已定案**：Result 吃結果區塊的 `[Test Pass ]` / `[Test Fail ]`，Execute Time 是 `Time : 開始 -> 結束` 相減的時長 |
-| Log Info 的 Pre / Main / Post Process | **已定案**：各段結束標記的 `Pass` / `Fail` 後綴。post 由 Exit Test 與 Create Server Result 彙總，任一個 Fail 就 Fail；整段沒跑到顯示 `Not Run` |
+| 各段的 Pre / Main / Post 判定（**只進 JSON，畫面不顯示**） | **已定案**：各段結束標記的 `Pass` / `Fail` 後綴。post 由 Exit Test 與 Create Server Result 彙總，任一個 Fail 就 Fail；整段沒跑到是 `Not Run` |
 | Git Info 的 Category / Branch / SHA | **已定案**：`Binary(…) Version : …` 那一行 |
 
 上面三條搜的範圍是 **`post` 開頭到檔案結尾** —— 收尾那一帶被分隔線切成好幾個

@@ -58,3 +58,4 @@
 | `v3.0.0` | 2026-12-09 | **重新定義五段的邊界**：改用 `----> Start Test....` / `----> Run Pattern....` / `----> Exit Test....` 等階段標記，分隔線不再是邊界。新增階段判定 `verdict`、`post` 的四個小區域（`regions`）與 `gaps`；新增 `sample_partial.log` |
 | `v3.1.0` | 2026-12-09 | 支援三種失敗情境：pre 失敗時**沒有 main 這一段**（`skipped_sections`，不再誤報成中斷）、main 失敗、post 失敗（`post.verdict` 由兩個小區域彙總，任一個 Fail 就 Fail）。新增 `sample_pre_fail.log` 與 `sample_post_fail.log` |
 | `v3.2.0` | 2026-12-10 | 畫面上的 Log Info 多三列：Pre / Main / Post Process（`info.stage`）。post 的 FAIL 會附上掛掉的小區域，整段沒跑到顯示 `Not Run`；視窗高度 830 → 920 |
+| `v3.3.0` | 2026-12-10 | 那三列從畫面上移除（視窗高度改回 830）：畫面只留整次執行的 Result。`info.stage` 四個鍵保留，改成只記錄到 JSON |

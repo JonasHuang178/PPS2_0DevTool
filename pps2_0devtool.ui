@@ -7,7 +7,7 @@
     <x>0</x>
     <y>0</y>
     <width>1280</width>
-    <height>920</height>
+    <height>830</height>
    </rect>
   </property>
   <property name="windowTitle">
@@ -405,48 +405,6 @@
              </item>
              <item row="1" column="1">
               <widget class="QLineEdit" name="liLogResultLineEdit">
-               <property name="readOnly">
-                <bool>true</bool>
-               </property>
-              </widget>
-             </item>
-             <item row="2" column="0">
-              <widget class="QLabel" name="liStagePreLabel">
-               <property name="text">
-                <string>Pre Process</string>
-               </property>
-              </widget>
-             </item>
-             <item row="2" column="1">
-              <widget class="QLineEdit" name="liStagePreLineEdit">
-               <property name="readOnly">
-                <bool>true</bool>
-               </property>
-              </widget>
-             </item>
-             <item row="3" column="0">
-              <widget class="QLabel" name="liStageMainLabel">
-               <property name="text">
-                <string>Main Process</string>
-               </property>
-              </widget>
-             </item>
-             <item row="3" column="1">
-              <widget class="QLineEdit" name="liStageMainLineEdit">
-               <property name="readOnly">
-                <bool>true</bool>
-               </property>
-              </widget>
-             </item>
-             <item row="4" column="0">
-              <widget class="QLabel" name="liStagePostLabel">
-               <property name="text">
-                <string>Post Process</string>
-               </property>
-              </widget>
-             </item>
-             <item row="4" column="1">
-              <widget class="QLineEdit" name="liStagePostLineEdit">
                <property name="readOnly">
                 <bool>true</bool>
                </property>

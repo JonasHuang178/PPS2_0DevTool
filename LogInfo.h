@@ -37,11 +37,6 @@ struct LogInfoWidgets
     QLineEdit *logExecuteTimeEdit;
     QLineEdit *logResultEdit;
 
-    // Log Info：各階段的判定（來自 info["stage"]）
-    QLineEdit *stagePreEdit;
-    QLineEdit *stageMainEdit;
-    QLineEdit *stagePostEdit;
-
     // Device Info
     QLineEdit *deviceNameEdit;
     QLineEdit *deviceCapacityEdit;
@@ -65,9 +60,6 @@ struct LogInfoWidgets
         , patternVersionEdit(Q_NULLPTR)
         , logExecuteTimeEdit(Q_NULLPTR)
         , logResultEdit(Q_NULLPTR)
-        , stagePreEdit(Q_NULLPTR)
-        , stageMainEdit(Q_NULLPTR)
-        , stagePostEdit(Q_NULLPTR)
         , deviceNameEdit(Q_NULLPTR)
         , deviceCapacityEdit(Q_NULLPTR)
         , deviceVersionEdit(Q_NULLPTR)
