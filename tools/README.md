@@ -178,26 +178,23 @@ PATH_FIELD_LEVELS = (2, 3, 4)      # 上面那三個各是第幾層
 | 哪一層不在 | |
 |---|---|
 | 第一層（產品） | **停**，回 `1` |
-| 第二層（版本） | 先用 `PATH_LEVEL_2_WHEN_MISSING`（預設 `develop`）**再走一次**；那一頁也不在才停。新 release 出來、規則還沒搬過去的那段時間，規則就只在 `develop` 那一邊 |
+| 第二層（版本） | **停**，回 `1` |
 | 第三層（Category） | 只收前兩層的規則，**照樣分析**（收集腳本回 `1`，警告一句） |
 | 第四層（Pattern Name） | 只收前三層的規則，照樣分析 |
 
-第三、四層不在不算錯：上層的通則本來就適用，而「這個測項還沒寫專屬規則」是
+**第二層是什麼，由 log 決定，決定好就不再改。** 有 APP Release Version 就用它、
+沒有就用 `develop` —— 然後那一頁在 Confluence 上不存在就是停，不會再換一個名字
+去試。「有 `v1.0` 這個版本但頁面還沒建」是要有人去建那一頁，不是悄悄去收別的
+版本的規則。
+
+第三、四層不在就不算錯：上層的通則本來就適用，而「這個測項還沒寫專屬規則」是
 常態。哪幾層算「一定要有」寫在收集腳本的 `REQUIRED_DEPTH`（預設 `2`）。
 
-重試和截斷都會印出來，不會變成「安靜地換了一條路」：
-
-```
-第 2 步（收規則）失敗，回傳值 2 —— 還有一條路可以試。
-那條路徑走不到。第二層 'v1.0' 是 log 裡的 APP Release Version —— 改用 'develop' 再走一次。
-路徑     : valition / develop / E27T / PPS2_E27T_RDT（第二層退到設定的預設值）
-```
+截斷會印出來，不會變成「安靜地少收了幾頁」：
 
 ```
 路徑 v1.0 / ssd / feat / nope：「v1.0 - ssd - feat」底下沒有「v1.0 - ssd - feat - nope」（第 4 層 nope）。那一層有：v1.0 - ssd - feat - p1、v1.0 - ssd - feat - p2 —— 第 4 層以下不收，只用前 3 層（v1.0 / ssd / feat）的規則。
 ```
-
-`--path` 指定的路徑**不重試**也不退 —— 人指的就照人指的走。
 
 要繞過這一段（驗規則、Confluence 的樹還沒長好）就用 `--path` 指一條，或把設定
 區的 `COLLECT_ARGS` 改成 `["--all"]` 整棵收完。
@@ -258,10 +255,10 @@ python tools/build_single_file.py
   collect_rules_from_confluence   1903 行  tools/collect_rules_from_confluence.py
   analyze_log                     3003 行  tools/analyze_log.py
   format_report_note               453 行  tools/format_report_note.py
-  run_all                          551 行  tools/run_all.py
+  run_all                          506 行  tools/run_all.py
 
 寫出 : /…/tools/add_note.py
-共   : 6229 行、205331 字元（4 支來源 5910 行）
+共   : 6184 行、203708 字元（4 支來源 5865 行）
 ```
 
 `add_note.py` 就是要上傳的那一個檔案。命令列和 `run_all.py` 一模一樣：

@@ -22,8 +22,12 @@ log 只解析一次：第一步的那一份 JSON 既拿來組路徑，也直接�
     第四層   Pattern Name
 
 所以同一支工具對不同的 log 會去收不同的規則 —— 規則跟著測項走，不跟著工具走。
-第二層在 log 裡找不到時退到 PATH_LEVEL_2_WHEN_MISSING（預設 "develop"）；第三、
-四層沒有退路，缺了就停（為什麼，見 derive_path 的說明）。
+第二層看的是 log：**log 裡**沒有 APP Release Version 時退到
+PATH_LEVEL_2_WHEN_MISSING（預設 "develop"）。那是 log 的事，和 Confluence 無關
+—— 不管第二層最後是 "v1.0" 還是 "develop"，那一頁在 Confluence 上不存在就是停，
+不會再換一個名字去試。第三、四層沒有退路，缺了就停（為什麼，見 derive_path）。
+Confluence 上第三層以下的頁面不存在是另一回事，那由收集腳本的 REQUIRED_DEPTH
+決定（走不到的那一層以下不收，前面幾層照收）。
 
 用法：
 
@@ -267,28 +271,6 @@ def write_log_json(doc, path):
     return True
 
 
-def retry_with_develop(levels, fallback, pinned):
-    """第二層走不到的時候，要不要改用 PATH_LEVEL_2_WHEN_MISSING 再走一次。
-
-    回換好的四層，或 None（不重試）。
-
-    為什麼重試：第二層是版本頁，而「那一版的頁面還沒建」是常態 —— 新的 release
-    出來、規則還沒搬過去的那段時間，規則就只在 develop 那一邊。那時候停下來等於
-    「有規則可用卻不用」。重試之後路徑會印出來，也會記一筆警告，所以不會變成
-    「安靜地換了一條路」。
-
-    三種情況不重試：路徑是 --path 指定的（人指的就照人指的走）、第二層本來就
-    已經是那個退路（再試一次是同一條路徑）、或者退路是空字串（設定關掉了）。
-    """
-    if pinned or fallback or not PATH_LEVEL_2_WHEN_MISSING:
-        return None
-    if levels[1] == PATH_LEVEL_2_WHEN_MISSING:
-        return None
-    changed = list(levels)
-    changed[1] = PATH_LEVEL_2_WHEN_MISSING
-    return changed
-
-
 def _why_path_failed(levels, fallback):
     """收規則那一步失敗之後，補一句「這條路徑是怎麼來的」。
 
@@ -307,7 +289,7 @@ def _why_path_failed(levels, fallback):
                  "或把設定區的 COLLECT_ARGS 改成 [\"--all\"]。")
 
 
-def run_step(index, total, title, argv, ok_codes, warn_codes, fatal=True):
+def run_step(index, total, title, argv, ok_codes, warn_codes):
     """跑一步。回 True 表示可以往下走。
 
     子行程的 stdout／stderr 直接繼承，不收進來再印 —— 收進來就得決定什麼時候
@@ -333,12 +315,8 @@ def run_step(index, total, title, argv, ok_codes, warn_codes, fatal=True):
     if code in ok_codes:
         return True
 
-    # fatal=False：呼叫端還有一條路可以試（第二層的退路），所以不要說「停在
-    # 這裡」—— 那一行會變成假的，而看 log 的人會以為整支停了。
-    logger.error("第 %d 步（%s）失敗，回傳值 %d —— %s"
-                 % (index, title, code,
-                    "停在這裡，後面的步驟不跑。" if fatal
-                    else "還有一條路可以試。"))
+    logger.error("第 %d 步（%s）失敗，回傳值 %d —— 停在這裡，後面的步驟不跑。"
+                 % (index, title, code))
     return False
 
 
@@ -480,39 +458,16 @@ def main():
                          "或用 --out-dir 指到已經有 %s 的資料夾。" % RULES_NAME)
             return 2
     else:
-        def collect_argv(four):
-            """收規則那一步的命令列。重試時只有四層會換，其餘一模一樣。"""
-            argv = [_script(script)] + step_flags + list(COLLECT_ARGS)
-            if "--all" not in COLLECT_ARGS:
-                argv.append(("%s " % PATH_SEPARATOR).join(four))
-            argv += ["-o", rules_path]
-            if args.demo:
-                argv.append("--demo")
-            return argv
-
+        argv = [_script(script)] + step_flags + list(COLLECT_ARGS)
+        if "--all" not in COLLECT_ARGS:
+            argv.append(("%s " % PATH_SEPARATOR).join(levels))
+        argv += ["-o", rules_path]
+        if args.demo:
+            argv.append("--demo")
         _clear(rules_path)
-        retry = retry_with_develop(levels, fallback, bool(args.path))
-        if not run_step(2, total, title, collect_argv(levels),
-                        ok_codes, warn_codes, fatal=retry is None):
-            # 第二層那一頁不在的時候再用退路走一次（見 retry_with_develop）。
-            # 走不到的是第一層的話這一次也會失敗，而收集腳本兩次都會指名是
-            # 第一層 —— 多一次請求，換掉「那一版還沒建頁面就整個停掉」。
-            again = retry
-            if again is None:
-                _why_path_failed(levels, fallback)
-                return 1
-            logger.warn("那條路徑走不到。第二層 %r 是 log 裡的 APP Release "
-                        "Version —— 改用 %r 再走一次。"
-                        % (levels[1], PATH_LEVEL_2_WHEN_MISSING))
-            levels = again
-            fallback = True
-            logger.info("%s: %s（第二層退到設定的預設值）"
-                        % (_pad("路徑"), " / ".join(levels)))
-            _clear(rules_path)
-            if not run_step(2, total, title, collect_argv(levels),
-                            ok_codes, warn_codes):
-                _why_path_failed(levels, fallback)
-                return 1
+        if not run_step(2, total, title, argv, ok_codes, warn_codes):
+            _why_path_failed(levels, fallback)
+            return 1
         if not _produced(rules_path, "規則 JSON"):
             return 1
 
