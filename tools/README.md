@@ -251,13 +251,13 @@ python tools/build_single_file.py
 ```
 
 ```
-  collect_rules_from_confluence   1612 行  tools/collect_rules_from_confluence.py
+  collect_rules_from_confluence   1671 行  tools/collect_rules_from_confluence.py
   analyze_log                     3116 行  tools/analyze_log.py
   format_report_note               471 行  tools/format_report_note.py
   run_all                          500 行  tools/run_all.py
 
 寫出 : /…/tools/add_note.py
-共   : 6017 行、197446 字元（4 支來源 5699 行）
+共   : 6076 行、199112 字元（4 支來源 5758 行）
 ```
 
 `add_note.py` 就是要上傳的那一個檔案。命令列和 `run_all.py` 一模一樣：
@@ -661,24 +661,44 @@ Confluence 的頁面標題在**整個空間**裡不能重複 —— 不是兄弟
 同一個空間裡擺兩個產品、而兩邊都有一頁叫 `develop` 的時候，第二頁建不起來。
 **在上面多加一層產品頁解決不了**，父頁面不參與唯一性。
 
-`TITLE_FORMAT` 說「路徑的第 n 層，那一頁的標題怎麼組」：
+`TITLE_FORMAT` 說「路徑的第 n 層，那一頁的標題怎麼組」。三種組法，組出來都以
+**這一層自己的名字**收尾（階段頁認的是結尾，見下）：
 
-| 設定 | 第 1、2、3 層的標題長什麼樣 |
-|---|---|
-| `"{path}"`（預設） | `valition`、`valition - develop`、`valition - develop - E27T` |
-| `"{name}"` | `valition`、`develop`、`E27T` —— 一個空間只擺一個產品時才夠 |
+| 設定 | 四層的標題 | 最長 |
+|---|---|---|
+| `"version"`（預設） | `valition`、`valition/develop`、`develop/E27T`、`develop/PPS2_E27T_RDT` | 21 字 |
+| `"path"` | `valition`、`valition/develop`、`valition/develop/E27T`、`valition/develop/E27T/PPS2_E27T_RDT` | 37 字 |
+| `"name"` | `valition`、`develop`、`E27T`、`PPS2_E27T_RDT` | 15 字 |
 
-串接用的字串是 `TITLE_JOIN`（預設 `" - "`）。
+前綴和名字之間用 `TITLE_JOIN` 串（預設 `"/"`）。舊的寫法 `"{path}"`、`"{name}"`
+還認得（等於 `path`／`name`）；其餘的值在**送出第一個請求之前**就失敗 —— 標題
+組錯不會自己報錯，只會每一層都找不到頁面，而那個訊息會把人帶去查 Confluence
+上的樹，毛病其實在設定區那一行。
 
-**只帶一段前綴不夠。** 同一個產品底下 `develop` 和 `v1.0` 各有一頁 `E27T`，
-前綴法兩邊都組出 `valition-E27T`，照樣撞 —— 名字會在同一個深度、不同的父頁
-底下重複出現。實測同一棵樹的 9 頁：
+`"version"` 是「前綴只帶**第二層**；第二層自己沒有第二層可帶，就帶第一層」。
+這棵樹的第一層是產品、第二層是版本，所以念起來是**版本／自己的名字**，而版本
+頁自己是**產品／版本**。
 
-| | 空間裡重複的標題 |
-|---|---|
-| `"{name}"` | 3 個 |
-| `"{top}-{name}"` | 3 個 |
-| `"{path}"` | **0 個** |
+實測 2 個產品 × 2 個版本 × 各自的 Category 與 Pattern，一共 15 頁：
+
+| | 空間裡重複的標題 | 最長 |
+|---|---|---|
+| `"name"` | 6 個 | 15 字 |
+| `"version"` | **0 個** | 21 字 |
+| `"path"` | **0 個** | 37 字 |
+
+**但兩個 0 不一樣。** `"path"` 的唯一性由構造保證（路徑本來就不會重複）；
+`"version"` 的是靠假設 —— 它要求「同一個第二層名字底下，深層的名字不會重複」。
+兩個產品都會有一頁 `develop`，所以第三、四層的唯一性完全押在「Category 與
+Pattern Name 跨產品不重複」上。型號碼（`E27T`、`E27B`）天生如此；通用名字
+（`common`、`PPS2_RDT`）會撞。**別的樹形要自己重算一次**：第二層不是「各分支
+共用的那個維度」的時候，這個組法保證不了什麼。
+
+假設破掉的時候，撞名是 Confluence 在**建頁那一刻**擋下來的，建頁的人一定看得
+到，所以不會先變成錯答案。但他改名之後腳本就找不到預期的標題，而**第三、四層
+找不到是「記一筆 `problems`、回傳 1、照跑（只用前幾層的規則）」**—— 和「這個
+測項還沒寫專屬規則」長得一樣，不響。第一、二層找不到才是硬失敗。要唯一性由
+構造保證就填 `"path"`。
 
 **只影響「去哪一頁找」。** 路徑本身、`PATH_DEPTH`、覆蓋規則（誰的路徑是誰的
 前綴）、訊息裡印的路徑，用的都還是路徑上那些名字：
@@ -695,17 +715,17 @@ python tools/collect_rules_from_confluence.py "v1.0, ssd, feat, p1"
 走不到的時候會把它**找的那個標題**印出來，和那是第幾層：
 
 ```
-路徑 valition / nope / E27T / x 走不下去：「valition」底下沒有「valition - nope」（第 2 層 nope）。那一層有：valition - develop、valition - v1.0
+路徑 valition / nope / E27T / x 走不下去：「valition」底下沒有「valition/nope」（第 2 層 nope）。那一層有：valition/develop、valition/1.2.3
 ```
 
 階段頁（`Pre-process` / `Post-process`）和路徑上那幾頁住在同一個空間，一樣會撞
-名，所以它們的標題也要帶上下文（`v1.0 - ssd - Pre-process`）。認那兩頁的時候是
+名，所以它們的標題也要帶上下文（`develop/Pre-process`）。認那兩頁的時候是
 **認結尾** —— 它們不在路徑上，沒有層數可以算。所以 `TITLE_FORMAT` 組出來的標題
 一定要以**這一層自己的名字**收尾。
 
 > **複製一棵樹來開新產品，要先確認你的 Confluence 能不能改標題的「中間那一段」。**
-> 原生的複製對話框只給前綴（Start titles with），`valition - develop` 複製出來
-> 會變成 `B - valition - develop`，不是 `B - develop`。整條取代（search／replace）
+> 原生的複製對話框只給前綴（Start titles with），`valition/develop` 複製出來
+> 會變成 `B - valition/develop`，不是 `B/develop`。整條取代（search／replace）
 > 在 Cloud 的 `pagehierarchy/copy` API 上有，Data Center 上那支是未公開 API
 > （有人回 404、有人說可用），第三方的 Copy Page Tree 有這個選項。先在你們的
 > 站台上試一頁，再決定要不要靠複製。

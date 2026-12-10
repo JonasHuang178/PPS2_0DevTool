@@ -212,31 +212,53 @@ PATH_SEPARATOR = ","
 
 # 路徑上的某一層，在 Confluence 上的**頁面標題**長什麼樣。
 #
-# Confluence 的標題在**整個空間**裡不能重複 —— 不是兄弟之間，是整個空間。所以
-# 同一個空間裡要擺好幾個產品、而每個產品底下都有一頁叫 develop 的時候，那幾頁
-# 的標題就得自己帶上下文。這個格式說「路徑的第 n 層，那一頁的標題怎麼組」：
+# Confluence 的標題在**整個空間**裡不能重複 —— 不是兄弟之間，是整個空間。這支
+# 腳本自己不需要那麼強：第二層以下是先列出父頁的子頁、再在那一串裡比標題，所以
+# 對腳本而言「兄弟之間唯一」就夠了。標題要帶上下文純粹是 Confluence 的限制。
 #
-#   "{path}"        第一層到這一層，用 TITLE_JOIN 串起來：預設
-#                   valition、valition - develop、valition - develop - E27T
-#   "{name}"        這一層自己的名字 —— 標題和路徑上寫的一模一樣。一個空間
-#                   只擺一個產品的時候才夠
+# 三種組法。組出來都以**這一層自己的名字**收尾（階段頁認的是結尾，見下）：
 #
-# **只帶一段前綴（"{top}-{name}"）不夠**：同一個產品底下 develop 和 v1.0 各有
-# 一頁 E27T，兩邊組出來都是 valition-E27T，照樣撞。要唯一就得整條帶上
-# （"{path}"）—— 名字會在同一個深度、不同的父頁底下重複出現，而撞名看的是
-# 整個空間。
+#   "path"      整條路徑都帶。唯一性由構造保證 —— 路徑本來就不會重複
+#                 valition、valition/develop、valition/develop/E27T、
+#                 valition/develop/E27T/PPS2_E27T_RDT（37 字）
+#   "version"   前綴只帶**第二層**。第二層自己沒有第二層可帶，就帶第一層
+#                 valition、valition/develop、develop/E27T、
+#                 develop/PPS2_E27T_RDT（21 字）
+#   "name"      只有這一層自己的名字。一個空間只擺一個產品、而且同一個名字不會
+#               在不同的父頁底下重複出現的時候才夠
+#                 valition、develop、E27T、PPS2_E27T_RDT
+#
+# 第一層只出現在前兩個標題裡（"version" 之下），所以把 run_all.py 的 PATH_LEVEL_1
+# 縮成 VAL 這種代號只省那兩頁，不必為了標題長度去改它。
+#
+# 舊的寫法 "{path}" 與 "{name}" 還認得（等於 path／name）。其餘的值會在送出第一
+# 個請求之前就失敗 —— 標題組錯不會自己報錯，只會每一層都找不到頁面，而那個訊息
+# 會把人帶去查 Confluence 的樹，毛病其實在這一行。
+#
+# **"version" 的唯一性是靠假設的，不是靠構造。** 它要求「同一個第二層名字底下，
+# 深層的名字不會重複」。這棵樹的第一層是產品、第二層是版本（見 run_all.py 的
+# PATH_FIELDS），兩個產品都會有一頁 develop，所以第三、四層的唯一性完全押在
+# 「Category 與 Pattern Name 跨產品不重複」上 —— 型號碼（E27T、E27B）天生如此，
+# 通用名字（common、PPS2_RDT）會撞。別的樹形要自己重算一次：第二層不是「各分支
+# 共用的那個維度」的時候，這個組法保證不了什麼。
+#
+# 假設破掉的時候：撞名是 Confluence 在**建頁那一刻**擋下來的，建頁的人一定看得
+# 到，所以不會先變成錯答案。但他改名之後腳本就找不到預期的標題，而第三、四層找
+# 不到是「記一筆 problems、回傳 1、照跑（只用前幾層的規則）」—— 和「這個測項還
+# 沒寫專屬規則」長得一樣，不響。第一、二層找不到才是硬失敗。要唯一性由構造保證
+# 就填 "path"。
 #
 # 只影響「去哪一頁找」。路徑本身、覆蓋規則（誰的路徑是誰的前綴）、訊息裡印的
 # 路徑，用的都還是路徑上那些名字 —— 標題怎麼擺是 Confluence 的限制，不是規則
 # 的一部分，混在一起的話「規則屬於哪一層」會跟著頁面改名而變。
 #
-# 組出來的標題要以**這一層的名字**收尾（上面三種都是）。階段頁（PHASE_PAGES）
-# 和路徑上的頁面住在同一個空間，一樣會撞名，所以它們的標題也得帶上下文，而
-# 認那幾頁的時候是認結尾 —— 它們不在路徑上，沒有層數可以算。
-TITLE_FORMAT = "{path}"
+# 階段頁（PHASE_PAGES）和路徑上的頁面住在同一個空間，一樣會撞名，所以它們的
+# 標題也得帶上下文；認那幾頁的時候是**認結尾**（develop/Pre-process 認得）——
+# 它們不在路徑上，沒有層數可以算。
+TITLE_FORMAT = "version"
 
-# {path} 用什麼把各層串起來。頁面標題怎麼寫這裡就要怎麼填，空白也算。
-TITLE_JOIN = " - "
+# 前綴和這一層的名字之間用什麼串。頁面標題怎麼寫這裡就要怎麼填，空白也算。
+TITLE_JOIN = "/"
 
 # 從起點往下最多走幾層。起點自己不算，所以 1 = 起點 + 它的直接子頁。
 # None = 不限層數（實際上用一個大數字當保險，免得資料有環時無止境地走）。
@@ -914,10 +936,10 @@ def phase_of(title):
         if name == wanted:
             return phase
         # TITLE_FORMAT 帶了上下文的時候，階段頁的標題也帶（它和路徑上那幾頁
-        # 住在同一個空間，一樣不能重複）。三種格式組出來都以這一層的名字收尾，
+        # 住在同一個空間，一樣不能重複）。三種組法組出來都以這一層的名字收尾，
         # 所以認結尾就夠 —— 而且這裡本來就沒有祖先鏈可用：take() 看到的是
         # 「某一頁」，--page 看到的是單獨一頁。
-        if TITLE_FORMAT != "{name}" and name.endswith(wanted):
+        if title_scheme() != "name" and name.endswith(wanted):
             return phase
     return ""
 
@@ -926,13 +948,47 @@ class PathNotFound(Exception):
     """有路徑走不到，而且 STRICT_PATHS 開著 —— 整個收集作廢。"""
 
 
+# TITLE_FORMAT 認得的值 → 三種組法。舊的 "{path}" / "{name}" 當別名收。
+TITLE_SCHEMES = {
+    "path": "path",
+    "{path}": "path",
+    "version": "version",
+    "name": "name",
+    "{name}": "name",
+}
+
+
+def title_scheme():
+    """TITLE_FORMAT 說的是哪一種組法。不認得的值直接失敗。
+
+    不認得就失敗，沒有「猜一個」：標題組錯的症狀是每一層都找不到頁面，而那個
+    訊息會把人帶去查 Confluence 上的樹。
+    """
+    scheme = TITLE_SCHEMES.get((TITLE_FORMAT or "").strip())
+    if scheme:
+        return scheme
+    raise SystemExit(
+        'TITLE_FORMAT 只認得 "path"、"version"、"name"（舊的 "{path}"、"{name}" '
+        "也還認得），現在填的是 %r。" % TITLE_FORMAT)
+
+
 def page_title_of(path, depth):
     """路徑的第 depth 層（1 起算）在頁面上叫什麼標題。見 TITLE_FORMAT。"""
     names = list(path[:depth])
     if not names:
         return ""
-    return TITLE_FORMAT.format(name=names[-1], top=names[0],
-                               path=TITLE_JOIN.join(names))
+
+    scheme = title_scheme()
+    name = names[-1]
+
+    # 第一層沒有上層可以帶，三種組法都只剩自己的名字。
+    if scheme == "name" or depth == 1:
+        return name
+    if scheme == "path":
+        return TITLE_JOIN.join(names)
+
+    # "version"：前綴帶第二層；自己就是第二層的時候沒有第二層可帶，帶第一層。
+    return TITLE_JOIN.join([names[1] if depth > 2 else names[0], name])
 
 
 def parse_path(text):
@@ -1413,6 +1469,9 @@ def run_paths(args, problems):
             logger.info("路徑來源 : 設定區的 PATHS（命令列沒給）")
         paths = [parse_path(one) for one in given]
         check_depths(paths)
+
+    # 標題組法不認得就在這裡失敗 —— 比第一個請求早。
+    title_scheme()
 
     _check_url()
     logger.info("站台     : %s" % CONFLUENCE_URL)

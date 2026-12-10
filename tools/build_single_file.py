@@ -97,10 +97,10 @@ SETTINGS = (
     ("PATH_LEVEL_2_WHEN_MISSING", "run_all",
      "log 裡沒有 APP Release Version 時，第二層用這個字串", True),
     ("TITLE_FORMAT", "collect_rules_from_confluence",
-     "路徑的某一層在頁面上叫什麼標題。{path}＝整條串起來（同一個空間擺好幾個"
-     "產品就要這個）、{name}＝只有這一層自己的名字", True),
+     "路徑的某一層在頁面上叫什麼標題。path＝整條串起來（一定唯一）、version＝"
+     "前綴只帶第二層（第二層自己帶第一層）、name＝只有這一層自己的名字", True),
     ("TITLE_JOIN", "collect_rules_from_confluence",
-     "{path} 用什麼把各層串起來", True),
+     "前綴和這一層的名字之間用什麼串", True),
     ("REQUIRED_DEPTH", "collect_rules_from_confluence",
      "前幾層一定要有。走不到的那一層以下不收，前面幾層照收。要讓第二層也能"
      "往下退就填 0（填 None 等於不覆寫，見上面）", True),
