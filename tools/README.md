@@ -252,14 +252,14 @@ python tools/build_single_file.py
 ```
 
 ```
-  collect_rules_from_confluence   1687 行  tools/collect_rules_from_confluence.py
+  collect_rules_from_confluence   1718 行  tools/collect_rules_from_confluence.py
   analyze_log                     3173 行  tools/analyze_log.py
   format_report_note               471 行  tools/format_report_note.py
   run_all                          500 行  tools/run_all.py
   fa_entry                         324 行  tools/fa_entry.py
 
 寫出 : /…/tools/add_note.py
-共   : 6506 行、210628 字元（5 支來源 6155 行）
+共   : 6537 行、211891 字元（5 支來源 6186 行）
 ```
 
 `add_note.py` 就是要上傳的那一個檔案。命令列和 `run_all.py` 一模一樣：
@@ -329,7 +329,7 @@ sys.modules["format_report_note"]
 | | |
 |---|---|
 | 要填的設定 | 單一檔**最上面**那個設定區：`UTILS_PATH`、`PATH_LEVEL_1`、`PATH_LEVEL_2_WHEN_MISSING`、`TITLE_FORMAT`、
-`TITLE_SHORT_LEVELS`、`TITLE_JOIN`、`REQUIRED_DEPTH`、`MAIN_SECTIONS`、`CONFLUENCE_URL`、`CONFLUENCE_TOKEN`、`ROOT_PAGE`、`SPACE_KEY`、`AI_CONNECTION`、`AI_API_KEY`。空字串＝不覆寫 |
+`TITLE_PREFIX_LEVELS`、`TITLE_JOIN`、`REQUIRED_DEPTH`、`MAIN_SECTIONS`、`CONFLUENCE_URL`、`CONFLUENCE_TOKEN`、`ROOT_PAGE`、`SPACE_KEY`、`AI_CONNECTION`、`AI_API_KEY`。空字串＝不覆寫 |
 | 那兩個路徑設定 | 最上面直接寫著**現在的值**（`PATH_LEVEL_1 = "valition"`），不是空字串 —— 那是常要改的東西，寫空的話得翻到五千行下面才知道預設是什麼。值是打包時從來源讀的，不會有第二份會過期的複本 |
 | 其餘幾十個設定 | 在內嵌的原始碼裡，各支的設定區照原樣存在。要改那些就改來源再重新打包 |
 | 產出位置 | 預設和單一檔同一個資料夾（`rules.json`、`report.json`、`note.txt`）。唯讀的話用 `--out-dir` |
@@ -789,50 +789,53 @@ Confluence 的頁面標題在**整個空間**裡不能重複 —— 不是兄弟
 組錯不會自己報錯，只會每一層都找不到頁面，而那個訊息會把人帶去查 Confluence
 上的樹，毛病其實在設定區那一行。
 
-#### 哪一層要短一點：`TITLE_SHORT_LEVELS`
+#### 哪一層的前綴少帶幾層：`TITLE_PREFIX_LEVELS`
 
-`"path"` 最長的那一頁是第四層，而那一段前綴裡真正在分辨誰是誰的只有產品和版本
-—— Category 已經寫在 Pattern Name 裡了。`TITLE_SHORT_LEVELS` 列出「前綴**只帶
-第二層**」的那幾層（層號 1 起算）：
+`"path"` 最長的那一頁是第四層，而那一段前綴裡真正在分辨誰是誰的，不是四層都
+需要。`TITLE_PREFIX_LEVELS` 是「層號 → 這一層的前綴要帶哪幾層」，沒列到的層帶
+整條路徑：
 
-| 設定 | 四層的標題 | 最長 |
+| 設定 | 第四層的標題 | 長度 |
 |---|---|---|
-| `(4,)`（預設） | `valition`、`valition / develop`、`valition / develop / E27T`、`develop / PPS2_E27T_RDT` | 23 字 |
-| `()` | 每一層都帶整條路徑 | 41 字 |
-| `(3, 4)` | 第三層也縮成 `develop / E27T` | 23 字 |
+| `{4: (2, 3)}`（預設） | `develop / E27T / PPS2_E27T_RDT` | 30 字 |
+| `{4: (1, 2)}` | `valition / develop / PPS2_E27T_RDT` | 34 字 |
+| `{4: (2,)}` | `develop / PPS2_E27T_RDT` | 23 字 |
+| `{}` | `valition / develop / E27T / PPS2_E27T_RDT` | 41 字 |
 
-第一、二層放進來沒有作用：第一層沒有前綴可帶，而第二層的「第二層／自己的名字」
-就是整條路徑。
+第一層放進來沒有作用（它沒有前綴可帶），第二層列 `(1,)` 也等於整條路徑。
 
-實測 2 個產品 × 2 個版本 × 各自的 Category 與 Pattern，一共 15 頁：
+實測 2 個產品 × 2 個版本 × 各自 2 個 device × 2 個 Pattern，一共 30 頁，而且
+**Pattern Name 刻意跨產品同名**（`P1`、`PPS2_RDT`）：
 
-| | 空間裡重複的標題 | 最長 |
+| 設定 | 空間裡重複的標題 | 最長 |
 |---|---|---|
-| `"name"` | 6 個 | 15 字 |
-| `"path"` + `(4,)` | **0 個** | 25 字 |
-| `"path"` + `(3, 4)` | **0 個** | 25 字 |
-| `"path"` + `()` | **0 個** | 43 字 |
+| `{4: (2, 3)}` | **0 個** | 25 字 |
+| `{4: (1, 2)}` | 8 個 | 29 字 |
+| `{4: (2,)}` | 4 個 | 25 字 |
+| `{}` | **0 個** | 36 字 |
+| `"name"`（整個 TITLE_FORMAT 換掉） | 很多 | 15 字 |
 
-（這一棵樹裡最長的 Pattern Name 是 `PPS2_E27T_SMART`，比上面那兩張表的
-`PPS2_E27T_RDT` 多兩個字。）
+`{4: (1, 2)}` 撞得比 `{4: (2,)}` 還多，因為同一個產品底下兩個 device 各有一頁
+`P1`，拿掉 device 它們就同名了 —— **拿掉哪一層，就是宣告那個維度不會讓標題撞
+名**，拿掉的層數多寡不是重點：
 
-**但那幾個 0 不一樣。** 沒縮短的那幾層，唯一性**由構造保證**（路徑本來就不會
-重複）；縮短的那幾層是**靠假設**的 —— 縮短之後的標題是「第二層／自己的名字」，
-而第二層（版本）是各產品共用的字串，兩個產品都會有一頁 `develop`。所以：
-
-| 縮短哪幾層 | 押的是什麼 |
+| 設定 | 押的是什麼 |
 |---|---|
-| `(4,)` | Pattern Name 跨產品不重複（`PPS2_E27T_RDT` 這種帶型號的天生如此） |
-| `(3, 4)` | 再押一次 Category 跨產品不重複 |
+| `{4: (2, 3)}` | 同一個版本＋同一個 device 底下的 Pattern Name 跨產品不重複。device 名字通常綁著產品（`E27T`／`E27B`），所以這一條很穩 |
+| `{4: (1, 2)}` | Pattern Name 在同一個產品裡跨 device 不重複 |
+| `{4: (2,)}` | 上面兩條都押 |
+| `{}` | 什麼都不押 —— 唯一性由構造保證 |
 
-通用名字（`common`、`PPS2_RDT`）會撞。**別的樹形要自己重算一次**：第二層不是
-「各分支共用的那個維度」的時候，縮短保證不了什麼。
+通用名字（`common`、`P1`、`PPS2_RDT`）最容易撞。**別的樹形要自己重算一次。**
 
 假設破掉的時候，撞名是 Confluence 在**建頁那一刻**擋下來的，建頁的人一定看得
 到，所以不會先變成錯答案。但他改名之後腳本就找不到預期的標題，而**第三、四層
 找不到是「記一筆 `problems`、回傳 1、照跑（只用前幾層的規則）」**—— 和「這個
 測項還沒寫專屬規則」長得一樣，不響。第一、二層找不到才是硬失敗。要每一層都由
-構造保證就填 `TITLE_SHORT_LEVELS = ()`。
+構造保證就填 `TITLE_PREFIX_LEVELS = {}`。
+
+設定本身寫錯（鍵小於 2、值不是 tuple、前綴帶了比自己深的層）會在**送出第一個
+請求之前**失敗。
 
 **只影響「去哪一頁找」。** 路徑本身、`PATH_DEPTH`、覆蓋規則（誰的路徑是誰的
 前綴）、訊息裡印的路徑，用的都還是路徑上那些名字：

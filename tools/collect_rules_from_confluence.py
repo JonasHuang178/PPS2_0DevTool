@@ -226,7 +226,7 @@ PATH_SEPARATOR = ","
 # —— 標題組錯不會自己報錯，只會每一層都找不到頁面，而那個訊息會把人帶去查
 # Confluence 上的樹，毛病其實在這一行。
 #
-# 哪一層要短一點，看下面的 TITLE_SHORT_LEVELS。
+# 哪一層的前綴要少帶幾層，看下面的 TITLE_PREFIX_LEVELS。
 #
 # 只影響「去哪一頁找」。路徑本身、覆蓋規則（誰的路徑是誰的前綴）、訊息裡印的
 # 路徑，用的都還是路徑上那些名字 —— 標題怎麼擺是 Confluence 的限制，不是規則
@@ -237,31 +237,42 @@ PATH_SEPARATOR = ","
 # 它們不在路徑上，沒有層數可以算。
 TITLE_FORMAT = "path"
 
-# "path" 的例外：這幾層的前綴**只帶第二層**，不帶整條路徑（層號 1 起算）。
+# "path" 的例外：這幾層的前綴**只帶指定的那幾層**，不帶整條路徑。
 # "name" 不看這一個。
 #
-#   ()      每一層都帶整條路徑
-#             valition / develop / E27T / PPS2_E27T_RDT（41 字）
-#   (4,)    只有第四層縮短（預設）
-#             valition
-#             valition / develop
-#             valition / develop / E27T
-#             develop / PPS2_E27T_RDT（23 字）
-#   (3, 4)  第三、四層都縮短 —— 第三層變成 develop / E27T
+# 鍵是層號（1 起算），值是那一層的標題前綴要帶哪幾層 —— 一律照層號由小到大排，
+# 和頁面上看到的順序一樣。沒列到的層帶整條路徑。
 #
-# **縮短的那幾層，唯一性是靠假設的，不是靠構造。** 縮短之後的標題是「第二層 /
-# 自己的名字」，而第二層（版本）是各產品共用的字串 —— 兩個產品都會有一頁
-# develop。所以第四層縮短就等於押「Pattern Name 跨產品不重複」，第三層也縮短
-# 就再押一次「Category 跨產品不重複」。
+#   {}            每一層都帶整條路徑
+#                   valition / develop / E27T / PPS2_E27T_RDT（41 字）
+#   {4: (2, 3)}   第四層不帶產品，版本和 device 都留著（預設）
+#                   valition
+#                   valition / develop
+#                   valition / develop / E27T
+#                   develop / E27T / PPS2_E27T_RDT（30 字）
+#   {4: (2,)}     第四層只帶版本 —— 連 device 也不帶
+#                   develop / PPS2_E27T_RDT（23 字）
+#   {4: (1, 2)}   第四層不帶 device，產品和版本都留著
+#                   valition / develop / PPS2_E27T_RDT（34 字）
+#
+# **列進來的那幾層，唯一性是靠假設的，不是靠構造。** 前綴少掉一層就等於宣告
+# 「少掉的那個維度不會讓標題撞名」：
+#
+#   {4: (2, 3)}   押「同一個版本＋同一個 device 底下的 Pattern Name，跨產品不
+#                 重複」。device 名字通常綁著產品（E27T／E27B），所以這一條很穩
+#   {4: (2,)}     再押一次「Pattern Name 跨 device 不重複」 —— 同一個產品底下
+#                 兩個 device 各有一頁 P1 就撞了
+#   {4: (1, 2)}   押「同一個產品＋版本底下，Pattern Name 跨 device 不重複」
+#
+# 通用名字（common、P1、PPS2_RDT）最容易撞。**別的樹形要自己重算一次。**
 #
 # 假設破掉的時候：撞名是 Confluence 在**建頁那一刻**擋下來的，建頁的人一定看得
 # 到，所以不會先變成錯答案。但他改名之後腳本就找不到預期的標題，而第三、四層
 # 找不到是「記一筆 problems、回傳 1、照跑（只用前幾層的規則）」—— 和「這個測項
 # 還沒寫專屬規則」長得一樣，不響。第一、二層找不到才是硬失敗。
 #
-# 第一、二層放進來沒有作用，不必放：第一層沒有前綴可帶，而第二層的「第二層 /
-# 自己的名字」就是整條路徑。
-TITLE_SHORT_LEVELS = (4,)
+# 第一層放進來沒有作用（它沒有前綴可帶），第二層列 (1,) 也等於整條路徑。
+TITLE_PREFIX_LEVELS = {4: (2, 3)}
 
 # 前綴和這一層的名字之間用什麼串。頁面標題怎麼寫這裡就要怎麼填，空白也算
 # —— 訊息裡印路徑用的也是 " / "，所以標題和路徑在 log 上會長得很像，認的時候
@@ -966,7 +977,7 @@ TITLE_SCHEMES = {
 
 
 def title_scheme():
-    """TITLE_FORMAT 說的是哪一種組法，順手檢查 TITLE_SHORT_LEVELS。
+    """TITLE_FORMAT 說的是哪一種組法，順手檢查 TITLE_PREFIX_LEVELS。
 
     不認得就失敗，沒有「猜一個」：標題組錯的症狀是每一層都找不到頁面，而那個
     訊息會把人帶去查 Confluence 上的樹。
@@ -977,13 +988,36 @@ def title_scheme():
             'TITLE_FORMAT 只認得 "path" 與 "name"（舊的 "{path}"、"{name}" 也還'
             "認得），現在填的是 %r。" % TITLE_FORMAT)
 
-    bad = [one for one in TITLE_SHORT_LEVELS
-           if isinstance(one, bool) or not isinstance(one, int) or one < 1]
-    if bad:
-        raise SystemExit(
-            "TITLE_SHORT_LEVELS 要是層號（1 起算）組成的 tuple，這幾個不是：%r"
-            % (bad,))
+    for depth in sorted(TITLE_PREFIX_LEVELS):
+        if not _is_level(depth) or depth < 2:
+            raise SystemExit(
+                "TITLE_PREFIX_LEVELS 的鍵要是 2 以上的層號（1 起算），這個不是："
+                "%r" % (depth,))
+        wanted = TITLE_PREFIX_LEVELS[depth]
+        if isinstance(wanted, (str, int)):
+            raise SystemExit(
+                "TITLE_PREFIX_LEVELS[%r] 要是層號組成的 tuple（只有一層也要寫成"
+                " (2,) 這樣），現在是 %r" % (depth, wanted))
+        bad = [one for one in wanted if not _is_level(one) or one >= depth]
+        if bad:
+            raise SystemExit(
+                "TITLE_PREFIX_LEVELS[%r] 裡這幾個不是「比 %d 淺的層號」：%r"
+                % (depth, depth, bad))
     return scheme
+
+
+def _is_level(value):
+    """是不是一個層號（1 起算的整數）。bool 是 int 的子類，要單獨擋掉。"""
+    return (not isinstance(value, bool) and isinstance(value, int)
+            and value >= 1)
+
+
+def prefix_levels_of(depth):
+    """第 depth 層的標題前綴要帶哪幾層，由淺到深。沒設定就是整條路徑。"""
+    wanted = TITLE_PREFIX_LEVELS.get(depth)
+    if wanted is None:
+        return list(range(1, depth))
+    return sorted(set(wanted))
 
 
 def page_title_of(path, depth):
@@ -999,12 +1033,9 @@ def page_title_of(path, depth):
     if scheme == "name" or depth == 1:
         return name
 
-    # 縮短的那幾層：前綴只帶第二層。自己就是第二層的時候沒有第二層可帶，帶
-    # 第一層 —— 那就是整條路徑，所以和不縮短的結果一樣。
-    if depth in TITLE_SHORT_LEVELS:
-        return TITLE_JOIN.join([names[1] if depth > 2 else names[0], name])
-
-    return TITLE_JOIN.join(names)
+    # 前綴帶哪幾層照 TITLE_PREFIX_LEVELS；沒設定的層就是整條路徑。
+    prefix = [names[one - 1] for one in prefix_levels_of(depth)]
+    return TITLE_JOIN.join(prefix + [name])
 
 
 def parse_path(text):

@@ -100,9 +100,9 @@ SETTINGS = (
     ("TITLE_FORMAT", "collect_rules_from_confluence",
      "路徑的某一層在頁面上叫什麼標題。path＝整條串起來（一定唯一）、"
      "name＝只有這一層自己的名字", True),
-    ("TITLE_SHORT_LEVELS", "collect_rules_from_confluence",
-     "path 的例外：這幾層的前綴只帶第二層（版本），不帶整條路徑。那幾層的唯一"
-     "性就變成靠假設的，見那一支的設定區", True),
+    ("TITLE_PREFIX_LEVELS", "collect_rules_from_confluence",
+     "path 的例外：{層號: (前綴要帶的層號, ...)}。列到的那幾層唯一性就變成靠"
+     "假設的，見那一支的設定區", True),
     ("TITLE_JOIN", "collect_rules_from_confluence",
      "前綴和這一層的名字之間用什麼串", True),
     ("REQUIRED_DEPTH", "collect_rules_from_confluence",
