@@ -491,25 +491,31 @@ VALUE_PLACEHOLDER = "<取到的內容>"
 # 不帶序號的 <取到的內容> 在陣列的情形下等於第一段，所以單值規則完全不受影響。
 VALUE_PLACEHOLDER_INDEXED = "<取到的內容%d>"
 
-# 「輸出」那一格裡的 \n 當成真的換行。
+# 「輸出」那一格裡的換行記號。
 #
 # Confluence 的表格格子裡是可以按 shift+enter 換行的，但那個換行在這條路上活不
 # 下來：收集腳本把格子裡的換行當成「第 1. 第 2. 段」的界線（_BREAK），而
 # analyze_log 組 prompt 時又會把每個欄位收成一行（_one_line）—— 規則文字是
-# 「一行一欄位」的格式，值裡有換行會被當成下一個欄位。所以要在輸出裡換行，就在
-# 格子裡打兩個字 \ 和 n，由這裡換回來。
+# 「一行一欄位」的格式，值裡有換行會被當成下一個欄位。所以換行要用一個**記號**
+# 帶過來，由這裡換回真的換行。
 #
-# 換的是**樣板**，不是取到的值：值是 log 裡的原文，裡面的 \n 多半就是 log 真的
-# 這樣寫（路徑、C 的字串…），替掉會把原文改掉，而原文是要拿去跟 log 比對的。
+# 記號寫成角括號的樣子，和那一格裡本來就有的 <取到的內容>、<項目名稱> 同一套 ——
+# 填表的人不用學新東西。而且打錯是大聲壞的：寫成 <換行 > 的話那四個字會原樣印在
+# 報告上，第一次就被看到，不像反斜線寫法是靜靜地不換行。
 #
-# 左邊照順序比對，所以 \\ 要擺在最前面 —— 想輸出一個貨真價實的反斜線加 n 就寫
-# \\n。不想要這整件事就設成 ()，那樣 \n 會原樣印出來（改之前的行為）。
-OUTPUT_ESCAPES = (
-    ("\\\\", "\x00"),       # \\ 先收進一個 log 裡不會出現的字，最後再放回來
-    ("\\n", "\n"),
-    ("\\t", "\t"),
-    ("\x00", "\\"),
-)
+# **刻意不認 \n。** 反斜線在這裡是普通字元，因為輸出句子裡很可能有 Windows 路徑
+# （D:\notes\temp 寫成 \n 就會從 D: 斷掉，而填表的人完全不會預期）。舊頁面還留著
+# \n 的話程式會在 log 上提醒一行，見 OLD_BREAK_HINT。
+#
+# 換的是**樣板**，不是取到的值：值是 log 裡的原文，原封不動是它的要求（還要拿去
+# 跟 log 比對）。設成 "" 就是整件事關掉，記號原樣印出來。
+LINE_BREAK_MARK = "<換行>"
+
+# 舊的反斜線寫法還留在「輸出」裡時提醒的那一句。%(ident)s 是規則編號、
+# %(mark)s 是現在的記號。
+# 設成 "" 就不提醒。
+OLD_BREAK_HINT = ('額外資訊 %(ident)s 的「輸出」裡有 \\n —— 那不再是換行，'
+                  '會原樣印出來；現在的換行記號是 %(mark)s')
 
 # value 回陣列時，最終輸出的 value 用這個把各段接起來 —— 輸出的 JSON 形狀不變
 # （value 永遠是字串）。來源檢查則是各段分開拿去跟 log 對，不是對接好的字串。
@@ -879,8 +885,8 @@ SUMMARY_NOTE_SOURCE = "  〔{path}〕"
 #   "  {index}. {text}    （{item}：{value}）"
 SUMMARY_EXTRACT_LINE = "  {index}. {text}"
 
-# 一筆的句子自己帶了換行時（「輸出」那一格寫了 \n，見 OUTPUT_ESCAPES），第二行
-# 之後縮這麼多 —— 不縮的話第二行會貼在行首，在終端機上看起來像另一個區塊的
+# 一筆的句子自己帶了換行時（「輸出」那一格寫了 <換行>，見 LINE_BREAK_MARK），
+# 第二行之後縮這麼多 —— 不縮的話第二行會貼在行首，在終端機上看起來像另一個區塊的
 # 標頭。寬度對著 "  1. " 排。往別處貼的那一份（format_report_note.py）不受這個
 # 影響，那邊的版面在那支的設定區。
 SUMMARY_EXTRACT_INDENT = "     "
@@ -977,6 +983,20 @@ def _pair_by_number(rule):
     rule["default"] = outputs[0]
 
 
+def _warn_old_break(rule):
+    """「輸出」裡還留著舊的 \\n 就提醒一行。見 OLD_BREAK_HINT。
+
+    只提醒、不改內容：那兩個字也可能真的就是要印出來的（Windows 路徑、C 的字
+    串）。擋下來的話，一句本來印得出來的話會變成整次失敗。
+    """
+    if not OLD_BREAK_HINT:
+        return
+    texts = [rule["default"]] + [cond["template"] for cond in rule["conds"]]
+    if any("\\n" in one for one in texts):
+        logger.warn(OLD_BREAK_HINT % {"ident": rule["ident"],
+                                      "mark": LINE_BREAK_MARK})
+
+
 def _parse_extract_rules():
     """把 EXTRACTS 解析成 [{ident, item, conds, default}, ...]。
 
@@ -1044,6 +1064,7 @@ def _parse_extract_rules():
         if not rule["item"]:
             raise ValueError("額外資訊 %s 沒有「項目名稱」" % rule["ident"])
         _pair_by_number(rule)
+        _warn_old_break(rule)
 
     items = [rule["item"] for rule in rules]
     duplicated = [name for name in items if items.count(name) > 1]
@@ -2482,11 +2503,11 @@ def _value_parts(value):
     return [value if isinstance(value, str) else str(value)]
 
 
-def _unescape(template):
-    """樣板裡的 \\n 換成真的換行。見 OUTPUT_ESCAPES。"""
-    for mark, real in OUTPUT_ESCAPES:
-        template = template.replace(mark, real)
-    return template
+def _break_lines(template):
+    """樣板裡的 <換行> 換成真的換行。見 LINE_BREAK_MARK。"""
+    if not LINE_BREAK_MARK:
+        return template
+    return template.replace(LINE_BREAK_MARK, "\n")
 
 
 def _render_text(template, parts):
@@ -2495,10 +2516,10 @@ def _render_text(template, parts):
     先換帶序號的（<取到的內容1>、<取到的內容2>…），再換不帶序號的那個 ——
     不帶序號的一律等於第一段，單值規則因此和改之前完全一樣。
 
-    \\n 在**換值之前**先換成換行：這樣換的只有樣板，取到的值裡的 \\n 原樣留著
-    （那是 log 裡真的有的字）。
+    <換行> 在**換值之前**先換成換行：這樣換的只有樣板。取到的值裡剛好也有這四
+    個字的話照原樣留著 —— 值是 log 裡的原文，不該被樣板的記號改掉。
     """
-    text = _unescape(template)
+    text = _break_lines(template)
     for number, part in enumerate(parts, start=1):
         text = text.replace(VALUE_PLACEHOLDER_INDEXED % number, part)
     return text.replace(VALUE_PLACEHOLDER, parts[0] if parts else "")

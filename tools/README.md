@@ -253,13 +253,13 @@ python tools/build_single_file.py
 
 ```
   collect_rules_from_confluence   1687 行  tools/collect_rules_from_confluence.py
-  analyze_log                     3152 行  tools/analyze_log.py
+  analyze_log                     3173 行  tools/analyze_log.py
   format_report_note               471 行  tools/format_report_note.py
   run_all                          500 行  tools/run_all.py
   fa_entry                         324 行  tools/fa_entry.py
 
 寫出 : /…/tools/add_note.py
-共   : 6485 行、209902 字元（5 支來源 6134 行）
+共   : 6506 行、210628 字元（5 支來源 6155 行）
 ```
 
 `add_note.py` 就是要上傳的那一個檔案。命令列和 `run_all.py` 一模一樣：
@@ -604,7 +604,7 @@ log 分析結果（test.log）
 `輸出` 的 `0.` 是預設句子（所有條件都不成立時用那句）；`輸出條件` 整格空白時，
 `輸出` 整格就是預設句子。
 
-#### `輸出` 裡要換行就打 `\n`
+#### `輸出` 裡要換行就寫 `<換行>`
 
 格子裡**不能直接按 shift+enter 換行** —— 那個換行在這條路上活不下來：收集腳本
 把格子裡的換行當成「第 `1.` 第 `2.` 段」的界線，所以一句話會被切成兩段（接著就
@@ -612,21 +612,31 @@ log 分析結果（test.log）
 段，`analyze_log.py` 組 prompt 時還會把每個欄位收成一行（規則文字是「一行一欄
 位」的格式）。
 
-所以要換行就在格子裡打兩個字 `\` 和 `n`：
+所以換行用一個記號帶過來，寫成 `<換行>`：
 
 | 格子裡寫 | 貼出來的句子 |
 |---|---|
-| `Hello World\nThis is Test` | `Hello World`（換行）`This is Test` |
-| `版本 <取到的內容>\n請找 p1 確認` | 兩行，第一行帶取到的值 |
-| `C:\\nvme` | `C:\nvme` —— `\\` 是一個貨真價實的反斜線 |
+| `Hello World<換行>This is Test` | `Hello World`（換行）`This is Test` |
+| `版本 <取到的內容><換行>請找 p1 確認` | 兩行，第一行帶取到的值 |
+| `裝置是 <取到的內容>` | 一行，和以前一樣 |
 
-換的只有**樣板**，不是取到的值：值是 log 裡的原文，裡面的 `\n` 多半就是 log 真
-的這樣寫（路徑、C 的字串…），替掉會把原文改掉，而原文是要拿去跟 log 比對的。
+記號刻意寫成角括號的樣子，和那一格裡本來就有的 `<取到的內容>`、`<項目名稱>` 同
+一套 —— 填表的人不用學新東西。**而且打錯是大聲壞的**：寫成 `<換行 >`、`<斷行>`
+的話那幾個字會原樣印在報告上，第一次跑就被看到。
 
-認得的有 `\n`、`\t`、`\\`，在 `analyze_log.py` 的 `OUTPUT_ESCAPES`；設成 `()`
-就回到改之前的行為（`\n` 原樣印出來）。終端機上那份報告的第二行之後會縮排
-（`SUMMARY_EXTRACT_INDENT`），往別處貼的那一份不縮 —— 貼進 Jira 的 `*` 清單時，
-換行就是換行。
+> **反斜線不是記號。** `\n` 在這裡是兩個普通字元，會原樣印出來 —— 因為輸出句子
+> 裡很可能有 Windows 路徑（`D:\notes\temp` 要是認 `\n` 就會從 `D:` 斷掉，而填
+> 表的人完全不會預期）。舊頁面還留著 `\n` 的話不會靜靜失效：`analyze_log.py`
+> 會在 log 上提醒一行（`OLD_BREAK_HINT`），內容不動。
+
+換的只有**樣板**，不是取到的值：值是 log 裡的原文，原封不動是它的要求（還要拿去
+跟 log 比對），所以值裡剛好有 `<換行>` 四個字也照原樣留著。
+
+記號在 `analyze_log.py` 的 `LINE_BREAK_MARK`，設成 `""` 就整件事關掉。終端機上
+那份報告的第二行之後會縮排（`SUMMARY_EXTRACT_INDENT`），往別處貼的那一份不縮 ——
+貼進 Jira 的 `*` 清單時，換行就是換行。
+
+`輸出條件` 那一格不吃這個記號：條件只拿去給 AI 判斷、不會印出來。
 
 #### 「所有條件都不成立」就是編號 `0.`
 
