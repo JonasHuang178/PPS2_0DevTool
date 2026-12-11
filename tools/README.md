@@ -253,13 +253,13 @@ python tools/build_single_file.py
 
 ```
   collect_rules_from_confluence   1687 行  tools/collect_rules_from_confluence.py
-  analyze_log                     3116 行  tools/analyze_log.py
+  analyze_log                     3152 行  tools/analyze_log.py
   format_report_note               471 行  tools/format_report_note.py
   run_all                          500 行  tools/run_all.py
   fa_entry                         324 行  tools/fa_entry.py
 
 寫出 : /…/tools/add_note.py
-共   : 6449 行、208832 字元（5 支來源 6098 行）
+共   : 6485 行、209902 字元（5 支來源 6134 行）
 ```
 
 `add_note.py` 就是要上傳的那一個檔案。命令列和 `run_all.py` 一模一樣：
@@ -603,6 +603,30 @@ log 分析結果（test.log）
 `輸出條件` 和 `輸出` 兩格裡可以放多筆，用 `1.` `2.` `3.` 分隔，**照編號配對**。
 `輸出` 的 `0.` 是預設句子（所有條件都不成立時用那句）；`輸出條件` 整格空白時，
 `輸出` 整格就是預設句子。
+
+#### `輸出` 裡要換行就打 `\n`
+
+格子裡**不能直接按 shift+enter 換行** —— 那個換行在這條路上活不下來：收集腳本
+把格子裡的換行當成「第 `1.` 第 `2.` 段」的界線，所以一句話會被切成兩段（接著就
+是「有些段落帶號碼、有些沒帶」或是「輸出 2. 沒有同號的輸出條件」）。就算躲過切
+段，`analyze_log.py` 組 prompt 時還會把每個欄位收成一行（規則文字是「一行一欄
+位」的格式）。
+
+所以要換行就在格子裡打兩個字 `\` 和 `n`：
+
+| 格子裡寫 | 貼出來的句子 |
+|---|---|
+| `Hello World\nThis is Test` | `Hello World`（換行）`This is Test` |
+| `版本 <取到的內容>\n請找 p1 確認` | 兩行，第一行帶取到的值 |
+| `C:\\nvme` | `C:\nvme` —— `\\` 是一個貨真價實的反斜線 |
+
+換的只有**樣板**，不是取到的值：值是 log 裡的原文，裡面的 `\n` 多半就是 log 真
+的這樣寫（路徑、C 的字串…），替掉會把原文改掉，而原文是要拿去跟 log 比對的。
+
+認得的有 `\n`、`\t`、`\\`，在 `analyze_log.py` 的 `OUTPUT_ESCAPES`；設成 `()`
+就回到改之前的行為（`\n` 原樣印出來）。終端機上那份報告的第二行之後會縮排
+（`SUMMARY_EXTRACT_INDENT`），往別處貼的那一份不縮 —— 貼進 Jira 的 `*` 清單時，
+換行就是換行。
 
 #### 「所有條件都不成立」就是編號 `0.`
 
