@@ -113,6 +113,17 @@ EXTRACT_LEAD = "*額外資訊*"
 # 每一條長什麼樣。可以用 {index}（從 1 開始）、{text}、{item}、{value}。
 # 想要編號就改成 "{index}. {text}"。
 EXTRACT_ITEM = "* {text}"
+# 一條的句子自己帶了換行時（Confluence 的「輸出」那一格寫了 <換行>），第二行
+# 之後長什麼樣。
+#
+# 預設和第一行一樣帶一個 "* " —— Jira／Confluence 的清單裡，沒有星號的那一行會
+# 跳出清單，變成貼在左邊的一段內文；帶了星號就是清單裡的下一項，和「處理方式」
+# 「根本原因」各自帶星號的樣子一致。
+#
+# {index} 是**那一條**的編號，所以同一條的每一行都是同一個號。想讓第二行看起來
+# 是接在同一項底下就改成 "  {text}"（Jira 的縮排）；設成 "" 等於 "{text}"，
+# 不帶星號也不縮排。
+EXTRACT_ITEM_CONT = "* {text}"
 # 一條都沒有時印什麼。不想印就設成 ""。
 EXTRACT_NONE = "* （沒有抓到額外資訊）"
 
@@ -245,15 +256,23 @@ def extract_lines(extracts, section="", rules=None):
         return []
 
     items = []
+    count = 0
     for row in extracts:
         text = clean(row.get("text"))
         if not text:
             continue
-        items.append(_fill(EXTRACT_ITEM, "EXTRACT_ITEM",
-                           index=len(items) + 1,
-                           text=text,
-                           item=clean(row.get("item")),
-                           value=clean(row.get("value"))))
+        count += 1
+        # 一條的句子可能自己帶換行（「輸出」那一格寫了 <換行>）。每一行各自套
+        # 樣板，不然第二行會沒有星號、在票裡跳出清單。
+        pieces = [one.strip() for one in text.split("\n") if one.strip()]
+        for position, piece in enumerate(pieces):
+            template = EXTRACT_ITEM if position == 0 else EXTRACT_ITEM_CONT
+            name = "EXTRACT_ITEM" if position == 0 else "EXTRACT_ITEM_CONT"
+            items.append(_fill(template or "{text}", name,
+                               index=count,
+                               text=piece,
+                               item=clean(row.get("item")),
+                               value=clean(row.get("value"))))
 
     if not items:
         # 標題要留著：它是版面的一部分，少了它「（沒有抓到…）」會變成孤行。

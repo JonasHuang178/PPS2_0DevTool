@@ -254,12 +254,12 @@ python tools/build_single_file.py
 ```
   collect_rules_from_confluence   1718 行  tools/collect_rules_from_confluence.py
   analyze_log                     3173 行  tools/analyze_log.py
-  format_report_note               471 行  tools/format_report_note.py
+  format_report_note               490 行  tools/format_report_note.py
   run_all                          500 行  tools/run_all.py
   fa_entry                         324 行  tools/fa_entry.py
 
 寫出 : /…/tools/add_note.py
-共   : 6537 行、211891 字元（5 支來源 6186 行）
+共   : 6556 行、212608 字元（5 支來源 6205 行）
 ```
 
 `add_note.py` 就是要上傳的那一個檔案。命令列和 `run_all.py` 一模一樣：
@@ -1094,6 +1094,7 @@ python tools/format_report_note.py report.json -o note.txt
 | 三個小標 | `NOTE_LEAD = "*測項說明*"`、`EXTRACT_LEAD = "*額外資訊*"`、`VERDICT_LEAD = "*額外分析*"` |
 | 說明的內文 | `NOTE_SENTENCE = "{note}"`（原文照用） |
 | 額外資訊每一條 | `EXTRACT_ITEM = "* {text}"`，想編號就 `"{index}. {text}"` |
+| 一條裡換行之後那幾行 | `EXTRACT_ITEM_CONT = "* {text}"`，各自帶一個星號 |
 | 案例那幾行 | `VERDICT_ACTION = "* 處理方式：{action}"`、`VERDICT_CAUSE`、`VERDICT_NAME`、`VERDICT_EVIDENCE` |
 | 案例那幾行的順序 | `VERDICT_LINE_ORDER = ("name", "action", "cause", "evidence")` |
 | 一句一行 vs 一整段 | `SENTENCE_JOIN`、`PARAGRAPHS` |
@@ -1103,6 +1104,20 @@ python tools/format_report_note.py report.json -o note.txt
 
 三個小標與每一條的 `*` 都是 Confluence 與 Jira 的標記：`*字*` 是粗體，行首的
 `* ` 是項目符號，所以貼進票裡會直接變成粗體小標加條列。
+
+一條額外資訊自己帶換行時（Confluence 的「輸出」那一格寫了 `<換行>`），第二行
+之後照 `EXTRACT_ITEM_CONT` 組，預設也帶一個 `* `：
+
+```
+*額外資訊*
+* Hello World
+* This is Test
+```
+
+**不帶星號的那一行會跳出清單**，在票裡變成貼在左邊的一段內文，和「處理方式」
+「根本原因」各自帶星號的樣子不一致 —— 所以預設是帶。想讓第二行看起來接在同一
+項底下就填 `"  {text}"`（Jira 的縮排）。`{index}` 是**那一條**的編號，同一條的
+每一行都是同一個號。
 
 沒寫測項說明的測項不會多出一行空小標 —— 整個區段連標題一起消失。
 
