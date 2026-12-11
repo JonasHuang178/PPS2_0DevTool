@@ -66,6 +66,7 @@ SOURCES = (
     ("analyze_log", "tools/analyze_log.py", False),
     ("format_report_note", "tools/format_report_note.py", False),
     ("run_all", "tools/run_all.py", False),
+    ("fa_entry", "tools/fa_entry.py", False),
 )
 
 # 進來就先 exec 的那幾支。現在是空的：四支都有副作用（analyze_log 一被 import
@@ -118,6 +119,13 @@ SETTINGS = (
     ("MAIN_SECTIONS", "analyze_log",
      "判 main 時 prompt 裡放 log 的哪幾段。預設只有 main；額外資訊的規則指到"
      "前面那段欄位時改成 (\"front_info\", \"main\")", True),
+    ("HOST_OUT_DIR", "fa_entry",
+     "那個系統上，四個產物寫到哪。空字串＝每次跑開一個臨時資料夾（腳本自己"
+     "旁邊可能唯讀，而且同時跑兩個單號會互相蓋掉）", True),
+    ("HOST_VERBOSE", "fa_entry",
+     "那個系統上要不要打開 DEBUG（等於命令列的 -v）", True),
+    ("HOST_EMIT_ON_FAIL", "fa_entry",
+     "失敗的時候要不要也 emit 一段文字。False＝不 emit，只回非 0", True),
     ("AI_CONNECTION", "analyze_log",
      "AI 連線字串，格式 provider:endpoint:shareCode"),
     ("AI_API_KEY", "analyze_log", "AI 的 API key"),
@@ -152,6 +160,10 @@ HEADER = '''#!/usr/bin/env python3
 
 那四層是：固定的 PATH_LEVEL_1（產品）、log 裡的 APP Release Version（沒有就用
 PATH_LEVEL_2_WHEN_MISSING）、Category、Pattern Name。兩個都在下面的設定區。
+
+那個系統（fa_helper 匯入得到的環境）上不吃命令列，`python @@OUT@@` 就跑：log
+路徑向 fa.log_file() 要、訊息走 fa.log()、結果走 fa.emit()。轉接在內嵌的
+fa_entry 裡，對接的那五個函式與幾個開關都在它的「對接區」。
 
 跑得動要兩件事：
 
@@ -375,12 +387,21 @@ def main():
     if not _IN_PACKAGE and not _check_utils():
         return 1
 
+    # 先問 fa_entry：那個系統上要換掉 logger，而那四支一被 exec 就把
+    # `from script_utils import logger` 綁死了，所以換要在它們之前。
+    entry = _module("fa_entry")
+    host = entry.start()
+
     for name in _EAGER:
         _module(name)
 
     runner = _module("run_all")
     # 名字在呼叫的時候才查，所以 exec 完再換也來得及。
     runner.subprocess = _InProcess()
+
+    # host 模式沒有命令列：log 路徑、訊息、結果都走那個系統的 API。
+    if host:
+        return entry.run(runner)
     return runner.main()
 
 

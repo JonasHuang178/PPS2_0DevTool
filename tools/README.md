@@ -8,7 +8,7 @@
 
 ---
 
-## 1. 六支腳本，一條流程
+## 1. 七支腳本，一條流程
 
 從 Confluence 上的規則表格、加上一份 log，到一段可以貼進票裡的文字。
 **兩個輸入各自先變成一份 JSON，再合起來分析** —— 這是預設的跑法：
@@ -20,7 +20,8 @@
 | [`analyze_log.py`](analyze_log.py) | 兩份 JSON 合起來分析（呼叫 AI） | `log.json` + `rules.json` → `report.json` |
 | [`format_report_note.py`](format_report_note.py) | 把報告排成一段可以往別處貼的文字 | `report.json` → 純文字 |
 | [`run_all.py`](run_all.py) | 一個 log，四步跑完（讀 log → 收規則 → 分析 → 組文字） | log → `log.json` + `rules.json` + `report.json` + `note.txt` |
-| [`build_single_file.py`](build_single_file.py) | 把 `tools/` 那四支打包成**一個** .py | 四支來源 → `add_note.py` |
+| [`fa_entry.py`](fa_entry.py) | 轉接只跑 `python add_note.py` 的那個系統（見下） | `fa_helper` → 轉接 |
+| [`build_single_file.py`](build_single_file.py) | 把 `tools/` 那五支打包成**一個** .py | 五支來源 → `add_note.py` |
 
 ```
       mylog.log                 Confluence
@@ -255,9 +256,10 @@ python tools/build_single_file.py
   analyze_log                     3116 行  tools/analyze_log.py
   format_report_note               471 行  tools/format_report_note.py
   run_all                          500 行  tools/run_all.py
+  fa_entry                         294 行  tools/fa_entry.py
 
 寫出 : /…/tools/add_note.py
-共   : 6096 行、199481 字元（4 支來源 5774 行）
+共   : 6419 行、208015 字元（5 支來源 6068 行）
 ```
 
 `add_note.py` 就是要上傳的那一個檔案。命令列和 `run_all.py` 一模一樣：
@@ -303,7 +305,7 @@ UTILS_PATH = ""
 
 #### 它是怎麼變成一個檔案的
 
-**不是把四支接成一大塊** —— 那會立刻撞名：`main` 四支都有，`_fill`、`_HERE`、
+**不是把五支接成一大塊** —— 那會立刻撞名：`main` 四支都有，`_fill`、`_HERE`、
 `_REPO_ROOT`、`REPORT_JSON` 也各有兩三支，意思還不一樣。做法是把每一支的原始碼
 **原封不動**存成一個字串，執行時各自 `exec` 進自己的模組命名空間，再註冊到
 `sys.modules`：
@@ -335,7 +337,7 @@ sys.modules["format_report_note"]
 | 還要裝什麼 | 只有 `requests`（第 2 節） |
 
 > **單一檔是產生物，不要手改。** 檔頭也寫著同一句。要改行為就改 `tools/` 底下
-> 那四支，再跑一次打包。它**不進 git**（見第 7 節）—— 同一份程式碼有兩份在版控
+> 那五支，再跑一次打包。它**不進 git**（見第 7 節）—— 同一份程式碼有兩份在版控
 > 裡，遲早會有人改錯那一份。
 
 打包前會先擋三件事：來源裡出現內嵌用的那組引號（包不起來）、最後一行以反斜線
@@ -365,6 +367,59 @@ python tools/analyze_log.py --paths "v1.0, ssd, feat, p1" --log-json log.json -o
 | `note.txt` | `run_all.py` 第三步寫出來的那段文字（就是要貼的內容）。產生物，**不進 git** |
 | [`test.log`](test.log) | 範例 log，不給 log 來源時分析的就是它。**它沒有階段邊界**，所以現在直接跑它會被擋下（見 4.6） |
 | [`samples/`](samples) | 六份真實版面的 log，用來驗切段：`sample_pass`、`sample_fail`（main 判定 FAIL）、`sample_pre_fail`（pre 就 FAIL，整段沒有 main）、`sample_post_fail`（main PASS，post 的 Create Server Result FAIL）、`sample_partial`（段落之間有一行誰都不屬於）、`sample_truncated`（檔案斷在 main） |
+
+### 搬到別的系統上跑：`fa_entry`
+
+有一種環境只會跑 `python add_note.py`，**一個參數都不給**，而且
+
+| 那邊 | 這邊原本 |
+|---|---|
+| log 路徑向 `fa.log_file()` 要 | `sys.argv[1]` |
+| 訊息交給 `fa.log(訊息)`，**只有一種等級** | `logger.info/warn/error/debug` → stderr |
+| 結果交給 `fa.emit(文字)` | `print` → stdout |
+
+轉接寫在 [`fa_entry.py`](fa_entry.py)，跟著打包進單一檔。**流程那四步一行都沒
+有改**，判斷依據是「`fa_helper` 匯不匯入得到」：
+
+```
+匯入得到  → host 模式：不看 argv，照上面那三條轉接
+匯入不到  → 本機：照原本的命令列流程（python add_note.py mylog.log …）
+```
+
+同一個檔案兩種環境，所以前面三步在本機就能測，不必為了試一行改動上傳一次。
+
+**logger 是從 `sys.modules` 頂掉的**，不是去改那四支的 import —— `script_utils`
+底下的 `confluence_utils` 與 `ai_utils` 也會自己 log，換模組是唯一一個每個地方
+都生效的做法。換掉的時機在那四支被 exec **之前**：它們寫的是
+`from script_utils import logger`，import 當下就把名字綁死了。
+
+那個系統只有一種等級，所以每一行前面會補等級名（`[INFO ]`、`[WARN ]`、
+`[ERROR]`、`[DEBUG]`），不然 DEBUG 和 ERROR 在它的畫面上長得一樣。DEBUG 預設
+不送（`HOST_VERBOSE = False`）。
+
+**四個產物不寫在腳本旁邊**，預設每一次跑開一個臨時資料夾（`HOST_OUT_DIR = ""`）。
+那個系統上的腳本資料夾可能是唯讀的，而且同一支可能同時跑好幾個單號 —— 共用一個
+資料夾的話，每一步都會先刪掉舊檔再寫，兩個單號會互相蓋掉對方的 `rules.json`，
+而且沒有人會喊。跑完那個資料夾**留著**並把路徑 log 出來（`CLEAN_UP = False`）：
+出事的時候那四個檔案是唯一的線索。
+
+| run_all 回傳 | `note.txt` | 行程回傳 | `fa.emit` |
+|---|---|---|---|
+| 0 | 有 | 0 | 那段文字 |
+| 0 | 沒有／讀不到 | 1 | 不 emit（多一行 ERROR） |
+| 非 0 | — | 原值 | 不 emit；`HOST_EMIT_ON_FAIL = True` 時 emit `FAIL_TEXT` |
+
+失敗時預設不 emit：「沒有結果」和「結果是一段錯誤訊息」在那個系統上是兩件事，
+不 emit 的話它至少不會把錯誤訊息當成分析結果貼出去。
+
+`fa.emit()` 之前會把 `sys.stdout` **換回來** —— host 模式下 stdout 被導去
+`fa.log()`（內嵌的 `format_report_note` 會 `print` 那段文字，丟掉的話出事時連它
+組出什麼都看不到），而那個系統的 `emit()` 可能自己就是往 stdout 寫。
+
+單號（`fa.issue_key()`）目前**只被 log**：流程裡還沒有需要它的地方。
+
+最上面的設定區可以調 `HOST_OUT_DIR`、`HOST_VERBOSE`、`HOST_EMIT_ON_FAIL`；
+`HOST_MODULE`、`CLEAN_UP`、`FAIL_TEXT`、`LEVEL_MARKS` 在 `fa_entry.py` 的對接區。
 
 ---
 
