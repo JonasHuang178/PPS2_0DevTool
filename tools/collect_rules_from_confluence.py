@@ -219,11 +219,11 @@ PATH_SEPARATOR = ","
 # 三種組法。組出來都以**這一層自己的名字**收尾（階段頁認的是結尾，見下）：
 #
 #   "path"      整條路徑都帶。唯一性由構造保證 —— 路徑本來就不會重複
-#                 valition、valition/develop、valition/develop/E27T、
-#                 valition/develop/E27T/PPS2_E27T_RDT（37 字）
+#                 valition、valition / develop、valition / develop / E27T、
+#                 valition / develop / E27T / PPS2_E27T_RDT（41 字）
 #   "version"   前綴只帶**第二層**。第二層自己沒有第二層可帶，就帶第一層
-#                 valition、valition/develop、develop/E27T、
-#                 develop/PPS2_E27T_RDT（21 字）
+#                 valition、valition / develop、develop / E27T、
+#                 develop / PPS2_E27T_RDT（23 字）
 #   "name"      只有這一層自己的名字。一個空間只擺一個產品、而且同一個名字不會
 #               在不同的父頁底下重複出現的時候才夠
 #                 valition、develop、E27T、PPS2_E27T_RDT
@@ -253,12 +253,14 @@ PATH_SEPARATOR = ","
 # 的一部分，混在一起的話「規則屬於哪一層」會跟著頁面改名而變。
 #
 # 階段頁（PHASE_PAGES）和路徑上的頁面住在同一個空間，一樣會撞名，所以它們的
-# 標題也得帶上下文；認那幾頁的時候是**認結尾**（develop/Pre-process 認得）——
+# 標題也得帶上下文；認那幾頁的時候是**認結尾**（develop / Pre-process 認得）——
 # 它們不在路徑上，沒有層數可以算。
 TITLE_FORMAT = "version"
 
-# 前綴和這一層的名字之間用什麼串。頁面標題怎麼寫這裡就要怎麼填，空白也算。
-TITLE_JOIN = "/"
+# 前綴和這一層的名字之間用什麼串。頁面標題怎麼寫這裡就要怎麼填，空白也算
+# —— 訊息裡印路徑用的也是 " / "，所以標題和路徑在 log 上會長得很像，認的時候
+# 看前面那個欄位名（「路徑」還是「底下沒有」）。
+TITLE_JOIN = " / "
 
 # 從起點往下最多走幾層。起點自己不算，所以 1 = 起點 + 它的直接子頁。
 # None = 不限層數（實際上用一個大數字當保險，免得資料有環時無止境地走）。
