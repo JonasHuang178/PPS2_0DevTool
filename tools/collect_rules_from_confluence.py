@@ -216,37 +216,17 @@ PATH_SEPARATOR = ","
 # 腳本自己不需要那麼強：第二層以下是先列出父頁的子頁、再在那一串裡比標題，所以
 # 對腳本而言「兄弟之間唯一」就夠了。標題要帶上下文純粹是 Confluence 的限制。
 #
-# 三種組法。組出來都以**這一層自己的名字**收尾（階段頁認的是結尾，見下）：
+# 兩種組法。組出來都以**這一層自己的名字**收尾（階段頁認的是結尾，見下）：
 #
-#   "path"      整條路徑都帶。唯一性由構造保證 —— 路徑本來就不會重複
-#                 valition、valition / develop、valition / develop / E27T、
-#                 valition / develop / E27T / PPS2_E27T_RDT（41 字）
-#   "version"   前綴只帶**第二層**。第二層自己沒有第二層可帶，就帶第一層
-#                 valition、valition / develop、develop / E27T、
-#                 develop / PPS2_E27T_RDT（23 字）
+#   "path"      整條路徑都帶（預設）。唯一性由構造保證 —— 路徑本來就不會重複
 #   "name"      只有這一層自己的名字。一個空間只擺一個產品、而且同一個名字不會
 #               在不同的父頁底下重複出現的時候才夠
-#                 valition、develop、E27T、PPS2_E27T_RDT
 #
-# 第一層只出現在前兩個標題裡（"version" 之下），所以把 run_all.py 的 PATH_LEVEL_1
-# 縮成 VAL 這種代號只省那兩頁，不必為了標題長度去改它。
+# 舊的寫法 "{path}" 與 "{name}" 還認得。其餘的值會在送出第一個請求之前就失敗
+# —— 標題組錯不會自己報錯，只會每一層都找不到頁面，而那個訊息會把人帶去查
+# Confluence 上的樹，毛病其實在這一行。
 #
-# 舊的寫法 "{path}" 與 "{name}" 還認得（等於 path／name）。其餘的值會在送出第一
-# 個請求之前就失敗 —— 標題組錯不會自己報錯，只會每一層都找不到頁面，而那個訊息
-# 會把人帶去查 Confluence 的樹，毛病其實在這一行。
-#
-# **"version" 的唯一性是靠假設的，不是靠構造。** 它要求「同一個第二層名字底下，
-# 深層的名字不會重複」。這棵樹的第一層是產品、第二層是版本（見 run_all.py 的
-# PATH_FIELDS），兩個產品都會有一頁 develop，所以第三、四層的唯一性完全押在
-# 「Category 與 Pattern Name 跨產品不重複」上 —— 型號碼（E27T、E27B）天生如此，
-# 通用名字（common、PPS2_RDT）會撞。別的樹形要自己重算一次：第二層不是「各分支
-# 共用的那個維度」的時候，這個組法保證不了什麼。
-#
-# 假設破掉的時候：撞名是 Confluence 在**建頁那一刻**擋下來的，建頁的人一定看得
-# 到，所以不會先變成錯答案。但他改名之後腳本就找不到預期的標題，而第三、四層找
-# 不到是「記一筆 problems、回傳 1、照跑（只用前幾層的規則）」—— 和「這個測項還
-# 沒寫專屬規則」長得一樣，不響。第一、二層找不到才是硬失敗。要唯一性由構造保證
-# 就填 "path"。
+# 哪一層要短一點，看下面的 TITLE_SHORT_LEVELS。
 #
 # 只影響「去哪一頁找」。路徑本身、覆蓋規則（誰的路徑是誰的前綴）、訊息裡印的
 # 路徑，用的都還是路徑上那些名字 —— 標題怎麼擺是 Confluence 的限制，不是規則
@@ -255,7 +235,33 @@ PATH_SEPARATOR = ","
 # 階段頁（PHASE_PAGES）和路徑上的頁面住在同一個空間，一樣會撞名，所以它們的
 # 標題也得帶上下文；認那幾頁的時候是**認結尾**（develop / Pre-process 認得）——
 # 它們不在路徑上，沒有層數可以算。
-TITLE_FORMAT = "version"
+TITLE_FORMAT = "path"
+
+# "path" 的例外：這幾層的前綴**只帶第二層**，不帶整條路徑（層號 1 起算）。
+# "name" 不看這一個。
+#
+#   ()      每一層都帶整條路徑
+#             valition / develop / E27T / PPS2_E27T_RDT（41 字）
+#   (4,)    只有第四層縮短（預設）
+#             valition
+#             valition / develop
+#             valition / develop / E27T
+#             develop / PPS2_E27T_RDT（23 字）
+#   (3, 4)  第三、四層都縮短 —— 第三層變成 develop / E27T
+#
+# **縮短的那幾層，唯一性是靠假設的，不是靠構造。** 縮短之後的標題是「第二層 /
+# 自己的名字」，而第二層（版本）是各產品共用的字串 —— 兩個產品都會有一頁
+# develop。所以第四層縮短就等於押「Pattern Name 跨產品不重複」，第三層也縮短
+# 就再押一次「Category 跨產品不重複」。
+#
+# 假設破掉的時候：撞名是 Confluence 在**建頁那一刻**擋下來的，建頁的人一定看得
+# 到，所以不會先變成錯答案。但他改名之後腳本就找不到預期的標題，而第三、四層
+# 找不到是「記一筆 problems、回傳 1、照跑（只用前幾層的規則）」—— 和「這個測項
+# 還沒寫專屬規則」長得一樣，不響。第一、二層找不到才是硬失敗。
+#
+# 第一、二層放進來沒有作用，不必放：第一層沒有前綴可帶，而第二層的「第二層 /
+# 自己的名字」就是整條路徑。
+TITLE_SHORT_LEVELS = (4,)
 
 # 前綴和這一層的名字之間用什麼串。頁面標題怎麼寫這裡就要怎麼填，空白也算
 # —— 訊息裡印路徑用的也是 " / "，所以標題和路徑在 log 上會長得很像，認的時候
@@ -954,24 +960,30 @@ class PathNotFound(Exception):
 TITLE_SCHEMES = {
     "path": "path",
     "{path}": "path",
-    "version": "version",
     "name": "name",
     "{name}": "name",
 }
 
 
 def title_scheme():
-    """TITLE_FORMAT 說的是哪一種組法。不認得的值直接失敗。
+    """TITLE_FORMAT 說的是哪一種組法，順手檢查 TITLE_SHORT_LEVELS。
 
     不認得就失敗，沒有「猜一個」：標題組錯的症狀是每一層都找不到頁面，而那個
     訊息會把人帶去查 Confluence 上的樹。
     """
     scheme = TITLE_SCHEMES.get((TITLE_FORMAT or "").strip())
-    if scheme:
-        return scheme
-    raise SystemExit(
-        'TITLE_FORMAT 只認得 "path"、"version"、"name"（舊的 "{path}"、"{name}" '
-        "也還認得），現在填的是 %r。" % TITLE_FORMAT)
+    if not scheme:
+        raise SystemExit(
+            'TITLE_FORMAT 只認得 "path" 與 "name"（舊的 "{path}"、"{name}" 也還'
+            "認得），現在填的是 %r。" % TITLE_FORMAT)
+
+    bad = [one for one in TITLE_SHORT_LEVELS
+           if isinstance(one, bool) or not isinstance(one, int) or one < 1]
+    if bad:
+        raise SystemExit(
+            "TITLE_SHORT_LEVELS 要是層號（1 起算）組成的 tuple，這幾個不是：%r"
+            % (bad,))
+    return scheme
 
 
 def page_title_of(path, depth):
@@ -983,14 +995,16 @@ def page_title_of(path, depth):
     scheme = title_scheme()
     name = names[-1]
 
-    # 第一層沒有上層可以帶，三種組法都只剩自己的名字。
+    # 第一層沒有上層可以帶，兩種組法都只剩自己的名字。
     if scheme == "name" or depth == 1:
         return name
-    if scheme == "path":
-        return TITLE_JOIN.join(names)
 
-    # "version"：前綴帶第二層；自己就是第二層的時候沒有第二層可帶，帶第一層。
-    return TITLE_JOIN.join([names[1] if depth > 2 else names[0], name])
+    # 縮短的那幾層：前綴只帶第二層。自己就是第二層的時候沒有第二層可帶，帶
+    # 第一層 —— 那就是整條路徑，所以和不縮短的結果一樣。
+    if depth in TITLE_SHORT_LEVELS:
+        return TITLE_JOIN.join([names[1] if depth > 2 else names[0], name])
+
+    return TITLE_JOIN.join(names)
 
 
 def parse_path(text):

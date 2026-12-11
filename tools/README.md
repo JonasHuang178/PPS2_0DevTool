@@ -251,13 +251,13 @@ python tools/build_single_file.py
 ```
 
 ```
-  collect_rules_from_confluence   1673 行  tools/collect_rules_from_confluence.py
+  collect_rules_from_confluence   1687 行  tools/collect_rules_from_confluence.py
   analyze_log                     3116 行  tools/analyze_log.py
   format_report_note               471 行  tools/format_report_note.py
   run_all                          500 行  tools/run_all.py
 
 寫出 : /…/tools/add_note.py
-共   : 6078 行、199208 字元（4 支來源 5760 行）
+共   : 6096 行、199481 字元（4 支來源 5774 行）
 ```
 
 `add_note.py` 就是要上傳的那一個檔案。命令列和 `run_all.py` 一模一樣：
@@ -327,7 +327,7 @@ sys.modules["format_report_note"]
 | | |
 |---|---|
 | 要填的設定 | 單一檔**最上面**那個設定區：`UTILS_PATH`、`PATH_LEVEL_1`、`PATH_LEVEL_2_WHEN_MISSING`、`TITLE_FORMAT`、
-`TITLE_JOIN`、`REQUIRED_DEPTH`、`MAIN_SECTIONS`、`CONFLUENCE_URL`、`CONFLUENCE_TOKEN`、`ROOT_PAGE`、`SPACE_KEY`、`AI_CONNECTION`、`AI_API_KEY`。空字串＝不覆寫 |
+`TITLE_SHORT_LEVELS`、`TITLE_JOIN`、`REQUIRED_DEPTH`、`MAIN_SECTIONS`、`CONFLUENCE_URL`、`CONFLUENCE_TOKEN`、`ROOT_PAGE`、`SPACE_KEY`、`AI_CONNECTION`、`AI_API_KEY`。空字串＝不覆寫 |
 | 那兩個路徑設定 | 最上面直接寫著**現在的值**（`PATH_LEVEL_1 = "valition"`），不是空字串 —— 那是常要改的東西，寫空的話得翻到五千行下面才知道預設是什麼。值是打包時從來源讀的，不會有第二份會過期的複本 |
 | 其餘幾十個設定 | 在內嵌的原始碼裡，各支的設定區照原樣存在。要改那些就改來源再重新打包 |
 | 產出位置 | 預設和單一檔同一個資料夾（`rules.json`、`report.json`、`note.txt`）。唯讀的話用 `--out-dir` |
@@ -661,13 +661,12 @@ Confluence 的頁面標題在**整個空間**裡不能重複 —— 不是兄弟
 同一個空間裡擺兩個產品、而兩邊都有一頁叫 `develop` 的時候，第二頁建不起來。
 **在上面多加一層產品頁解決不了**，父頁面不參與唯一性。
 
-`TITLE_FORMAT` 說「路徑的第 n 層，那一頁的標題怎麼組」。三種組法，組出來都以
+`TITLE_FORMAT` 說「路徑的第 n 層，那一頁的標題怎麼組」。兩種組法，組出來都以
 **這一層自己的名字**收尾（階段頁認的是結尾，見下）：
 
 | 設定 | 四層的標題 | 最長 |
 |---|---|---|
-| `"version"`（預設） | `valition`、`valition / develop`、`develop / E27T`、`develop / PPS2_E27T_RDT` | 23 字 |
-| `"path"` | `valition`、`valition / develop`、`valition / develop / E27T`、`valition / develop / E27T / PPS2_E27T_RDT` | 41 字 |
+| `"path"`（預設） | `valition`、`valition / develop`、`valition / develop / E27T`、`valition / develop / E27T / PPS2_E27T_RDT` | 41 字 |
 | `"name"` | `valition`、`develop`、`E27T`、`PPS2_E27T_RDT` | 13 字 |
 
 前綴和名字之間用 `TITLE_JOIN` 串（預設 `" / "`）。舊的寫法 `"{path}"`、`"{name}"`
@@ -675,33 +674,50 @@ Confluence 的頁面標題在**整個空間**裡不能重複 —— 不是兄弟
 組錯不會自己報錯，只會每一層都找不到頁面，而那個訊息會把人帶去查 Confluence
 上的樹，毛病其實在設定區那一行。
 
-`"version"` 是「前綴只帶**第二層**；第二層自己沒有第二層可帶，就帶第一層」。
-這棵樹的第一層是產品、第二層是版本，所以念起來是**版本／自己的名字**，而版本
-頁自己是**產品／版本**。
+#### 哪一層要短一點：`TITLE_SHORT_LEVELS`
+
+`"path"` 最長的那一頁是第四層，而那一段前綴裡真正在分辨誰是誰的只有產品和版本
+—— Category 已經寫在 Pattern Name 裡了。`TITLE_SHORT_LEVELS` 列出「前綴**只帶
+第二層**」的那幾層（層號 1 起算）：
+
+| 設定 | 四層的標題 | 最長 |
+|---|---|---|
+| `(4,)`（預設） | `valition`、`valition / develop`、`valition / develop / E27T`、`develop / PPS2_E27T_RDT` | 23 字 |
+| `()` | 每一層都帶整條路徑 | 41 字 |
+| `(3, 4)` | 第三層也縮成 `develop / E27T` | 23 字 |
+
+第一、二層放進來沒有作用：第一層沒有前綴可帶，而第二層的「第二層／自己的名字」
+就是整條路徑。
 
 實測 2 個產品 × 2 個版本 × 各自的 Category 與 Pattern，一共 15 頁：
 
 | | 空間裡重複的標題 | 最長 |
 |---|---|---|
 | `"name"` | 6 個 | 15 字 |
-| `"version"` | **0 個** | 25 字 |
-| `"path"` | **0 個** | 43 字 |
+| `"path"` + `(4,)` | **0 個** | 25 字 |
+| `"path"` + `(3, 4)` | **0 個** | 25 字 |
+| `"path"` + `()` | **0 個** | 43 字 |
 
-（這一棵樹裡最長的 Pattern Name 是 `PPS2_E27T_SMART`，比上面那張表的
+（這一棵樹裡最長的 Pattern Name 是 `PPS2_E27T_SMART`，比上面那兩張表的
 `PPS2_E27T_RDT` 多兩個字。）
 
-**但兩個 0 不一樣。** `"path"` 的唯一性由構造保證（路徑本來就不會重複）；
-`"version"` 的是靠假設 —— 它要求「同一個第二層名字底下，深層的名字不會重複」。
-兩個產品都會有一頁 `develop`，所以第三、四層的唯一性完全押在「Category 與
-Pattern Name 跨產品不重複」上。型號碼（`E27T`、`E27B`）天生如此；通用名字
-（`common`、`PPS2_RDT`）會撞。**別的樹形要自己重算一次**：第二層不是「各分支
-共用的那個維度」的時候，這個組法保證不了什麼。
+**但那幾個 0 不一樣。** 沒縮短的那幾層，唯一性**由構造保證**（路徑本來就不會
+重複）；縮短的那幾層是**靠假設**的 —— 縮短之後的標題是「第二層／自己的名字」，
+而第二層（版本）是各產品共用的字串，兩個產品都會有一頁 `develop`。所以：
+
+| 縮短哪幾層 | 押的是什麼 |
+|---|---|
+| `(4,)` | Pattern Name 跨產品不重複（`PPS2_E27T_RDT` 這種帶型號的天生如此） |
+| `(3, 4)` | 再押一次 Category 跨產品不重複 |
+
+通用名字（`common`、`PPS2_RDT`）會撞。**別的樹形要自己重算一次**：第二層不是
+「各分支共用的那個維度」的時候，縮短保證不了什麼。
 
 假設破掉的時候，撞名是 Confluence 在**建頁那一刻**擋下來的，建頁的人一定看得
 到，所以不會先變成錯答案。但他改名之後腳本就找不到預期的標題，而**第三、四層
 找不到是「記一筆 `problems`、回傳 1、照跑（只用前幾層的規則）」**—— 和「這個
-測項還沒寫專屬規則」長得一樣，不響。第一、二層找不到才是硬失敗。要唯一性由
-構造保證就填 `"path"`。
+測項還沒寫專屬規則」長得一樣，不響。第一、二層找不到才是硬失敗。要每一層都由
+構造保證就填 `TITLE_SHORT_LEVELS = ()`。
 
 **只影響「去哪一頁找」。** 路徑本身、`PATH_DEPTH`、覆蓋規則（誰的路徑是誰的
 前綴）、訊息裡印的路徑，用的都還是路徑上那些名字：
