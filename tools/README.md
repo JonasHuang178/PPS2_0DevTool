@@ -254,12 +254,12 @@ python tools/build_single_file.py
 ```
   collect_rules_from_confluence   1718 行  tools/collect_rules_from_confluence.py
   analyze_log                     3173 行  tools/analyze_log.py
-  format_report_note               490 行  tools/format_report_note.py
+  format_report_note               508 行  tools/format_report_note.py
   run_all                          500 行  tools/run_all.py
   fa_entry                         324 行  tools/fa_entry.py
 
 寫出 : /…/tools/add_note.py
-共   : 6556 行、212608 字元（5 支來源 6205 行）
+共   : 6574 行、213381 字元（5 支來源 6223 行）
 ```
 
 `add_note.py` 就是要上傳的那一個檔案。命令列和 `run_all.py` 一模一樣：
@@ -1070,7 +1070,7 @@ python tools/format_report_note.py report.json -o note.txt
 ```
 [Append Note]
 *測項說明*
-本測項是一個測試 device 是否正常運作的基本功能測試。
+* 本測項是一個測試 device 是否正常運作的基本功能測試。
 
 *額外資訊*
 * p1 的測試模式為 `debug mode`
@@ -1092,7 +1092,8 @@ python tools/format_report_note.py report.json -o note.txt
 |---|---|
 | 最上面那一行 | `OPENING = "[Append Note]"` |
 | 三個小標 | `NOTE_LEAD = "*測項說明*"`、`EXTRACT_LEAD = "*額外資訊*"`、`VERDICT_LEAD = "*額外分析*"` |
-| 說明的內文 | `NOTE_SENTENCE = "{note}"`（原文照用） |
+| 說明的內文 | `NOTE_SENTENCE = "* {note}"`（原文照用，行首帶項目符號） |
+| 說明有好幾段時第二段起 | `NOTE_SENTENCE_CONT = "* {note}"`，各自帶一個星號 |
 | 額外資訊每一條 | `EXTRACT_ITEM = "* {text}"`，想編號就 `"{index}. {text}"` |
 | 一條裡換行之後那幾行 | `EXTRACT_ITEM_CONT = "* {text}"`，各自帶一個星號 |
 | 案例那幾行 | `VERDICT_ACTION = "* 處理方式：{action}"`、`VERDICT_CAUSE`、`VERDICT_NAME`、`VERDICT_EVIDENCE` |

@@ -5,7 +5,7 @@
 
     [Append Note]
     *測項說明*
-    本測項是一個測試 device 是否正常運作的基本功能測試。
+    * 本測項是一個測試 device 是否正常運作的基本功能測試。
 
     *額外資訊*
     * p1 的測試模式為 `debug mode`
@@ -90,11 +90,19 @@ RESULT_SENTENCE = ""
 # 說明前面那一行小標。星號是 Confluence／Jira 的粗體標記。不想要就設成 ""。
 # 和 Confluence 上的區段標題（收集腳本的 SECTION_NOTE）用同一個字。
 NOTE_LEAD = "*測項說明*"
-# 直接用 Confluence 上那一段的原文，標點照它自己的。
-NOTE_SENTENCE = "{note}"
+# 直接用 Confluence 上那一段的原文，標點照它自己的。行首那個 "* " 是 Jira 的
+# 項目符號，和「額外資訊」「額外分析」那兩區一致 —— 不想要條列就設成 "{note}"。
+NOTE_SENTENCE = "* {note}"
 # 有好幾份說明時（路徑停在中間層，底下有好幾個測項）才標出自哪一頁。
-NOTE_WITH_SOURCE = "{source}：{note}"
+NOTE_WITH_SOURCE = "* {source}：{note}"
+# 一份說明有**好幾段**時，第二段之後長什麼樣。每一段各自帶一個星號，不然沒有
+# 星號的那一段在票裡會跳出清單。設成 "" 等於 "{note}"（不帶星號）。
+NOTE_SENTENCE_CONT = "* {note}"
 # 一份說明有好幾段時，段落之間怎麼接。
+#
+#   "\n"（預設）  每一段各自一行、各自套樣板（第二段起用 NOTE_SENTENCE_CONT）
+#   別的字串      整份先黏成一段，再套一次樣板 —— 例如填 "　" 會變成
+#                 「* 第一段　第二段」這樣的一個項目
 NOTE_PARAGRAPH_JOIN = "\n"
 
 
@@ -225,13 +233,23 @@ def note_lines(notes):
         if not text:
             continue
         pieces = [piece.strip() for piece in text.split("\n") if piece.strip()]
-        text = NOTE_PARAGRAPH_JOIN.join(pieces)
+        if NOTE_PARAGRAPH_JOIN != "\n":
+            # 整份黏成一段，套一次樣板。
+            pieces = [NOTE_PARAGRAPH_JOIN.join(pieces)]
+        if not NOTE_SENTENCE:
+            continue                # 設成 "" = 這一區不要內文，整份說明不印
+
         source = clean(one.get("source"))
-        if len(notes) > 1 and source and NOTE_WITH_SOURCE:
-            out.append(_fill(NOTE_WITH_SOURCE, "NOTE_WITH_SOURCE",
-                             note=text, source=source))
-        elif NOTE_SENTENCE:
-            out.append(_fill(NOTE_SENTENCE, "NOTE_SENTENCE", note=text))
+
+        for position, piece in enumerate(pieces):
+            if position == 0 and len(notes) > 1 and source and NOTE_WITH_SOURCE:
+                out.append(_fill(NOTE_WITH_SOURCE, "NOTE_WITH_SOURCE",
+                                 note=piece, source=source))
+                continue
+            # 第二段起用 CONT —— 來源只標在第一段上，每一段都標是雜訊。
+            template = NOTE_SENTENCE if position == 0 else NOTE_SENTENCE_CONT
+            name = "NOTE_SENTENCE" if position == 0 else "NOTE_SENTENCE_CONT"
+            out.append(_fill(template or "{note}", name, note=piece))
 
     # 小標只在真的有說明時才出現 —— 沒寫說明的測項不該多一行空標題。
     if not out:
