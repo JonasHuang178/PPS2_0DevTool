@@ -125,7 +125,8 @@ SETTINGS = (
     ("HOST_VERBOSE", "fa_entry",
      "那個系統上要不要打開 DEBUG（等於命令列的 -v）", True),
     ("HOST_EMIT_ON_FAIL", "fa_entry",
-     "失敗的時候要不要也 emit 一段文字。False＝不 emit，只回非 0", True),
+     "失敗的時候要不要 emit 一段錯誤文字（內容帶那幾行 ERROR）。"
+     "False＝不 emit，只回非 0", True),
     ("AI_CONNECTION", "analyze_log",
      "AI 連線字串，格式 provider:endpoint:shareCode"),
     ("AI_API_KEY", "analyze_log", "AI 的 API key"),

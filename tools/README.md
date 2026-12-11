@@ -256,10 +256,10 @@ python tools/build_single_file.py
   analyze_log                     3116 行  tools/analyze_log.py
   format_report_note               471 行  tools/format_report_note.py
   run_all                          500 行  tools/run_all.py
-  fa_entry                         294 行  tools/fa_entry.py
+  fa_entry                         324 行  tools/fa_entry.py
 
 寫出 : /…/tools/add_note.py
-共   : 6419 行、208015 字元（5 支來源 6068 行）
+共   : 6449 行、208832 字元（5 支來源 6098 行）
 ```
 
 `add_note.py` 就是要上傳的那一個檔案。命令列和 `run_all.py` 一模一樣：
@@ -406,17 +406,43 @@ python tools/analyze_log.py --paths "v1.0, ssd, feat, p1" --log-json log.json -o
 | run_all 回傳 | `note.txt` | 行程回傳 | `fa.emit` |
 |---|---|---|---|
 | 0 | 有 | 0 | 那段文字 |
-| 0 | 沒有／讀不到 | 1 | 不 emit（多一行 ERROR） |
-| 非 0 | — | 原值 | 不 emit；`HOST_EMIT_ON_FAIL = True` 時 emit `FAIL_TEXT` |
+| 0 | 沒有／讀不到 | 1 | 那一段錯誤文字 |
+| 非 0 | — | 原值 | 那一段錯誤文字 |
 
-失敗時預設不 emit：「沒有結果」和「結果是一段錯誤訊息」在那個系統上是兩件事，
-不 emit 的話它至少不會把錯誤訊息當成分析結果貼出去。
+失敗時 emit 的不是一句固定的「分析失敗」，而是帶**這一次真正的 ERROR 那幾行**
+（最後 5 行，`FAIL_TEMPLATE` 排版）：
+
+```
+分析失敗（回傳 1）
+拿不到頁面內容（CONFLUENCE_ERROR）：缺少 requests 套件…
+那一步沒有判失敗，但是 規則 JSON 沒有出現在 /tmp/add_note-xxxx/rules.json …
+```
+
+那個系統上看到結果的人多半看不到 log，而「收不到規則」和「AI 逾時」要做的事
+完全不一樣。不想 emit 錯誤就把 `HOST_EMIT_ON_FAIL` 設成 `False`（只回非 0）。
 
 `fa.emit()` 之前會把 `sys.stdout` **換回來** —— host 模式下 stdout 被導去
 `fa.log()`（內嵌的 `format_report_note` 會 `print` 那段文字，丟掉的話出事時連它
 組出什麼都看不到），而那個系統的 `emit()` 可能自己就是往 stdout 寫。
 
 單號（`fa.issue_key()`）目前**只被 log**：流程裡還沒有需要它的地方。
+
+**本機要驗 host 模式**，放一份同名的假 `fa_helper` 就行 —— 判斷依據只有「匯不
+匯入得到」：
+
+```bash
+mkdir /tmp/try && cd /tmp/try
+cp …/tools/add_note.py .
+cp …/tools/samples/fa_helper_fake.py ./fa_helper.py
+cp …/tools/samples/sample_pass.log .
+ln -s …/scripts/script_utils .
+python add_note.py                 # 沒有參數，和那個系統一樣
+```
+
+訊息會印成 `FA-LOG | …`、結果印成 `FA-EMIT | …` 並寫進 `emitted.txt`。
+[`samples/fa_helper_fake.py`](samples/fa_helper_fake.py) 的檔頭也寫了同一段。
+**不要把它留在那個系統的 import 路徑上** —— 名字一樣會蓋掉真的那一份，而症狀
+是「跑得很順但結果沒送出去」。
 
 最上面的設定區可以調 `HOST_OUT_DIR`、`HOST_VERBOSE`、`HOST_EMIT_ON_FAIL`；
 `HOST_MODULE`、`CLEAN_UP`、`FAIL_TEXT`、`LEVEL_MARKS` 在 `fa_entry.py` 的對接區。

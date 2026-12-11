@@ -68,13 +68,23 @@ LEVEL_MARKS = {
     "error": "[ERROR] ",
 }
 
-# 失敗的時候要不要也 emit 一段文字。
-#   False  不 emit，只回非 0（預設）—— 「沒有結果」和「結果是一段錯誤訊息」
-#          在那個系統上是兩件不一樣的事，而我不知道它怎麼顯示 emit 的內容。
-#          不 emit 的話它至少不會把錯誤訊息當成分析結果貼出去
-#   True   emit FAIL_TEXT
-HOST_EMIT_ON_FAIL = False
-FAIL_TEXT = "分析失敗，詳情見 log。"
+# 失敗的時候要不要 emit 一段錯誤文字。
+#   True   emit（預設）。內容是 FAIL_TEMPLATE，帶這一次真正的 ERROR 那幾行
+#   False  不 emit，只回非 0
+HOST_EMIT_ON_FAIL = True
+
+# 失敗時 emit 的文字。%(code)s＝回傳值，%(errors)s＝這一次的 ERROR 那幾行。
+#
+# 不是一句固定的「分析失敗」：那個系統上看到結果的人多半看不到 log，而「收不到
+# 規則」和「AI 逾時」要做的事完全不一樣。原因直接寫在結果裡，那個人才有東西可
+# 以往下查。
+FAIL_TEMPLATE = "分析失敗（回傳 %(code)s）\n%(errors)s"
+
+# 一行 ERROR 都沒有留下的時候，%(errors)s 用這句。
+FAIL_NO_ERRORS = "沒有留下錯誤訊息，詳情見 log。"
+
+# 最多放幾行 ERROR（取最後幾行 —— 最後一行通常最接近真正的死因）。
+FAIL_ERROR_LIMIT = 5
 
 # 要不要把單號 log 出來。它目前**只被 log**，沒有進分析 —— 流程裡還沒有需要
 # 單號的地方（貼到哪一張單是那個系統的事）。要用它就從 run() 裡那個變數接。
@@ -84,6 +94,7 @@ LOG_ISSUE_KEY = True
 # ===========================================================================
 
 _fa = None          # fa_helper 本身。host 模式才有值。
+_errors = []        # 這一次跑出現過的 ERROR，失敗時要放進 emit 的文字裡。
 
 
 def start():
@@ -105,7 +116,12 @@ def start():
 
 
 def _say(level, msg, args=()):
-    """一行訊息轉給 fa.log()。"""
+    """一行訊息轉給 fa.log()，回那一行組好的文字。
+
+    ERROR 順手記下來：失敗的時候 emit 的是原因，而原因就是這幾行。記在這裡而
+    不是記在 shim 的 error() 裡，是因為這一支自己也會喊 ERROR（log 路徑不對、
+    資料夾開不出來），那幾行一樣要進 emit。
+    """
     text = msg
     if args:
         try:
@@ -113,7 +129,19 @@ def _say(level, msg, args=()):
         except (TypeError, ValueError):
             # 格式字串和參數對不上不該讓流程死在 log 這一行上。
             text = "%s %r" % (msg, args)
+    if level == "error":
+        _errors.append(text)
     _fa.log("%s%s" % (LEVEL_MARKS.get(level, ""), text))
+    return text
+
+
+def _fail_text(code):
+    """失敗時要 emit 的那一段。"""
+    errors = _errors[-FAIL_ERROR_LIMIT:] if FAIL_ERROR_LIMIT else _errors
+    return FAIL_TEMPLATE % {
+        "code": code,
+        "errors": "\n".join(errors) if errors else FAIL_NO_ERRORS,
+    }
 
 
 def _install_logger():
@@ -223,6 +251,8 @@ def _read(path):
 
 def run(run_all):
     """host 模式的一次完整執行。回傳值就是行程的回傳值。"""
+    del _errors[:]              # 一個行程跑一次，但測試會連跑好幾輪。
+
     payload = _fa.payload()
     issue_key = _fa.issue_key(payload)
     log_path = _fa.log_file()
@@ -284,7 +314,7 @@ def run(run_all):
                           "emit，所以回非 0。", (note_name,))
             code = 1
         if HOST_EMIT_ON_FAIL:
-            _fa.emit(FAIL_TEXT)
+            _fa.emit(_fail_text(code))
 
     if temporary and CLEAN_UP:
         shutil.rmtree(out_dir, ignore_errors=True)
