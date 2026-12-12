@@ -491,6 +491,30 @@ VALUE_PLACEHOLDER = "<取到的內容>"
 # 不帶序號的 <取到的內容> 在陣列的情形下等於第一段，所以單值規則完全不受影響。
 VALUE_PLACEHOLDER_INDEXED = "<取到的內容%d>"
 
+# 取到的是**一整個區段**（程式碼、暫存器傾印、設定檔那幾行）時用這一組佔位字
+# 串。和 <取到的內容> 的差別只在排版：區段會被圍在程式碼框裡，框裡的每一行原樣
+# 保留縮排、不加項目符號（format_report_note.py 認同一組圍欄字串）。
+#
+# 寫法和 <取到的內容> 一樣：<區段1> 是第一段，不帶序號的 <區段> 等於第一段。
+# 同一條規則可以兩種混用 —— 例如 "錯在 <取到的內容1>：<換行><區段2>"。
+#
+# 「要取什麼」要寫清楚是連換行一起取（見 samples/example_page.md 第九節）。值
+# 多行照樣過得了「值必須出自 log」那一關：比對時兩邊的空白都會先收齊。
+SECTION_PLACEHOLDER = "<區段>"
+SECTION_PLACEHOLDER_INDEXED = "<區段%d>"
+
+# 區段用什麼圍起來。這段文字最後是貼到 Jira 的 comment 上，所以用 Jira 的
+# 程式碼巨集 —— **開頭和結尾都是 {code}**，Jira 沒有 {/code} 這種寫法（填了那
+# 四個字會原樣印在票上）。
+#
+# 開頭想帶參數也行（{code:java}、{code:title=Dump}），結尾仍然是 {code}。要整段
+# 不上色就兩邊都換成 {noformat}。
+#
+# **兩邊要一起改**：format_report_note.py 也有同名的兩個設定，它靠它們認出哪幾
+# 行在框裡（框裡的行不加項目符號、縮排留著）。
+CODE_FENCE_OPEN = "{code}"
+CODE_FENCE_CLOSE = "{code}"
+
 # 「輸出」那一格裡的換行記號。
 #
 # Confluence 的表格格子裡是可以按 shift+enter 換行的，但那個換行在這條路上活不
@@ -2107,12 +2131,18 @@ def render_extracts():
 def _example_parts(rule):
     """這一條規則的「要取什麼」要取幾個值 —— 看它的句子樣板用到第幾段。
 
-    樣板裡出現 <取到的內容2> 就是要兩段，value 在範例裡就要寫成陣列。單值規則
-    的樣板只會有不帶序號的那個佔位字串，所以回一段。
+    樣板裡出現 <取到的內容2>（或 <區段2>）就是要兩段，value 在範例裡就要寫成
+    陣列。單值規則的樣板只會有不帶序號的那個佔位字串，所以回一段。
     """
     templates = [rule["default"]] + [cond["template"] for cond in rule["conds"]]
+
+    def uses(number):
+        marks = (VALUE_PLACEHOLDER_INDEXED % number,
+                 SECTION_PLACEHOLDER_INDEXED % number)
+        return any(mark in one for one in templates for mark in marks)
+
     count = 1
-    while any(VALUE_PLACEHOLDER_INDEXED % (count + 1) in one for one in templates):
+    while uses(count + 1):
         count += 1
     return count
 
@@ -2510,19 +2540,28 @@ def _break_lines(template):
     return template.replace(LINE_BREAK_MARK, "\n")
 
 
+def _fenced(part):
+    """一段區段 → 圍在程式碼框裡的三行以上。"""
+    return "%s\n%s\n%s" % (CODE_FENCE_OPEN, part, CODE_FENCE_CLOSE)
+
+
 def _render_text(template, parts):
     """把樣板裡的佔位字串換成取到的值。
 
     先換帶序號的（<取到的內容1>、<取到的內容2>…），再換不帶序號的那個 ——
-    不帶序號的一律等於第一段，單值規則因此和改之前完全一樣。
+    不帶序號的一律等於第一段，單值規則因此和改之前完全一樣。<區段N> 同一套規
+    則，只是換進去的那一段會被圍在程式碼框裡。
 
     <換行> 在**換值之前**先換成換行：這樣換的只有樣板。取到的值裡剛好也有這四
     個字的話照原樣留著 —— 值是 log 裡的原文，不該被樣板的記號改掉。
     """
     text = _break_lines(template)
     for number, part in enumerate(parts, start=1):
+        text = text.replace(SECTION_PLACEHOLDER_INDEXED % number, _fenced(part))
         text = text.replace(VALUE_PLACEHOLDER_INDEXED % number, part)
-    return text.replace(VALUE_PLACEHOLDER, parts[0] if parts else "")
+    first = parts[0] if parts else ""
+    text = text.replace(SECTION_PLACEHOLDER, _fenced(first) if first else "")
+    return text.replace(VALUE_PLACEHOLDER, first)
 
 
 def _template_for(rule, cond):

@@ -95,9 +95,9 @@ NOTE_LEAD = "*測項說明*"
 NOTE_SENTENCE = "* {note}"
 # 有好幾份說明時（路徑停在中間層，底下有好幾個測項）才標出自哪一頁。
 NOTE_WITH_SOURCE = "* {source}：{note}"
-# 一份說明有**好幾段**時，第二段之後長什麼樣。每一段各自帶一個星號，不然沒有
-# 星號的那一段在票裡會跳出清單。設成 "" 等於 "{note}"（不帶星號）。
-NOTE_SENTENCE_CONT = "* {note}"
+# 一份說明有**好幾段**時，第二段之後長什麼樣。和額外資訊同一個規則：星號只在
+# 第一段，續段不帶。要每一段都是獨立的項目就填 "* {note}"。
+NOTE_SENTENCE_CONT = "{note}"
 # 一份說明有好幾段時，段落之間怎麼接。
 #
 #   "\n"（預設）  每一段各自一行、各自套樣板（第二段起用 NOTE_SENTENCE_CONT）
@@ -124,16 +124,28 @@ EXTRACT_ITEM = "* {text}"
 # 一條的句子自己帶了換行時（Confluence 的「輸出」那一格寫了 <換行>），第二行
 # 之後長什麼樣。
 #
-# 預設和第一行一樣帶一個 "* " —— Jira／Confluence 的清單裡，沒有星號的那一行會
-# 跳出清單，變成貼在左邊的一段內文；帶了星號就是清單裡的下一項，和「處理方式」
-# 「根本原因」各自帶星號的樣子一致。
+# **星號只在每一條的第一行**，續行不帶 —— 一條就是一個項目，換行是那個項目裡
+# 的換行，不是下一個項目。想讓續行也變成獨立的項目就填 "* {text}"，想縮排就填
+# "  {text}"（Jira 的縮排）；設成 "" 等於 "{text}"。
 #
-# {index} 是**那一條**的編號，所以同一條的每一行都是同一個號。想讓第二行看起來
-# 是接在同一項底下就改成 "  {text}"（Jira 的縮排）；設成 "" 等於 "{text}"，
-# 不帶星號也不縮排。
-EXTRACT_ITEM_CONT = "* {text}"
+# {index} 是**那一條**的編號，所以同一條的每一行都是同一個號。
+EXTRACT_ITEM_CONT = "{text}"
 # 一條都沒有時印什麼。不想印就設成 ""。
 EXTRACT_NONE = "* （沒有抓到額外資訊）"
+
+# 程式碼框的圍欄。句子裡有 <區段> 的規則，analyze_log.py 會把那一段圍起來
+# （它那邊有同名的兩個設定，兩邊要一樣）。
+#
+# 圍欄那兩行、以及框裡的每一行，**不套上面的樣板也不去掉縮排** —— 框裡的東西
+# 在 Jira 上不當標記，加了 "* " 框就破了，而縮排正是程式碼要看的東西。
+#
+# 設成 "" 就是不認圍欄，那時 <區段> 取回來的內容會和一般句子一樣被排版。
+#
+# 開頭和結尾都是 {code}：這段文字是貼到 Jira 的 comment 上，而 Jira 的程式碼
+# 巨集兩邊同字，沒有 {/code} 這種寫法。兩邊同字也認得 —— 每遇到一次圍欄就翻一
+# 次面（見 _code_fenced）。
+CODE_FENCE_OPEN = "{code}"
+CODE_FENCE_CLOSE = "{code}"
 
 
 # --- 額外分析：一個案例一塊 -----------------------------------------------
@@ -257,6 +269,35 @@ def note_lines(notes):
     return ([NOTE_LEAD] if NOTE_LEAD else []) + out
 
 
+def _code_fenced(text):
+    """一條的句子 → [(那一行, 在程式碼框裡嗎), ...]。
+
+    圍欄那兩行算「在框裡」：它們也不能被加上 "* "，不然 Jira 看不出那是程式碼
+    框。框裡的行原樣留著（只去掉行尾空白），框外的行照舊去掉前後空白、空行丟掉
+    —— 一般句子因此和改之前完全一樣。
+
+    開頭和結尾填一樣的字串（Jira 真正的寫法就是兩邊都 {code}）也認得：每遇到一
+    次圍欄就翻一次面。沒關起來的框算到最後一行，不往回改 —— 少一行圍欄是人寫錯
+    的，照原樣印出去看得到，猜著補反而把錯藏起來。
+    """
+    out = []
+    inside = False
+    for raw in text.split("\n"):
+        mark = raw.strip()
+        wanted = CODE_FENCE_CLOSE if inside else CODE_FENCE_OPEN
+        fence = bool(CODE_FENCE_OPEN) and bool(wanted) and mark == wanted
+        if fence:
+            out.append((raw.rstrip(), True))
+            inside = not inside
+            continue
+        if inside:
+            out.append((raw.rstrip(), True))
+            continue
+        if mark:
+            out.append((mark, False))
+    return out
+
+
 def extract_lines(extracts, section="", rules=None):
     """額外資訊，一條一行。
 
@@ -280,12 +321,17 @@ def extract_lines(extracts, section="", rules=None):
         if not text:
             continue
         count += 1
-        # 一條的句子可能自己帶換行（「輸出」那一格寫了 <換行>）。每一行各自套
-        # 樣板，不然第二行會沒有星號、在票裡跳出清單。
-        pieces = [one.strip() for one in text.split("\n") if one.strip()]
-        for position, piece in enumerate(pieces):
-            template = EXTRACT_ITEM if position == 0 else EXTRACT_ITEM_CONT
-            name = "EXTRACT_ITEM" if position == 0 else "EXTRACT_ITEM_CONT"
+        # 一條的句子可能自己帶換行（「輸出」那一格寫了 <換行> 或 <區段>）。
+        # 第一行套 EXTRACT_ITEM、續行套 EXTRACT_ITEM_CONT，而程式碼框裡的行
+        # 兩個都不套（見 _code_fenced）。
+        first = True
+        for piece, fenced in _code_fenced(text):
+            if fenced:
+                items.append(piece)             # 原樣，縮排留著
+                continue
+            template = EXTRACT_ITEM if first else EXTRACT_ITEM_CONT
+            name = "EXTRACT_ITEM" if first else "EXTRACT_ITEM_CONT"
+            first = False
             items.append(_fill(template or "{text}", name,
                                index=count,
                                text=piece,
