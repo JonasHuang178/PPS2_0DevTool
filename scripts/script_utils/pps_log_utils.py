@@ -1071,35 +1071,37 @@ TAIL_REGION = "post_onwards"
 RESULT_REGION = TAIL_REGION
 
 
-# 第二個衍生區域：front_info 裡 `[Device Info]` 那一行之後的那一塊。
+# 第二個衍生區域：front_info 裡 `Device Information` 那一行之後的那一塊。
 #
 # 為什麼要它：device 的七個鍵（`Version`、`Minor`…）都是常見字，而 front_info
-# 的開頭還有工具自己的檔頭。真實的 log 在 `[Device Info]` 之前就出現過一行
+# 的開頭還有工具自己的檔頭。真實的 log 在 `[Device Information]` 之前就出現過一行
 # `Version : <工具的版本>`，而規則取第一個對上的 —— 畫面上那一格於是顯示工具
 # 的版本，看起來像是「有讀到，只是值不對」，比空白更難發現。
 #
-# 綁在區塊上之後，`[Device Info]` 之前出現幾次 `Version` 都不影響。
+# 綁在區塊上之後，那一行之前出現幾次 `Version` 都不影響。
 DEVICE_REGION = "device_info_block"
 
 # 區塊的入口：**含有這段子字串**的那一行（大小寫不計）。不要求整行長成
-# `[...]`，也不比對括號 —— 認的是那幾個字，`[Device Info]`、
-# `[ Device Information ]`、`--- Device Information ---` 都算。
+# `[...]`，也不比對括號 —— 認的是那幾個字，`[Device Information]` 與
+# `--- Device Information ---` 都算。
 #
-# 認得寬一點：這一行是整個區塊的入口，認不出來的代價是七個欄位一起空白。
-# 用 `Device Info` 而不是 `Device Information` 當作要找的字，是因為前者是
-# 後者的前綴，兩種寫法一次收完。
-DEVICE_HEADER_TEXT = "device info"
+# 要完整的 `Device Information`，`[Device Info]` **不算**：那是舊版（或別的
+# 程式產生）的檔頭，而它底下那幾行的語意不保證一樣。認錯區塊取到的值會原樣
+# 顯示在畫面上，看起來像是對的。
+DEVICE_HEADER_TEXT = "device information"
 
 # 區塊結束：下一個 `[...]` 標頭（沒有下一個就到 front_info 結尾）。
 BLOCK_HEADER_RE = re.compile(r"^\s*\[[^\]]*\]\s*$")
 
 
 def device_region_lines(lines):
-    """front_info 裡屬於 Device Info 區塊的那幾行。
+    """front_info 裡屬於 Device Information 區塊的那幾行。
 
-    找不到那一行時回**整段 front_info**，並留一筆 warn：那種 log
-    的檔頭長得和已知的都不一樣，與其七個欄位一起空白（使用者只會看到畫面上
-    一片空），不如照舊整段找，頂多是這次的改善沒生效。
+    找不到那一行就回**空的**，七個欄位一起空白，並留一筆 warn。
+
+    不退回「整段 front_info 再找一次」：那正是這個區塊要解決的問題 —— 檔頭
+    別處的 `Version :` 會被當成機種版本，而畫面上看起來是有值的，沒有人會去
+    懷疑它。欄位空白是看得見的，取到別人的值不是。
     """
     start = None
     for index, line in enumerate(lines):
@@ -1108,8 +1110,8 @@ def device_region_lines(lines):
             break
 
     if start is None:
-        logger.warn("front_info 裡找不到 Device Info 那一行，device 欄位改為整段尋找")
-        return list(lines)
+        logger.warn("front_info 裡找不到 Device Information，device 七個欄位留空")
+        return []
 
     block = []
     for line in lines[start:]:
@@ -1159,7 +1161,7 @@ FIELD_RULES = (
     ("front_info", "pattern", "tool_version",
      prefix_value("APP Release Version")),
 
-    # device 的七欄只在 `[Device Info]` 區塊裡找（見 DEVICE_REGION）。
+    # device 的七欄只在 Device Information 區塊裡找（見 DEVICE_REGION）。
     (DEVICE_REGION, "device", "name",          prefix_value("DeviceName")),
     (DEVICE_REGION, "device", "capacity",      prefix_value("Capacity")),
     (DEVICE_REGION, "device", "version",       prefix_value("Version")),
@@ -1409,7 +1411,7 @@ def parse_rule_fields(sections):
     found = 0
 
     # 同一個區段會被好幾條規則用到（device 那七條都是 DEVICE_REGION）。算一次
-    # 存起來：衍生區域要切一次 front_info，而找不到 `[Device Info]` 時那一刀
+    # 存起來：衍生區域要切一次 front_info，而找不到那一行時那一刀
     # 還會留一筆 warn —— 不存的話同一句話會在 log 裡出現七次。
     regions = {}
 
