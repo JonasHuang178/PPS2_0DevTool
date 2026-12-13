@@ -805,7 +805,7 @@ Time : 2026/12/03 17:34:07 -> 2026/12/03 18:30:00
 #### Pattern Info 的 Author / Version：post 的另一行
 
 ```
-PPS2_E27T_RDT-PPS2_E27T_RDT - Author : Jonas, Version : v1.1.0(g3f9a1c7d)
+PPS2_E27T_RDT-PPS2_E27T_RDT -> Author ： Jonas, Version ： v1.1.0(g3f9a1c7d)
 ```
 
 | `info.pattern` 的鍵 | 內容 | 顯示 |
@@ -814,9 +814,13 @@ PPS2_E27T_RDT-PPS2_E27T_RDT - Author : Jonas, Version : v1.1.0(g3f9a1c7d)
 | `version` | `Version :` 到左括號之前（`v1.1.0`） | ✅ Version |
 | `sha` | 括號裡 `g` 後面的十六進位（`3f9a1c7d`） | ❌ 只記錄 |
 
-開頭那一段是 pattern 名稱重複兩次。**靠 `- Author` 這個字面切開，不是靠「第幾
+開頭那一段是 pattern 名稱重複兩次。**靠 `Author` 這個字面切開，不是靠「第幾
 個連字號」**：pattern 名稱裡本來就可能有連字號（`PPS2-E27T-RDT`），數連字號會
 在那種名稱上切錯，而切錯之後 `author` 看起來仍然像一個正常的值。
+
+名稱與 `Author` 之間是 `->`，**箭頭的 `>` 是選用的**（`- Author` 也收）。冒號
+半形全形都收。三個欄位是**同一條規則一次取出來的**，所以它們要嘛一起有值、
+要嘛一起空 —— 三個一起空就是這一行整條沒對上，不是某個欄位抓不到。
 
 有多行對上時，**優先取開頭含有已知 pattern 名稱的那一行**（名稱來自結果區塊
 判定下一行）。名稱是用來**挑**對的那一行，不是用來判定這一行算不算 —— 寫成硬

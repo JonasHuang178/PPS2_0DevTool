@@ -1149,13 +1149,17 @@ PATTERN_FIELDS_FROM_TEST_RESULT = (
 #
 #     PPS2_E27T_RDT-PPS2_E27T_RDT - Author : Jonas, Version : v1.1.0(g3f9a1c7d)
 #
-# 前面那一段是 pattern 名稱重複兩次。靠 `- Author` 這個**字面**切開，而不是
+# 前面那一段是 pattern 名稱重複兩次。靠 `Author` 這個**字面**切開，而不是
 # 靠「第幾個連字號」：pattern 名稱裡本來就可能有連字號（PPS2-E27T-RDT），
 # 數連字號會在那種名稱上切錯，而切錯之後 author 看起來仍然像一個正常的值。
 #
+# 名稱與 Author 之間是 `->`，箭頭的 `>` 收成選用的（`-` 單獨出現也算）——
+# 兩種寫法都見過，而只認一種的症狀是 Author / Version / SHA **三個一起空**
+# （它們是同一條規則一次取出來的），看起來像是這份 log 沒有這些資訊。
+#
 # 括號裡的 SHA 前面同樣有一個 g（和版本字串那一行一致）。
 PATTERN_AUTHOR_RE = re.compile(
-    r"^\s*(?P<prefix>.*?)\s*-\s*Author\s*" + _SEPARATOR_CLASS + r"\s*"
+    r"^\s*(?P<prefix>.*?)\s*-\s*>?\s*Author\s*" + _SEPARATOR_CLASS + r"\s*"
     r"(?P<author>[^,]+?)\s*,\s*"
     r"Version\s*" + _SEPARATOR_CLASS + r"\s*"
     r"(?P<version>[^()]+?)\s*"
