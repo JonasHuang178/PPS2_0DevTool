@@ -165,7 +165,7 @@ log 上出現。
 | 16 | `post` 也有 `verdict`（由兩個小區域彙總）；加上 `skipped_sections`（整段沒跑到的區段），`truncated_at` 不再把它們誤報成中斷 |
 | 17 | `info` 加上 `stage` 群組（各段的階段判定與 `failed`，只記錄不顯示） |
 | 18 | category 結尾的 `.so` 去掉（`mp_cpp.so` → `mp_cpp`）。影響 `git_pattern.category` 與 `pattern.category` |
-| 19 | `info.device` 的七個欄位只在 `[Device Info]` 區塊裡找（原本是整段 `front_info`）—— 檔頭在那一行之前還有 `Version :` 時會取錯。找不到那個標頭時退回整段尋找，並留一筆 warn |
+| 19 | `info.device` 的七個欄位只在**含有 `Device Info` 的那一行之後**找（原本是整段 `front_info`）—— 檔頭在那一行之前還有 `Version :` 時會取錯。找不到那一行時退回整段尋找，並留一筆 warn |
 
 **找到 0 個欄位是 `PASS` 而不是 `FAIL`** —— 那代表「這份 log 不是這個版面」，
 而腳本分不出它與「這份 log 壞了」的差別。回 FAIL 會讓使用者在前者看到一個
@@ -1026,13 +1026,13 @@ Time : 2026/12/03 17:34:07 -> 2026/12/03 18:30:00
 | `serial_number` | ✅ Serial Number | `SerialNumber` |
 | `chip_id` | ✅ Chip ID | `Chip ID` |
 
-這七個鍵**只在 `[Device Info]` 那一行之後的區塊裡找**（到下一個 `[…]` 標頭
-為止）。`Version`、`Minor` 這種常見字在檔頭的別處也會出現，而規則取第一個
+這七個鍵**只在含有 `Device Info` 的那一行之後找**（到下一個 `[…]` 標頭為止）。
+認的是那幾個字，不比對括號 —— `[Device Info]`、`[ Device Information ]`、
+`--- Device Information ---` 都算。`Version`、`Minor` 這種常見字在檔頭的別處也會出現，而規則取第一個
 對上的 —— 不綁區塊的話，檔頭先出現一行工具自己的 `Version :` 就會把機種版本
 蓋掉，而畫面上看起來是「有讀到，只是值不對」，比空白更難發現。
 
-標頭認得寬（`[DeviceInfo]`、`[ Device Information ]` 都算）；真的找不到時退回
-整段 `front_info` 尋找，並留一筆 warn。
+真的找不到那一行時退回整段 `front_info` 尋找，並留一筆 warn。
 
 #### `info.git_pattern`（Git Info 的 Pattern 分頁）
 

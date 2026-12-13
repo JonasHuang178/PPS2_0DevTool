@@ -1081,31 +1081,34 @@ RESULT_REGION = TAIL_REGION
 # 綁在區塊上之後，`[Device Info]` 之前出現幾次 `Version` 都不影響。
 DEVICE_REGION = "device_info_block"
 
-# `[Device Info]`：中括號裡有 Device 與 Info 就算，空白與大小寫不計。區塊到
-# 下一個 `[...]` 標頭為止（沒有下一個就到 front_info 結尾）。
+# 區塊的入口：**含有這段子字串**的那一行（大小寫不計）。不要求整行長成
+# `[...]`，也不比對括號 —— 認的是那幾個字，`[Device Info]`、
+# `[ Device Information ]`、`--- Device Information ---` 都算。
 #
-# 認得寬一點（`[DeviceInfo]`、`[ Device Information ]` 都收）：這一行是區塊的
-# 入口，認不出來的代價是七個欄位一起空白，而不是某一欄取錯。
-DEVICE_HEADER_RE = re.compile(r"^\s*\[\s*device\s*info\w*\s*\]\s*$",
-                              re.IGNORECASE)
+# 認得寬一點：這一行是整個區塊的入口，認不出來的代價是七個欄位一起空白。
+# 用 `Device Info` 而不是 `Device Information` 當作要找的字，是因為前者是
+# 後者的前綴，兩種寫法一次收完。
+DEVICE_HEADER_TEXT = "device info"
+
+# 區塊結束：下一個 `[...]` 標頭（沒有下一個就到 front_info 結尾）。
 BLOCK_HEADER_RE = re.compile(r"^\s*\[[^\]]*\]\s*$")
 
 
 def device_region_lines(lines):
     """front_info 裡屬於 Device Info 區塊的那幾行。
 
-    找不到 `[Device Info]` 時回**整段 front_info**，並留一筆 warn：那種 log
+    找不到那一行時回**整段 front_info**，並留一筆 warn：那種 log
     的檔頭長得和已知的都不一樣，與其七個欄位一起空白（使用者只會看到畫面上
     一片空），不如照舊整段找，頂多是這次的改善沒生效。
     """
     start = None
     for index, line in enumerate(lines):
-        if DEVICE_HEADER_RE.match(line):
+        if DEVICE_HEADER_TEXT in line.lower():
             start = index + 1
             break
 
     if start is None:
-        logger.warn("front_info 裡找不到 [Device Info]，device 欄位改為整段尋找")
+        logger.warn("front_info 裡找不到 Device Info 那一行，device 欄位改為整段尋找")
         return list(lines)
 
     block = []

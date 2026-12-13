@@ -1,2 +1,1 @@
 Gitlab Repo Path
-GitLab 網址裡伺服器後面那一段（群組/專案），例如 Jonas_Huang/pps2-pattern。填了之後報告最上面的 Tool branch 與 Tool SHA 會連到 GitLab，留空就只顯示文字。

@@ -28,9 +28,9 @@ category 不列入比對：那正是用來分頁的欄位，各份不同才有�
 | Pattern | Jira 上那個 pattern 的 Test Case | 下面的 `NAME_TERM_JQL` 加上種類與名稱比對 |
 | Version | Jira 上那一版的單 | 同一次查詢，加上標題結尾比對 |
 
-GitLab 的連結還需要**專案路徑**：對話框上的 Function Argument 那一格（說明文字
-在 `input.txt`），或最上面的 `GITLAB_REPO_PATH` 常數，那一格優先。兩個都空就不
-產生那兩個連結。
+GitLab 的連結還需要**專案路徑**：對話框 Export Argument 裡的 `Gitlab Repo Path`
+那一格。那一格的預設值是最上面的 `ARGUMENT_DEFAULT`，使用者可以當場改掉。空的
+話就不產生那兩個連結。
 
 **查不到就不放連結，欄位照樣顯示文字**：Jira 上沒有那張單是正常的結果，不是
 錯誤。設定檔沒設 Jira / GitLab 時也一樣 —— 報告本身不依賴它們。
@@ -48,12 +48,12 @@ import re
 # （`群組/專案`）。**留空就不產生 Tool branch / Tool SHA 的超連結**，欄位照樣
 # 顯示文字。
 #
-# 兩個地方可以給，畫面上那一格優先：
+# 下面這個常數是**畫面上那一格的預設值**：對話框開啟時工具會讀這一行，把值
+# 填進 Export Argument 的 `Gitlab Repo Path`（那一格的標籤寫在旁邊的
+# input.txt）。使用者可以當場改掉，改過的以畫面上的為準。
 #
-#   1. 對話框的 **Function Argument**（說明文字在旁邊的 input.txt）。整理
-#      log 的人自己填，不必開這個檔案。只記在這次執行期間。
-#   2. 下面這個常數。每次都一樣的部署寫在這裡，使用者那一格留空就好。
-GITLAB_REPO_PATH = ""
+# 名稱固定叫 ARGUMENT_DEFAULT，每個樣式都一樣 —— 工具要先知道去找什麼。
+ARGUMENT_DEFAULT = ""
 
 
 # --- Total Info ------------------------------------------------------------
@@ -166,7 +166,7 @@ def build_report(inputs):
 
     # 畫面上那一格優先於常數。`.strip()` 是因為路徑多半是貼上來的，而貼上來
     # 的字串尾巴很常多一個空白 —— 那會讓網址多一個 %20，而連過去是 404。
-    repo_path = (inputs.get("argument") or "").strip() or GITLAB_REPO_PATH
+    repo_path = (inputs.get("argument") or "").strip() or ARGUMENT_DEFAULT
 
     links = _JiraLinks(inputs.get("jira"),
                        [entry["info"]["pattern"]["name"] for entry in logs])

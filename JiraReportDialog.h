@@ -73,10 +73,13 @@ private:
     // 右欄示意圖。沒有 demo.png 時顯示一行說明，而不是留一塊空白。
     void showDemoImage(const QString &functionDir);
 
-    // 樣式自己要的那一格輸入。說明文字放在樣式資料夾的 input.txt，**有那個
-    // 檔案才顯示這一區** —— 不需要額外輸入的樣式不該在畫面上留一格空白讓人
-    // 猜要填什麼。
+    // 樣式自己要的那一格輸入。標籤放在樣式資料夾的 input.txt，**有那個檔案
+    // 才顯示那一格** —— 不需要額外輸入的樣式不該在畫面上留一格空白讓人猜要
+    // 填什麼。
     void showFunctionArgument(const QString &functionDir);
+
+    // 樣式 export_jira_report.py 裡的 ARGUMENT_DEFAULT，沒寫或讀不出來回空字串。
+    static QString argumentDefault(const QString &functionDir);
 
     // 把原圖依現在的面板寬度縮好放上去。載入與顯示各呼叫一次。
     void applyDemoScaling();
@@ -105,11 +108,10 @@ private:
     // 樣式之後圖會越來越糊，而每一次單看都說不出哪裡不對。
     QPixmap m_demoPixmap;
 
-    // 樣式要的那一格：標籤、輸入格與底下的說明，住在 Export Argument 裡。
-    // 沒有 input.txt 的樣式整塊隱藏（m_argumentBox 是裝它們的容器）。
+    // 樣式要的那一格：標籤與輸入格，住在 Export Argument 裡。沒有 input.txt
+    // 的樣式整塊隱藏（m_argumentBox 是裝它們的容器）。
     QWidget   *m_argumentBox;
     QLabel    *m_argumentLabel;
-    QLabel    *m_argumentHint;
     QLineEdit *m_argumentEdit;
 
     // 上一次選到的樣式名稱。換樣式時要先把輸入收進 s_arguments 再換內容，

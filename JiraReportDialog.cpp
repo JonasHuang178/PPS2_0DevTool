@@ -20,6 +20,7 @@
 #include <QListWidget>
 #include <QPixmap>
 #include <QPushButton>
+#include <QRegExp>
 #include <QScrollArea>
 #include <QTextStream>
 #include <QVBoxLayout>
@@ -52,15 +53,26 @@ const char *kExportScript =
 const char *kFunctionScript = "export_jira_report.py";
 const char *kDemoImage      = "demo.png";
 
-// 樣式要使用者填的那一格，文字放在這個檔案裡：
+// 樣式要使用者填的那一格：**有這個檔案才顯示那一格**，檔案的第一行就是它的
+// 標籤（例如 `Gitlab Repo Path`）。
 //
-//   第一行    那一格的標籤（例如 `Gitlab Repo Path`），短
-//   其餘行    標籤底下的說明，可以不寫
-//
-// 為什麼是一個文字檔而不是從 export_jira_report.py 裡讀常數：Qt 這一側不解析
-// Python。也不另外跑一支腳本去問 —— 那是每點一次清單就起一次 Python，而拿到
-// 的東西只是一段要顯示的字。
+// 為什麼是一個文字檔而不是從 export_jira_report.py 裡讀：Qt 這一側不跑 Python，
+// 也不為了一段要顯示的字、每點一次清單就起一支腳本。
 const char *kArgumentFile = "input.txt";
+
+// 那一格的預設值從樣式的 export_jira_report.py 讀：最上面那一行
+//
+//     ARGUMENT_DEFAULT = "群組/專案"
+//
+// 名稱固定，每個樣式都一樣 —— 名稱由樣式自己取的話，Qt 這一側要先知道去找
+// 什麼，那就變成每個樣式都要再登記一次。
+//
+// 只認這一種寫法：單引號或雙引號的一行字串，後面可以接註解。認不出來就當作
+// 沒有預設值（那一格留空），不會因此失敗 —— 這是為了方便，不是必要的設定。
+// 這也是 Qt 這一側唯一會去看 .py 內容的地方，刻意只用一條夠窄的規則，不要
+// 讓它長成一個 Python 剖析器。
+const char *kArgumentDefaultPattern =
+        "^\\s*ARGUMENT_DEFAULT\\s*=\\s*([\"'])(.*)\\1\\s*(#.*)?$";
 
 // 使用者在那一格填過的值，依樣式名稱記住。
 //
@@ -92,7 +104,6 @@ JiraReportDialog::JiraReportDialog(PPS2_0DevTool *shell,
     , m_demoLabel(new QLabel(this))
     , m_argumentBox(new QWidget(this))
     , m_argumentLabel(new QLabel(this))
-    , m_argumentHint(new QLabel(this))
     , m_argumentEdit(new QLineEdit(this))
     , m_saveAsSevenZip(new QCheckBox(QString("Save as .7z"), this))
     , m_onlyFailedLog(new QCheckBox(QString("Only failed log"), this))
@@ -119,20 +130,13 @@ JiraReportDialog::JiraReportDialog(PPS2_0DevTool *shell,
     m_saveAsSevenZip->setChecked(true);
     m_onlyFailedLog->setChecked(false);
 
-    // 說明文字會換行（樣式寫幾句是樣式的事），所以要能折行而不是把對話框撐寬。
-    m_argumentHint->setWordWrap(true);
-
-    // 標籤與輸入格同一列，說明在底下。整區（m_argumentBox）由樣式的 input.txt
-    // 決定顯不顯示，但它住在 Export Argument 裡 —— 匯出前要給的東西只有一個
-    // 地方，使用者不必分辨「這一格算設定還是算參數」。
-    QHBoxLayout *const argumentRow = new QHBoxLayout;
-    argumentRow->addWidget(m_argumentLabel);
-    argumentRow->addWidget(m_argumentEdit, 1);
-
-    QVBoxLayout *const functionArgumentLayout = new QVBoxLayout(m_argumentBox);
+    // 標籤與輸入格同一列。整塊（m_argumentBox）由樣式的 input.txt 決定顯不
+    // 顯示，但它住在 Export Argument 裡 —— 匯出前要給的東西只有一個地方，
+    // 使用者不必分辨「這一格算設定還是算參數」。
+    QHBoxLayout *const functionArgumentLayout = new QHBoxLayout(m_argumentBox);
     functionArgumentLayout->setContentsMargins(0, 0, 0, 0);
-    functionArgumentLayout->addLayout(argumentRow);
-    functionArgumentLayout->addWidget(m_argumentHint);
+    functionArgumentLayout->addWidget(m_argumentLabel);
+    functionArgumentLayout->addWidget(m_argumentEdit, 1);
     m_argumentBox->setVisible(false);
 
     QGroupBox *const arguments = new QGroupBox(QString("Export Argument"), this);
@@ -281,18 +285,42 @@ void JiraReportDialog::showDemoImage(const QString &functionDir)
     applyDemoScaling();
 }
 
+QString JiraReportDialog::argumentDefault(const QString &functionDir)
+{
+    QFile file(QDir(functionDir).filePath(QString(kFunctionScript)));
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
+        return QString();
+
+    QTextStream in(&file);
+    in.setCodec("UTF-8");
+    // 多一層括號：少了它，這一行會被當成一個函式宣告（most vexing parse）。
+    const QRegExp rule((QString(kArgumentDefaultPattern)));
+
+    QString value;
+    while (!in.atEnd()) {
+        const QString line = in.readLine();
+        if (rule.indexIn(line) >= 0) {
+            value = rule.cap(2);
+            break;          // 第一個就算數，和 Python 自己的「後面覆蓋前面」
+                            // 不同；一個樣式寫兩次本來就是寫錯了
+        }
+    }
+    file.close();
+    return value;
+}
+
 void JiraReportDialog::showFunctionArgument(const QString &functionDir)
 {
-    m_argumentEdit->setText(s_arguments.value(m_currentFunction));
-
     if (functionDir.isEmpty()) {
+        m_argumentEdit->clear();
         m_argumentBox->setVisible(false);
         return;
     }
 
     QFile file(QDir(functionDir).filePath(QString(kArgumentFile)));
     if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
-        // 沒有 input.txt = 這個樣式不需要輸入。整區收起來。
+        // 沒有 input.txt = 這個樣式不需要輸入。整塊收起來。
+        m_argumentEdit->clear();
         m_argumentBox->setVisible(false);
         return;
     }
@@ -305,20 +333,22 @@ void JiraReportDialog::showFunctionArgument(const QString &functionDir)
     if (text.isEmpty()) {
         QTWarn(QString("%1 是空的，那一格不顯示：%2")
                .arg(QString(kArgumentFile), functionDir));
+        m_argumentEdit->clear();
         m_argumentBox->setVisible(false);
         return;
     }
 
-    // 第一行是標籤，其餘是說明。說明沒寫就只有標籤加一格 —— 一行就說得完的
-    // 東西不必硬湊第二行。
+    // 第一行就是標籤。多寫的行忽略 —— 那一格旁邊放得下的只有一個短詞。
     const int breakAt = text.indexOf(QChar('\n'));
     const QString label = (breakAt < 0 ? text : text.left(breakAt)).trimmed();
-    const QString hint  = (breakAt < 0 ? QString()
-                                       : text.mid(breakAt + 1)).trimmed();
+
+    // 填過的值優先；還沒填過的話用樣式自己寫的預設值。「填過」包含清空：
+    // 使用者把預設值刪掉是一個決定，切出去再切回來不該把它變回來。
+    m_argumentEdit->setText(s_arguments.contains(m_currentFunction)
+                            ? s_arguments.value(m_currentFunction)
+                            : argumentDefault(functionDir));
 
     m_argumentLabel->setText(label + QString("："));
-    m_argumentHint->setText(hint);
-    m_argumentHint->setVisible(!hint.isEmpty());
     m_argumentBox->setVisible(true);
 }
 
