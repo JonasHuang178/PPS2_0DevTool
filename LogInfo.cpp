@@ -1,5 +1,6 @@
 #include "LogInfo.h"
 
+#include "JiraReportDialog.h"
 #include "debug.h"
 #include "pps2_0devtool.h"
 
@@ -75,14 +76,11 @@ void LogInfo::attachWidgets(const LogInfoWidgets &widgets)
         connect(m_widgets.exportJsonButton, SIGNAL(clicked()),
                 this, SLOT(onExportJsonClicked()));
 
-    clearInfoFields();
-
-    // Jira 報告鈕先停用 —— 需求尚未定案，它還沒有要呼叫的腳本。可按卻什麼
-    // 都不發生的按鈕比停用的按鈕難查：使用者會以為是匯出失敗，而不是
-    // 「這一版還沒做」。
     if (m_widgets.exportJiraReportButton)
-        m_widgets.exportJiraReportButton->setEnabled(false);
+        connect(m_widgets.exportJiraReportButton, SIGNAL(clicked()),
+                this, SLOT(onExportJiraReportClicked()));
 
+    clearInfoFields();
     updateButtonStates();
 }
 
@@ -298,6 +296,19 @@ void LogInfo::onExportJsonClicked()
     });
 }
 
+void LogInfo::onExportJiraReportClicked()
+{
+    QTDebug(QString("[%1] 開啟 Export Jira Report").arg(functionName()));
+
+    // 每次開啟都建一個新的。對話框還沒有任何需要跨次保留的狀態，而留一個
+    // 成員活著就要自己管「清單換了之後裡面的內容還算不算數」。
+    //
+    // 父視窗給主視窗：少了它，對話框在 Windows 工作列會多出一個自己的項目，
+    // 而且不會跟著主視窗一起置前。
+    JiraReportDialog dialog(m_shell);
+    dialog.exec();
+}
+
 QStringList LogInfo::logPaths() const
 {
     QStringList paths;
@@ -308,8 +319,14 @@ QStringList LogInfo::logPaths() const
 
 void LogInfo::updateButtonStates()
 {
+    // 清單是空的時候兩個鈕都停用：按下去只會得到一個錯誤訊息框（匯出）或
+    // 一個空對話框（報告），兩者都是可以事先避免的。
+    const bool hasLogs = m_sourceModel->rowCount() > 0;
+
     if (m_widgets.exportJsonButton)
-        m_widgets.exportJsonButton->setEnabled(m_sourceModel->rowCount() > 0);
+        m_widgets.exportJsonButton->setEnabled(hasLogs);
+    if (m_widgets.exportJiraReportButton)
+        m_widgets.exportJiraReportButton->setEnabled(hasLogs);
 }
 
 QList<LogInfo::FileEntry> LogInfo::parseFiles(const QJsonObject &data)

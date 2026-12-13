@@ -111,6 +111,10 @@ private slots:
     // 顯示哪一份，與匯出是兩件事。
     void onExportJsonClicked();
 
+    // 按下 Export Jira Report：開啟報告對話框。
+    // 對話框目前只有版面，沒有功能（見 JiraReportDialog）。
+    void onExportJiraReportClicked();
+
 private:
     // 清單中的一筆。顯示 name，保存 path ——
     // 完整路徑前綴完全相同又很長，顯示出來只會撐爆清單寬度。

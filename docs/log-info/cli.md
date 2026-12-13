@@ -7,7 +7,7 @@
 
 ## `log_info_list_source.py`
 
-列出來源路徑該層的 `.log` 檔案（不遞迴）。
+列出來源路徑底下**整棵樹**的 `.log` 檔案（遞迴）。
 
 ```
 scripts/log_info/log_info_list_source.py
@@ -43,16 +43,21 @@ echo '{"request_version":"2.0.0","action":"list_source",
 ```json
 {
   "result": "PASS",
-  "message": "找到 2 個 .log 檔案",
+  "message": "找到 3 個 .log 檔案",
   "detail": "來源路徑：/path/to/logs",
   "data": {
     "files": [
-      {"name": "run2.log",  "path": "/path/to/logs/run2.log"},
-      {"name": "run10.log", "path": "/path/to/logs/run10.log"}
+      {"name": "run1/run.log", "path": "/path/to/logs/run1/run.log"},
+      {"name": "run2/run.log", "path": "/path/to/logs/run2/run.log"},
+      {"name": "top.log",      "path": "/path/to/logs/top.log"}
     ]
   }
 }
 ```
+
+`name` 是**相對於 `source_path` 的路徑**，不是檔名。遞迴之後同名檔案是常態
+（每個資料夾裡都有一份 `run.log`），只給檔名的話清單上會出現好幾列一模一樣
+的字，而使用者無從分辨。檔案就在來源路徑那一層時，這個值就等於檔名。
 
 `files` 已依自然排序排好（數字段落依數值、不分大小寫），呼叫端不需要再排。
 找到 0 個是 `PASS` 而不是 `FAIL` ——「這個目錄沒有 log」不是錯誤。

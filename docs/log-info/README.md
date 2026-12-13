@@ -2,14 +2,15 @@
 
 讀 log 檔案、把其中的 Pattern / Log / Device / Git 資訊顯示在畫面上。
 
-> **Export Jira Report 還沒做。** 需求尚未定案，那個鈕因此是停用的。
+> **Export Jira Report 只有版面。** 按下去會開啟對話框，但裡面是空的、
+> Export 鈕停用 —— 報告的內容與兩個選項的行為都還沒定案。
 > Export JSON 已經可以用。
 
 ## 畫面
 
 | 區塊 | 內容 |
 |---|---|
-| **Log list**（左） | 來源路徑該層的 `.log` 檔案清單；右下角 Export JSON 與 Export Jira Report |
+| **Log list**（左） | 來源路徑底下整棵樹的 `.log` 檔案清單；右下角 Export JSON 與 Export Jira Report |
 | **Pattern Info** | Author、Version |
 | **Log Info** | Execute Time、Result |
 | **Device Info** | Device Name、Capacity、Version、Minor、Model Number、Serial Number、Chip ID |
@@ -99,14 +100,19 @@ Chip ID         : 98 3C 98 B3 76 D7 08 04
 改路徑不會牽動其他分頁，切回來時欄位會還原成這個功能自己的值（還原不算變更，
 不會重新掃描）。
 
-清單的內容是**來源路徑該層的 `.log`，不遞迴**：
+清單的內容是**來源路徑底下整棵樹的 `.log`，會遞迴**：
 
-- 子目錄裡的 `.log` 不會出現。這是刻意的 —— 整棵樹掃下去在大型來源樹上
-  會是幾千筆，而使用者要挑的是這一次執行產生的那幾份。
+- 子目錄裡的 `.log` 一併收。log 常常一輪一個資料夾（依機台、依日期分），
+  只掃最上面那一層的話，使用者把路徑指到「全部 log 的根目錄」會看到一個
+  空清單，而那個目錄裡明明有幾百份 log。
+- 清單上顯示的是**相對於來源路徑的路徑**（`run2/inner/deep.log`），不是
+  檔名。遞迴之後同名檔案是常態，只顯示檔名會出現好幾列一模一樣的字。
+  完整路徑在 tooltip 裡。
 - 副檔名比對**不分大小寫**，`.LOG` 照樣收。Windows 的檔案系統本身就不分，
   只收小寫會讓使用者看不到自己明明放在那裡的檔案。
 - 排序是**自然排序**：`run2.log` 排在 `run10.log` 之前，且不分大小寫。
-  排序在腳本端做，所以命令列拿到的順序與畫面上看到的相同。
+  鍵是相對路徑，所以同一個子資料夾的檔案排在一起。排序在腳本端做，所以
+  命令列拿到的順序與畫面上看到的相同。
 
 ## 已知行為
 

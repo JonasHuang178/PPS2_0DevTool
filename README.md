@@ -6,7 +6,7 @@ PPS 2.0 開發輔助工具。框架與腳本執行管線已完成，底下三個
 |---|---|---|
 | **Single Building** | 從來源樹挑 `.cpp` 寫進暫存設定檔 | 4 支 |
 | **AI Analysis GitLab MR** | 取 Merge Request、送 AI 分析、產出 markdown 報告 | 6 支，外加 device 機制 |
-| **Log Info** | 列出來源路徑該層的 `.log`、解析選到的那一份並顯示（匯出的需求未定案） | 2 支 |
+| **Log Info** | 列出來源路徑底下整棵樹的 `.log`、解析選到的那一份並顯示、全部匯出成一份 JSON（Jira 報告未定案） | 3 支 |
 
 每個功能走同一條管線（請求／回應協定、處理中對話框、來源路徑掛勾），新增一個功能
 不必動外殼 —— 做法見 [`docs/contributing.md`](docs/contributing.md)。每個功能也都能
@@ -96,6 +96,7 @@ PPS2_0DevTool/
 ├── json.{h,cpp}              設定檔讀取（只讀工具層級）
 ├── PythonRunner.{h,cpp}      腳本執行管線
 ├── ProcessingDialog.{h,cpp}  處理中對話框
+├── JiraReportDialog.{h,cpp}  Export Jira Report 對話框（目前只有版面）
 ├── debug.{h,cpp}             QTDebug/QTWarn/QTError + 300 行 ring buffer
 ├── common.{h,cpp}            formatElapsedTime()
 ├── result_code.h             Qt 端錯誤碼
