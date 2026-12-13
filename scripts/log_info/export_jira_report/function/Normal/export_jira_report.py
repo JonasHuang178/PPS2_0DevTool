@@ -3,11 +3,12 @@
 
 產出兩段接在一起的 HTML，貼進 Jira 的描述欄：
 
-    Total Info   一張兩欄表：Tool branch / Tool SHA / FW Package Version /
-                 Total Execution Time，上面一個日期標題
+    Total Info   一張兩欄表（列由 TOTAL_ROWS 決定），上面一個日期標題
     Tab Info     jeditor 分頁，一個 category 一個分頁，每個分頁一張表
-                 （# / Pattern / Version / Execution Time / Result / Comment），
-                 最後一列是那個 category 的總執行時間
+                 （欄由 COLUMNS 決定），最後一列是那個 category 的總執行時間
+
+**兩張表要長什麼樣，都在最上面那兩張表裡**：Total Info 的列是 `TOTAL_ROWS`，
+Tab Info 的欄是 `COLUMNS`。增刪、改名、調順序都改那裡，不必動下面的程式。
 
 **一次匯出的 log 必須來自同一個韌體與同一份 binary**：Device Info 的
 Version / Minor 與 Git Info 的 branch / SHA 全部一樣。不一樣就拋出例外
@@ -63,6 +64,18 @@ TOTAL_LABEL_WIDTH = "15%"
 TOTAL_VALUE_WIDTH = "85%"
 TOTAL_LABEL_BG    = "#ecf0f1"
 TOTAL_VALUE_BG    = "#ffffff"
+
+# 一列一個 (左欄顯示的名稱, 取值的名字)。**增刪、改名、調順序都改這裡。**
+#
+# 左邊那一欄純粹是顯示用的字，想叫什麼都可以；右邊那個名字要在下面的
+# TOTAL_VALUES 裡找得到，找不到會在產報告時就報錯並指名是哪一列 —— 打錯字
+# 的話那一列會變空白，而空白在報告上看起來像「這份 log 沒有這個資訊」。
+TOTAL_ROWS = (
+    ("Tool branch",          "branch"),
+    ("Tool SHA",             "sha"),
+    ("FW Package Version",   "fw_version"),
+    ("Total Execution Time", "execution_time"),
+)
 
 # --- Tab Info --------------------------------------------------------------
 
@@ -255,26 +268,70 @@ def _readable(html):
 # Total Info
 # ---------------------------------------------------------------------------
 
+# TOTAL_ROWS 右邊那個名字對應的取值函式。
+#
+# 一個函式收一個 `info`（下面 _total_info 組的那包，裡面有 branch、sha、
+# fw_version、total_seconds、gitlab、repo_path），回傳**已經可以直接放進
+# 表格的 HTML**：該轉義的轉義、該包成連結的包好。回傳的東西不會再被轉義
+# 一次，所以帶進來的原始字串一定要自己 _escape()。
+#
+# 要多一種值（例如機種名稱、log 份數）就在這裡多一個函式、在上面的 TOTAL_ROWS
+# 多一列。值要從哪裡來是程式的事，所以這裡是函式；要顯示哪幾列、叫什麼名字
+# 是版面的事，所以那是上面那張表。
+
+def _total_branch(info):
+    gitlab = info["gitlab"]
+    url = gitlab.tree(info["repo_path"], info["branch"]) if gitlab else ""
+    return _link(info["branch"], url)
+
+
+def _total_sha(info):
+    gitlab = info["gitlab"]
+    url = gitlab.commit(info["repo_path"], info["sha"]) if gitlab else ""
+    return _link(info["sha"], url)
+
+
+def _total_fw_version(info):
+    return _escape(info["fw_version"])
+
+
+def _total_execution_time(info):
+    return _escape(_spell_duration(info["total_seconds"]))
+
+
+TOTAL_VALUES = {
+    "branch":         _total_branch,
+    "sha":            _total_sha,
+    "fw_version":     _total_fw_version,
+    "execution_time": _total_execution_time,
+}
+
+
 def _total_info(branch, sha, fw_version, total_seconds, gitlab, repo_path):
     # 標題是**產生這份報告的日期**，不是 log 的日期：同一批 log 整理兩次會是
     # 兩份報告，而讀報告的人要知道他看的是哪一次整理的。
     today = datetime.datetime.now().strftime("%Y%m%d")
 
-    rows = [
-        ("Tool branch",
-         _link(branch, gitlab.tree(repo_path, branch) if gitlab else "")),
-        ("Tool SHA",
-         _link(sha, gitlab.commit(repo_path, sha) if gitlab else "")),
-        ("FW Package Version", _escape(fw_version)),
-        ("Total Execution Time", _escape(_spell_duration(total_seconds))),
-    ]
+    info = {
+        "branch":        branch,
+        "sha":           sha,
+        "fw_version":    fw_version,
+        "total_seconds": total_seconds,
+        "gitlab":        gitlab,
+        "repo_path":     repo_path,
+    }
 
     out = ['<p dir="auto"><b style="font-size:24px; text-align:start">'
            '<a id="%s" name="%s"></a>%s</b></p>' % (today, today, today),
            '<table border="1" class="jeditorTable" '
            'style="width:100%; table-layout:fixed;"><tbody>']
 
-    for label, value in rows:
+    for label, source in TOTAL_ROWS:
+        if source not in TOTAL_VALUES:
+            raise ValueError(
+                "Total Info 的「%s」要的值 %r 不存在，可以用的有：%s"
+                % (label, source, "、".join(sorted(TOTAL_VALUES))))
+
         out.append(
             '<tr>'
             '<td dir="auto" style="background-color:%s; width:%s;">'
@@ -283,10 +340,10 @@ def _total_info(branch, sha, fw_version, total_seconds, gitlab, repo_path):
             '<span style="font-size:11pt;">%s</span></td>'
             '</tr>'
             # 左欄（欄位名）粗體，右欄（值）不粗體 —— 整張表都粗的話，粗體
-            # 就不再指出任何東西。value 已經轉義過（可能是一段 <a>），不能
-            # 再轉一次。
+            # 就不再指出任何東西。值已經轉義過（可能是一段 <a>），不能再
+            # 轉一次。
             % (TOTAL_LABEL_BG, TOTAL_LABEL_WIDTH, _escape(label),
-               TOTAL_VALUE_BG, TOTAL_VALUE_WIDTH, value))
+               TOTAL_VALUE_BG, TOTAL_VALUE_WIDTH, TOTAL_VALUES[source](info)))
 
     out.append('</tbody></table>')
     return "".join(out)

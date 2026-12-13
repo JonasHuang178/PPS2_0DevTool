@@ -61,3 +61,4 @@
 | `v3.14.0` | 2026-12-13 | device 的七個欄位改成**只在含有 `Device Information` 的那一行之後找**（`SCHEMA_VERSION` 19）：檔頭在那一行之前還有 `Version :` 時，Version 會取到工具的版本而不是機種的。找不到那一行時七欄留空並留一筆 warn（`[Device Info]` 這種舊檔頭不算） |
 | `v3.15.0` | 2026-12-13 | 那一格只剩標籤與輸入（說明拿掉，`input.txt` 現在只有一行）；預設值改由工具讀樣式的 `ARGUMENT_DEFAULT` 直接填進去 |
 | `v3.16.0` | 2026-12-13 | `input.txt` 併回樣式：那一格固定叫 `Gitlab Repo Path` 且一直在，預設值讀樣式的 `GITLAB_REPO_PATH`（原 `ARGUMENT_DEFAULT`），參數改名 `argument` → `gitlab_repo_path` |
+| `v3.17.0` | 2026-12-13 | Normal 的 Total Info 改成表驅動：列由最上面的 `TOTAL_ROWS`（顯示名稱 + 取值名字）決定，取值函式登記在 `TOTAL_VALUES`，與 Tab Info 的 `COLUMNS` 同一種寫法 |
