@@ -90,17 +90,38 @@ NO_RESULT = "-"
 
 # --- Jira 查詢 -------------------------------------------------------------
 #
-# 兩句 JQL 放在這裡給人改。`{name}` 與 `{version}` 由下面的程式帶入，其餘
-# 原樣送給 Jira。
+# **一次匯出只送一句 JQL**（名稱太多時分成幾句）：把所有 pattern 名稱用 OR
+# 串起來一次撈回來，再在本地分辨哪一筆是 Test Case、哪一筆是某一版。
+#
+#     Summary ~ "A" OR Summary ~ "B" OR Summary ~ "C"
+#
+# 原本是一個 pattern 送兩句，二十份 log 就是四十趟 —— 慢，而且 Jira 的搜尋
+# 是整台機器共用的資源。改成這樣之後，不論幾份 log 都只有一兩趟。
+#
+# 能合成一句，是因為 Test Case 那一組是「名稱撈回來的那一堆」的子集合：
+# 版本那一句本來就要整堆，Test Case 只是再多一個 issuetype 的條件，而那個
+# 條件在本地判就好。分開送的話，同一批資料會被撈兩次。
 #
 # 引號內的值會先去掉雙引號（JQL 沒有跳脫字元可用，pattern 名稱裡混進一個
 # 雙引號會讓整句語法錯誤，而錯誤訊息是 Jira 回的、看不出跟 pattern 有關）。
 
-# Pattern 那一欄連到的單：名稱相符的 Test Case。
-TEST_CASE_JQL = 'Summary ~ "{name}" AND issuetype = "Test Case"'
+# 一個名稱一段，用 JQL_JOIN 串成一句。
+NAME_TERM_JQL = 'Summary ~ "{name}"'
+JQL_JOIN      = " OR "
 
-# Version 那一欄連到的單：先用名稱撈回來，再在本地比對標題。
-VERSION_JQL = 'Summary ~ "{name}"'
+# 一句 JQL 最多塞幾個名稱。JQL 走的是網址參數，太長會被伺服器或中間的代理
+# 擋下來（而那種錯誤看起來像「Jira 掛了」）。超過就分成幾句。
+JQL_BATCH_SIZE = 25
+
+# 一次匯出最多收幾筆 issue。名稱很常見（`RDT`）時 `~` 會撈回一大堆，沒有
+# 上限的話這一步會翻頁翻到天荒地老。
+JQL_MAX_ISSUES = 2000
+
+# Pattern 那一欄連到的單：**本地**挑出這個種類、而且標題含有 pattern 名稱的。
+#
+# 名稱用「標題含有」比對，比 Jira 的 `~` 嚴格 —— `~` 會斷詞，`PPS2_E27T_RDT`
+# 可能撈回只對上其中一個詞的單，連過去是另一個 pattern 的單比沒有連結更糟。
+TEST_CASE_ISSUE_TYPE = "Test Case"
 
 # Version 的標題要長成這樣（`*` 代表前面可以是任意字串，後面必須完全相符）：
 #
@@ -112,8 +133,9 @@ VERSION_JQL = 'Summary ~ "{name}"'
 # 與 `PPS2_E27T_RDT v1.4.20` 一起撈回來，連錯版本比沒有連結更糟。
 VERSION_SUMMARY_FORMAT = "{name} {version}"
 
-# 查回來要哪些欄位。created 用來在多筆之中挑最新的那一筆。
-JIRA_FIELDS = "summary,created"
+# 查回來要哪些欄位。created 用來在多筆之中挑最新的那一筆，issuetype 用來
+# 在本地分辨哪幾筆是 Test Case。
+JIRA_FIELDS = "summary,created,issuetype"
 
 # 分頁容器的 id。固定字串 —— 同一批 log 重跑兩次得到同一份 HTML，比對兩份
 # 報告時才不會每一行都顯示有差異。
@@ -137,7 +159,8 @@ def build_report(inputs):
     total_seconds = sum(_seconds_of(entry) for entry in logs)
 
     gitlab = inputs.get("gitlab")
-    links = _JiraLinks(inputs.get("jira"))
+    links = _JiraLinks(inputs.get("jira"),
+                       [entry["info"]["pattern"]["name"] for entry in logs])
 
     parts = [_total_info(branch, sha, fw_version, total_seconds, gitlab),
              _tab_info(logs, links)]
@@ -385,50 +408,76 @@ def _result_cell(result):
 class _JiraLinks(object):
     """把 pattern 名稱與版本換成 Jira 的網址。
 
-    查過的結果留在記憶體裡：同一個 pattern 在一批 log 裡出現好幾次是常態，
-    不快取的話同一句 JQL 會送出好幾趟，而 Jira 的搜尋不便宜。
+    所有名稱**一次撈回來**（名稱多時分成幾句 JQL），之後兩種連結都從同一份
+    結果裡挑。真的用到第一個連結時才送查詢 —— 沒設定 Jira、或這份報告根本
+    沒有 pattern 名稱時，一句都不會送。
     """
 
-    def __init__(self, jira):
+    def __init__(self, jira, names):
         self._jira = jira
+        # 去重 + 排序：同一個 pattern 在一批 log 裡出現好幾次是常態，而排序
+        # 讓同一批 log 每次送出的 JQL 一字不差（查 Jira 的紀錄時對得起來）。
+        self._names = sorted(set(name for name in names if name))
+        self._issues = None             # None = 還沒查
         self._test_case = {}
         self._version = {}
+
+    # --- 查詢 ---
+
+    def _load(self):
+        if self._issues is not None:
+            return self._issues
+
+        self._issues = []
+        if self._jira is None or not self._names:
+            return self._issues
+
+        for start in range(0, len(self._names), JQL_BATCH_SIZE):
+            batch = self._names[start:start + JQL_BATCH_SIZE]
+            jql = JQL_JOIN.join(NAME_TERM_JQL.format(name=_jql(name))
+                                for name in batch)
+            self._issues.extend(self._jira.search(
+                jql, fields=JIRA_FIELDS, max_items=JQL_MAX_ISSUES))
+
+        return self._issues
+
+    # --- 兩種連結 ---
 
     def test_case(self, name):
         """那個 pattern 的 Test Case 單，找不到回空字串。"""
         if not name or self._jira is None:
             return ""
         if name not in self._test_case:
-            issues = self._jira.search(TEST_CASE_JQL.format(name=_jql(name)),
-                                       fields=JIRA_FIELDS)
-            self._test_case[name] = self._browse(_newest(issues))
+            matched = [issue for issue in self._load()
+                       if _issue_type_of(issue) == TEST_CASE_ISSUE_TYPE
+                       and name in _summary_of(issue)]
+            self._test_case[name] = self._browse(_newest(matched))
         return self._test_case[name]
 
     def version(self, name, version):
         """那一版的單，找不到回空字串。
 
-        `~` 是模糊比對，撈回來的不一定是要的那一張 —— 所以撈回來之後**在本地
-        比對標題**：`<任意字串><Pattern Name> v<版本號>`，後半段要一字不差。
+        標題要長成 `<任意字串><Pattern Name> <版本號>`，後半段一字不差 ——
+        `~` 是模糊比對，撈回來的那一堆裡 `v1.4.2` 與 `v1.4.20` 都在，連錯
+        版本比沒有連結更糟。
         """
         if not name or not version or self._jira is None:
             return ""
 
         key = (name, version)
-        if key in self._version:
-            return self._version[key]
-
-        wanted = VERSION_SUMMARY_FORMAT.format(name=name, version=version)
-
-        issues = self._jira.search(VERSION_JQL.format(name=_jql(name)),
-                                   fields=JIRA_FIELDS)
-        matched = [issue for issue in issues
-                   if _summary_of(issue).endswith(wanted)]
-
-        self._version[key] = self._browse(_newest(matched))
+        if key not in self._version:
+            wanted = VERSION_SUMMARY_FORMAT.format(name=name, version=version)
+            matched = [issue for issue in self._load()
+                       if _summary_of(issue).endswith(wanted)]
+            self._version[key] = self._browse(_newest(matched))
         return self._version[key]
 
     def _browse(self, issue):
         return self._jira.browse(issue.get("key", "")) if issue else ""
+
+
+def _issue_type_of(issue):
+    return ((issue.get("fields") or {}).get("issuetype") or {}).get("name") or ""
 
 
 def _jql(value):

@@ -55,3 +55,4 @@
 | `v3.9.0` | 2026-12-13 | 只留 Normal 一個報告樣式，`_template` / `Summary Table` / `Fail Detail` 與 `samples/` 全部移除 |
 | `v3.10.0` | 2026-12-13 | Normal：資料格與 Total Info 的值不再粗體（只剩欄位名、表頭與總計），產出的 HTML 在標籤之間換行；共用結果視窗改成自動換行。修正 `GITLAB_REPO_PATH` 被測試值蓋掉的問題（v3.9.0 誤帶 `Jonas_Huang/pps2-pattern`，正確的預設是空字串） |
 | `v3.11.0` | 2026-12-13 | 報告樣式的入口檔案改名為 `export_jira_report.py`（原 `function.py`）；清單上檔名最後一段是 `FAIL` 的那幾列顯示紅色粗體 |
+| `v3.12.0` | 2026-12-13 | Normal 查 Jira 改成**一次匯出一句 JQL**（名稱用 `OR` 串起來，25 個一句，上限 2000 筆），原本是一個 pattern 兩句；Test Case 的種類與名稱、版本的標題都改在本地比對 |

@@ -53,7 +53,7 @@ def build_report(inputs):
 
 ### `inputs["jira"]` / `inputs["gitlab"]`
 
-伺服器位址與權杖由工具從設定檔取好綁進去，樣式只出一句 JQL：
+伺服器位址與權杖由工具從設定檔取好綁進去，樣式只出 JQL：
 
 ```python
 issues = jira.search('Summary ~ "PPS2_E27T_RDT"', fields="summary,created")
@@ -68,6 +68,22 @@ commit_url = gitlab.commit(REPO, "0011…-dirty")     # …/-/commit/0011…（-
 |---|---|---|
 | `jira` | `Jira_Server_URL` + `Jira_Access_Token`（`Jira_Verify_SSL` 選填，預設驗證） | `search()` 回空清單、`browse()` 回空字串 |
 | `gitlab` | `Gitlab_Server_URL`（**專案路徑由樣式自己給**，不在設定檔裡） | 兩個方法都回空字串 |
+
+**一次匯出送一句，不要一筆送一句。** Jira 的搜尋是整台機器共用的資源，一個
+pattern 送一句的話，二十份 log 就是幾十趟，慢而且吵。把名稱用 `OR` 串起來一次
+撈回來，再在本地分辨哪一筆是要的：
+
+```python
+jql = " OR ".join('Summary ~ "%s"' % name for name in names)   # 名稱先去重
+issues = jira.search(jql, fields="summary,created,issuetype", max_items=2000)
+```
+
+名稱太多時分批（`Normal` 是 25 個一句）—— JQL 走的是網址參數，太長會被伺服器
+或中間的代理擋下來，而那種錯誤看起來像「Jira 掛了」。`max_items` 也記得給：
+名稱很常見時 `~` 會撈回一大堆，沒有上限的話這一步會翻頁翻到天荒地老。
+
+撈回來之後**在本地比對**，不要全信 Jira 的 `~` —— 它會斷詞，`PPS2_E27T_RDT`
+可能撈回只對上其中一個詞的單，連過去是另一個 pattern 的單比沒有連結更糟。
 
 兩者都有 `.configured` 可以先問。**沒設定不是錯誤** —— 連結是報告的加分項，
 沒有連 Jira 的部署照樣該產得出報告，所以回空值而不是拋例外。真正呼叫失敗
