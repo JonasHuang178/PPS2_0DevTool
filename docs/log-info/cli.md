@@ -267,7 +267,7 @@ echo '{"request_version":"2.0.0","action":"export_json",
     "name": "PPS 2.0 DevTool",
     "version": "v2.0.0",
     "feature": "Log Info",
-    "feature_version": "v3.4.0",
+    "feature_version": "v3.6.0",
     "parse_schema_version": 17
   },
   "source_path": "D:\\PPS2\\logs",
@@ -318,6 +318,73 @@ echo '{"request_version":"2.0.0","action":"export_json",
 | `log_paths` 是空的 | `EXPORT_NO_LOGS` | 不寫檔。寫一份空的給使用者，他要打開才知道這次白做了 |
 | 寫檔失敗（目錄不存在、沒權限、磁碟滿） | `EXPORT_WRITE_FAILED` | 不寫檔 |
 | 其中幾份 log 解析不出來 | 無 —— 仍然是 `PASS` | 檔案照樣產出，那幾份在裡面且 `parsed` 為 `false`。回 `FAIL` 會讓使用者以為沒有檔案 |
+
+---
+
+## `export_jira_report/` 的兩支入口腳本
+
+把清單上的 log 整理成一段貼得進 Jira 的 HTML，必要時連 log 帶一份 JSON 打成
+一包 `.7z`。報告長什麼樣由**使用者自己的** `function.py` 決定 —— 機制、資料夾
+結構與怎麼寫一個樣式，見
+[`scripts/log_info/export_jira_report/README.md`](../../scripts/log_info/export_jira_report/README.md)。
+
+```
+scripts/log_info/export_jira_report/log_info_plan_jira_report.py
+scripts/log_info/export_jira_report/log_info_export_jira_report.py
+```
+
+| | `log_info_plan_jira_report.py` | `log_info_export_jira_report.py` |
+|---|---|---|
+| action | `plan_jira_report` | `export_jira_report` |
+| 設定鍵 | 無 | `SevenZip_Exe_Path`（選填，只有打包時用得到） |
+| 參數 | `function_name`（必填）、`log_paths`、`only_failed` | `function_dir`（必填）、`log_paths`、`only_failed`、`archive_path`（空 = 不打包） |
+| 回傳 | `suggested_name` / `log_count` / `dropped` / `version` / `minor` | `html` / `log_count` / `dropped` / `archive_path` / `packed` / `version` / `minor` |
+
+規劃那一支只在勾了 `Save as .7z` 時跑：存檔對話框得在開工之前出現，而建議檔名
+裡的機種版本只有解析過才知道。
+
+### 跑一次
+
+```bash
+cd scripts
+
+echo '{"request_version":"2.0.0","action":"export_jira_report",
+       "source_path":"log_info/samples","config":{},
+       "params":{"function_dir":"log_info/export_jira_report/function/Summary Table",
+                 "log_paths":["log_info/samples/sample_fail.log"],
+                 "only_failed":false,"archive_path":""}}' \
+  | python log_info/export_jira_report/log_info_export_jira_report.py --request-stdin
+```
+
+### 壓縮包裡有什麼
+
+```
+log_info.json          與 Export JSON 同形狀（篩選後的那幾份）
+<log…>                 保留相對於來源路徑的子目錄層級
+```
+
+**不記錄是哪一個樣式產生的**：拿到這包的人不需要知道，要重新產生報告的話他用
+工具再跑一次。固定檔名 `log_info.json` 而不是帶時間戳 —— 日後「拿這包重新產生
+同一張表」才不必先去猜檔名。
+
+### 失敗
+
+| 情況 | `error.code` |
+|---|---|
+| `log_paths` 是空的 | `JIRA_NO_LOGS` |
+| 勾了 `only_failed`，但一份 `[Test Fail]` 都沒有 | `JIRA_NO_FAILED_LOGS` |
+| 清單上的 log 機種 Version / Minor 不一致 | `JIRA_DEVICE_MISMATCH` |
+| 樣式資料夾不存在 | `JIRA_FUNCTION_NOT_FOUND` |
+| `function.py` 匯入／執行失敗，或回傳的不是非空字串 | `JIRA_FUNCTION_FAILED` |
+| 7z 沒設定／不存在／執行失敗，或要打包的 log 不見了 | `JIRA_ARCHIVE_FAILED` |
+
+機種版本不一致為什麼是失敗而不是挑一個：檔名上寫其中一個，拿到這包的人會以為
+整包都是那個版本，而沒有任何地方會提醒他不是。解析不出機種的那幾份不列入比較，
+否則任何一份壞掉的 log 都會讓整次匯出做不成。
+
+打包失敗時整次回 `FAIL`，即使 HTML 已經產出來了 —— 使用者勾了 `.7z`，他要的是
+「報告 + 壓縮包」。回 `PASS` 只給報告的話，他要到找不到那個檔案才會發現，而那
+時候報告已經貼出去了。
 
 ---
 

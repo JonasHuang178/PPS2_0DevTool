@@ -162,9 +162,14 @@ public:
     //
     // 要不要給、給哪一個，由**功能**決定 —— 外殼不認得任何功能的產物放在哪裡，只有
     // 功能知道「剛才那一次」的目錄是哪一個。
+    //
+    // disabledActionText 非空時，再多一顆以它為標題、**停用中**的按鈕（排在
+    // 開啟入口與 OK 之間）。那是給「這一版還沒做、但位置已經定下來」的動作用的
+    // —— 可按卻什麼都不發生的按鈕比停用的按鈕難查，使用者會以為是執行失敗。
     void showResultDialog(const QString &title, const QString &content,
                           qint64 elapsedMs,
-                          const QString &folder = QString());
+                          const QString &folder = QString(),
+                          const QString &disabledActionText = QString());
     QString getUI_sourcePathLineEditText() const;
     bool    removeTabByTitle(const QString &title);
 

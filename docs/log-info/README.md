@@ -2,10 +2,6 @@
 
 讀 log 檔案、把其中的 Pattern / Log / Device / Git 資訊顯示在畫面上。
 
-> **Export Jira Report 只有版面。** 按下去會開啟對話框，但裡面是空的、
-> Export 鈕停用 —— 報告的內容與兩個選項的行為都還沒定案。
-> Export JSON 已經可以用。
-
 ## 畫面
 
 | 區塊 | 內容 |
@@ -32,6 +28,27 @@
 檔案格式見 [`cli.md`](cli.md) 的 `log_info_export.py` 一節。裡面每一筆都含
 **畫面上看得到的欄位，以及只記錄不顯示的那些**（階段判定、`tool_version`、
 `build_date`、pattern 的 SHA）—— 那些當初就是為了記下來才抓的。
+
+## Export Jira Report
+
+按下去開啟一個對話框：左欄選報告樣式，右欄顯示那個樣式的示意圖，底下兩個選項。
+
+| 區塊 | 內容 |
+|---|---|
+| 左欄 | **Jira Report Function** —— `scripts/log_info/export_jira_report/function/` 底下一個資料夾一個樣式，資料夾名稱就是顯示的名稱 |
+| 右欄 | 那個樣式的 `demo.png`。看圖選要哪一種 |
+| `Save as .7z` | 把那幾份 log 與一份 `log_info.json` 打包。需要設定檔的 `Function / Log Info / SevenZip_Exe_Path`，沒設定時這一項停用並在 tooltip 說明原因 |
+| `Only failed log` | 只收判定為 `[Test Fail]` 的 log。表格、JSON、壓縮包三者用同一組 |
+
+按下 Export 之後：勾了 `.7z` 的話先跳存檔對話框（預設檔名
+`parsed-logs_<樣式>_<Version>-<Minor>_<時間>.7z`），跑完開一個結果視窗，
+中間那一大塊就是要貼進 Jira 的 HTML，自己選取複製。`Update to Jira` 還沒實作。
+
+**一次匯出的 log 必須是同一組機種 Version / Minor**，不是的話會擋下來 ——
+檔名上只寫得下一個版本，拿到那包的人會以為整包都是它。
+
+報告的內容是**使用者自己的 `function.py` 決定的**。怎麼寫一個樣式，見
+[`scripts/log_info/export_jira_report/README.md`](../../scripts/log_info/export_jira_report/README.md)。
 
 ## log 的版面
 

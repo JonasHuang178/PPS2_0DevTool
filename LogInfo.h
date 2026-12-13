@@ -111,8 +111,7 @@ private slots:
     // 顯示哪一份，與匯出是兩件事。
     void onExportJsonClicked();
 
-    // 按下 Export Jira Report：開啟報告對話框。
-    // 對話框目前只有版面，沒有功能（見 JiraReportDialog）。
+    // 按下 Export Jira Report：開啟報告對話框，把清單上全部的 log 交給它。
     void onExportJiraReportClicked();
 
 private:

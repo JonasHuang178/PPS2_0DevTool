@@ -1,14 +1,22 @@
 #ifndef JIRAREPORTDIALOG_H
 #define JIRAREPORTDIALOG_H
 
+#include "PythonRunner.h"
+
 #include <QDialog>
+#include <QPixmap>
+#include <QString>
+#include <QStringList>
 
 QT_BEGIN_NAMESPACE
 class QCheckBox;
+class QLabel;
 class QListWidget;
 class QPushButton;
-class QTextEdit;
+class QScrollArea;
 QT_END_NAMESPACE
+
+class PPS2_0DevTool;
 
 // Export Jira Report 的對話框。
 //
@@ -20,29 +28,81 @@ QT_END_NAMESPACE
 // ProcessingDialog）一律在程式碼裡組。兩種做法混用的話，找某個元件在哪裡
 // 設定時得先猜它屬於哪一派。
 //
-// ⚠ 目前**只有版面，沒有功能**：清單是空的、預覽區是空的、Export 鈕停用。
-//   報告要包含什麼、兩個選項各自代表什麼行為，需求都還沒定案。版面先立起來
-//   是為了討論時有東西可以指著講。
+// 左欄是 **Jira Report Function**：scripts/log_info/export_jira_report/
+// function/ 底下一個資料夾一個報告樣式。掃資料夾在 Qt 這一側（那是「畫面上
+// 要列出什麼」），產生報告在 Python 那一側（那是業務邏輯）。
 class JiraReportDialog : public QDialog
 {
     Q_OBJECT
 
 public:
-    explicit JiraReportDialog(QWidget *parent = Q_NULLPTR);
+    // logPaths 是清單上全部的 log，順序與畫面相同。對話框開啟的當下就定下來
+    // —— 開著的時候背後的清單不會變（主視窗被這個強制回應的對話框擋住）。
+    explicit JiraReportDialog(PPS2_0DevTool *shell, const QStringList &logPaths,
+                              QWidget *parent = Q_NULLPTR);
+
+protected:
+    // 第一次顯示時才知道右欄真正多寬 —— 建構的當下版面還沒跑過，
+    // viewport() 的寬度是一個還沒意義的小數字，拿它去縮圖會縮成指甲大小。
+    void showEvent(QShowEvent *event) Q_DECL_OVERRIDE;
+
+private slots:
+    // 左欄選到的樣式換了：換右邊那張示意圖，並重算 Export 能不能按。
+    void onFunctionChanged();
+
+    // 按下 Export。勾了 .7z 時先跑規劃腳本（算建議檔名、檢查機種版本一致），
+    // 再跳存檔對話框，最後才真的開工。
+    void onExportClicked();
 
 private:
-    // 左欄：報告要涵蓋的項目。內容來源尚未定案。
-    QListWidget *m_itemList;
+    // 掃 function/ 底下的資料夾填進左欄。底線開頭的（_template）跳過。
+    void loadFunctions();
 
-    // 右上：預覽區。唯讀 —— 這裡顯示的是產生出來的結果，不是給人編輯的草稿。
-    QTextEdit *m_preview;
+    // 依設定檔裡的 7z 路徑決定 Save as .7z 能不能勾。沒設定或檔案不在就停用
+    // 並在 tooltip 說明原因 —— 勾得起來卻一定失敗，是把問題推到最後一步才爆。
+    void updateSevenZipState();
+
+    // 依現在選到的樣式決定 Export 能不能按。
+    void updateExportState();
+
+    // 目前選到的樣式資料夾完整路徑；沒選或那一個不完整時回空字串。
+    QString selectedFunctionDir() const;
+    QString selectedFunctionName() const;
+
+    // 右欄示意圖。沒有 demo.png 時顯示一行說明，而不是留一塊空白。
+    void showDemoImage(const QString &functionDir);
+
+    // 把原圖依現在的面板寬度縮好放上去。載入與顯示各呼叫一次。
+    void applyDemoScaling();
+
+    // 真正開工。archivePath 為空代表不打包。
+    void runExport(const QString &archivePath);
+
+    // 腳本失敗時給使用者看的原因。
+    static QString failureReason(const PythonRunner::PythonRunnerResult &result);
+
+    PPS2_0DevTool *m_shell;
+    QStringList    m_logPaths;
+
+    // 設定檔裡的 7z 執行檔路徑。空字串 = 沒設定。
+    QString m_sevenZipPath;
+
+    // 左欄：一個項目一個 Jira Report Function。
+    QListWidget *m_functionList;
+
+    // 右上：示意圖。放在捲動區裡 —— 圖比面板寬的時候要能捲，縮放到看不清楚
+    // 等於這張圖沒有用（它存在的理由就是讓人看圖選樣式）。
+    QScrollArea *m_demoArea;
+    QLabel      *m_demoLabel;
+
+    // 原圖。縮放一律從它算起 —— 拿上一次縮過的結果再縮一次，連續切換幾個
+    // 樣式之後圖會越來越糊，而每一次單看都說不出哪裡不對。
+    QPixmap m_demoPixmap;
 
     // Export Argument 的兩個選項。
     QCheckBox *m_saveAsSevenZip;
     QCheckBox *m_onlyFailedLog;
 
-    // 右下：Export。停用中 —— 可按卻什麼都不發生的按鈕比停用的按鈕難查，
-    // 使用者會以為是匯出失敗，而不是「這一版還沒做」。
     QPushButton *m_exportButton;
 };
 

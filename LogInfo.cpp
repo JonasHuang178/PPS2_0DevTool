@@ -305,7 +305,9 @@ void LogInfo::onExportJiraReportClicked()
     //
     // 父視窗給主視窗：少了它，對話框在 Windows 工作列會多出一個自己的項目，
     // 而且不會跟著主視窗一起置前。
-    JiraReportDialog dialog(m_shell);
+    // 清單在對話框開啟的當下定下來 —— 對話框是強制回應的，開著的時候主視窗
+    // 動不了，清單不會在它背後變。
+    JiraReportDialog dialog(m_shell, logPaths(), m_shell);
     dialog.exec();
 }
 

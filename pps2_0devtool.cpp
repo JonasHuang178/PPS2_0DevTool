@@ -602,22 +602,34 @@ void PPS2_0DevTool::showUI_ErrorMessageBox(const QString &text)
 void PPS2_0DevTool::showResultDialog(const QString &title,
                                      const QString &content,
                                      qint64 elapsedMs,
-                                     const QString &folder)
+                                     const QString &folder,
+                                     const QString &disabledActionText)
 {
     QDialog dialog(this);
     dialog.setWindowTitle(title);
-    dialog.resize(800, 500);
+
+    // 這個視窗裡的內容是拿來複製貼上的（分析結果、要貼進 Jira 的報告），所以
+    // 大 —— 1000x600 容得下一張十欄的表不換行。resize 而不是 setFixedSize：
+    // 內容長度因次而異，而這是唯一一個使用者會想拉大來看的視窗。
+    dialog.resize(1000, 600);
 
     QVBoxLayout *layout = new QVBoxLayout(&dialog);
+
+    // 兩行抬頭。耗時放在上面而不是文字框下面：使用者打開這個視窗的第一件事
+    // 是選取內容複製，游標落在文字框裡，而底下那一行會被他自己的手遮住。
+    layout->addWidget(new QLabel(QString("Export Information"), &dialog));
+    layout->addWidget(new QLabel(
+                QString("Spent time: %1").arg(formatElapsedTime(elapsedMs)),
+                &dialog));
 
     QPlainTextEdit *view = new QPlainTextEdit(&dialog);
     view->setReadOnly(true);
     view->setPlainText(content);
-    layout->addWidget(view);
 
-    QLabel *elapsed = new QLabel(
-                QString("Elapsed: %1").arg(formatElapsedTime(elapsedMs)), &dialog);
-    layout->addWidget(elapsed);
+    // 不自動換行。報告是一行一列的 HTML，換行之後哪裡是一列會看不出來，
+    // 而使用者在這個視窗裡要做的事是整段選起來複製。
+    view->setLineWrapMode(QPlainTextEdit::NoWrap);
+    layout->addWidget(view);
 
     QDialogButtonBox *buttons =
             new QDialogButtonBox(QDialogButtonBox::Ok, &dialog);
@@ -641,6 +653,15 @@ void PPS2_0DevTool::showResultDialog(const QString &title,
             QDesktopServices::openUrl(QUrl::fromLocalFile(folder));
         });
         buttonRow->addWidget(open);
+    }
+
+    // 位置已經定下來、功能還沒做的動作。停用但看得見 —— 使用者因此知道
+    // 這件事工具打算支援，而不是去別的地方找。
+    if (!disabledActionText.isEmpty()) {
+        QPushButton *pending = new QPushButton(disabledActionText, &dialog);
+        pending->setEnabled(false);
+        pending->setToolTip(QString("尚未實作"));
+        buttonRow->addWidget(pending);
     }
 
     buttonRow->addWidget(buttons);

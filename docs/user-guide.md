@@ -116,8 +116,11 @@ GitLab MR 時查一次（會出現處理中對話框，可取消）；查不到�
 `logs/`、各步實際收到的參數在 `logs/requests/`。**未勾選時一個檔案都不會留下** ——
 中間產物改走暫存目錄，流程一結束就連目錄一起移除。
 
-結果視窗（成功與失敗都一樣）在 `OK` 左邊有一顆 `Open log folder` 直接開啟那一次的紀錄
-目錄，完整路徑在它的 tooltip 上。未勾選紀錄時那顆按鈕不出現。
+結果視窗（成功與失敗都一樣）最上面兩行是 `Export Information` 與
+`Spent time: 00h 00m 00s`，中間一大塊是可以整段選取複製的內容，`OK` 左邊有一顆
+`Open log folder` 直接開啟那一次的紀錄目錄，完整路徑在它的 tooltip 上。未勾選
+紀錄時那顆按鈕不出現。這個視窗是共用的，Log Info 的 Export Jira Report 用的
+也是它（那裡 `OK` 左邊還多一顆尚未實作、停用中的 `Update to Jira`）。
 
 三件要知道的代價：
 
@@ -130,6 +133,21 @@ GitLab MR 時查一次（會出現處理中對話框，可取消）；查不到�
   解析後的結果。
 - **自己寫過 device 的人要改一行**：擴充腳本收到的 `inputs["debug_write"]` 改名為
   `inputs["log_write"]`，參數 `debug_dir` 改名為 `log_dir`。
+
+### Log Info 的 `SevenZip_Exe_Path`
+
+Export Jira Report 的 `Save as .7z` 需要一個 7z 執行檔：
+
+```json
+"Log Info": {
+  "Visible": "true",
+  "Program": "python",
+  "SevenZip_Exe_Path": "C:\\Program Files\\7-Zip\\7z.exe"
+}
+```
+
+**選填** —— 沒設定（或檔案不在）時那個勾選方塊會停用，原因寫在它的 tooltip 上，
+功能其餘部分照常。在設定檔裡而不是參數，是因為每台機器裝在哪裡不一樣。
 
 ### 命名風格
 

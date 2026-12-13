@@ -96,7 +96,7 @@ PPS2_0DevTool/
 ├── json.{h,cpp}              設定檔讀取（只讀工具層級）
 ├── PythonRunner.{h,cpp}      腳本執行管線
 ├── ProcessingDialog.{h,cpp}  處理中對話框
-├── JiraReportDialog.{h,cpp}  Export Jira Report 對話框（目前只有版面）
+├── JiraReportDialog.{h,cpp}  Export Jira Report 對話框
 ├── debug.{h,cpp}             QTDebug/QTWarn/QTError + 300 行 ring buffer
 ├── common.{h,cpp}            formatElapsedTime()
 ├── result_code.h             Qt 端錯誤碼
@@ -133,6 +133,16 @@ PPS2_0DevTool/
 │   │   ├── log_info_list_source.py              取得來源清單
 │   │   ├── log_info_parse.py                    解析一份 log
 │   │   ├── log_info_export.py                   清單上的 log 全部匯出成一份 JSON
+│   │   ├── export_document.py                   匯出文件的形狀（三支匯出腳本共用）
+│   │   ├── jira_report.py                       報告樣式的載入與執行、.7z 打包
+│   │   ├── export_jira_report/                  Jira 報告
+│   │   │   ├── README.md                        怎麼寫一個報告樣式
+│   │   │   ├── log_info_plan_jira_report.py     算壓縮檔的建議檔名
+│   │   │   ├── log_info_export_jira_report.py   產生報告與壓縮包
+│   │   │   └── function/                        **使用者自己的**報告樣式
+│   │   │       ├── _template/                   {function.py, demo.png}
+│   │   │       ├── Fail Detail/
+│   │   │       └── Summary Table/
 │   │   └── samples/          寫死內容的測試用 log（**暫定版面**）
 │   │       ├── sample_pass.log
 │   │       └── sample_fail.log

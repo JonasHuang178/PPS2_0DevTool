@@ -23,7 +23,8 @@
     "Function": {
       "Log Info": {
         "Visible": "true",
-        "Program": "python"
+        "Program": "python",
+        "SevenZip_Exe_Path": ""
       },
       "Single Building": {
         "Visible": "true",

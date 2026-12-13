@@ -8,6 +8,9 @@
 | `log_info_list_source.py` | 列出來源路徑底下整棵樹的 `.log`（遞迴） |
 | `log_info_parse.py` | 解析一份 log，取出四組資訊 |
 | `log_info_export.py` | 把給定的那幾份 log 全部解析，寫成一份 JSON |
+| `export_document.py` | 匯出文件的形狀（`build_document()`、篩選、機種識別）—— 三支匯出腳本共用 |
+| `jira_report.py` | Jira Report Function 的載入與執行、`.7z` 打包 |
+| `export_jira_report/` | Jira 報告：兩支入口腳本與使用者的報告樣式（見[該目錄的 README](export_jira_report/README.md)） |
 | `samples/` | 寫死內容的測試用 log（六份，見下表） |
 
 **log 的版面與解析不在這個目錄裡**，在
@@ -27,8 +30,6 @@
 | `sample_post_fail.log` | pre / main 都 Pass，但 `create_server_result` 判定 Fail → `post.verdict` 是 `FAIL` |
 
 後兩份是刻意的壞資料：每次跑都會驗到「缺東西」那條路，不是只在手動測試裡成立。
-
-兩個匯出動作（Export JSON / Export Jira Report）的需求尚未定案。
 
 這個功能**沒有報告可以承載版號**，所以名稱與版號記在每支入口腳本開頭的診斷輸出裡
 （console 第一行）。
@@ -62,3 +63,4 @@
 | `v3.3.0` | 2026-12-10 | 那三列從畫面上移除（視窗高度改回 830）：畫面只留整次執行的 Result。`info.stage` 四個鍵保留，改成只記錄到 JSON |
 | `v3.4.0` | 2026-12-10 | Export JSON：新增 `log_info_export.py`，把清單上全部的 log 匯出成一份 JSON（`EXPORT_SCHEMA_VERSION` 1，路徑相對於 `source_path`）。按鈕接上存檔對話框 |
 | `v3.5.0` | 2026-12-13 | 來源清單改成**遞迴**掃描，顯示名稱改成相對於來源路徑的路徑；Export Jira Report 鈕開啟對話框（目前只有版面） |
+| `v3.6.0` | 2026-12-13 | Export Jira Report 實作完成：**Jira Report Function** 機制（`export_jira_report/function/<名稱>/`）、`.7z` 打包（`SevenZip_Exe_Path`）、`Only failed log` 篩選、機種版本一致性檢查。匯出文件的組裝抽到 `export_document.py` 給三支腳本共用 |

@@ -1,11 +1,23 @@
 #include "JiraReportDialog.h"
 
+#include "debug.h"
+#include "pps2_0devtool.h"
+
 #include <QCheckBox>
+#include <QDateTime>
+#include <QDir>
+#include <QElapsedTimer>
+#include <QFileDialog>
+#include <QFileInfo>
 #include <QGroupBox>
 #include <QHBoxLayout>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QLabel>
 #include <QListWidget>
+#include <QPixmap>
 #include <QPushButton>
-#include <QTextEdit>
+#include <QScrollArea>
 #include <QVBoxLayout>
 
 namespace {
@@ -13,8 +25,8 @@ namespace {
 // 對話框的固定尺寸。
 //
 // 固定而不是可拖動，與主視窗、ProcessingDialog 一致 —— 尺寸會不會被拖動
-// 不該因視窗而異。寬度 1000 是為了讓右邊的預覽區放得下一整行報告內容而
-// 不換行；高度 440 容得下左欄十幾列加上底下的選項與按鈕。
+// 不該因視窗而異。寬度 1000 是為了讓右邊的示意圖放得下一張十欄的表而不必
+// 橫向捲動；高度 440 容得下左欄十幾列加上底下的選項與按鈕。
 const int kDialogWidth  = 1000;
 const int kDialogHeight = 440;
 
@@ -22,12 +34,41 @@ const int kDialogHeight = 440;
 // 而使用者在兩次開啟之間記得的是「清單在左邊那一條」。
 const int kListWidth = 175;
 
+// Jira Report Function 的所在位置。相對於執行檔目錄 —— 和腳本路徑同一個
+// 基準（見 PythonRunner::resolveScriptPath），因為它們是同一包東西。
+const char *kFunctionRoot = "scripts/log_info/export_jira_report/function";
+
+// 兩支入口腳本。
+const char *kPlanScript =
+        "scripts/log_info/export_jira_report/log_info_plan_jira_report.py";
+const char *kExportScript =
+        "scripts/log_info/export_jira_report/log_info_export_jira_report.py";
+
+// 一個樣式資料夾必須有的那一支。
+const char *kFunctionScript = "function.py";
+const char *kDemoImage      = "demo.png";
+
+// 設定檔裡 7z 執行檔路徑的鍵名。
+const char *kSevenZipKey = "SevenZip_Exe_Path";
+
+// 清單項目上存放樣式資料夾完整路徑的角色。
+const int kDirRole = Qt::UserRole + 1;
+
+// 那個資料夾裡有沒有 function.py。沒有的項目仍然列出來（使用者才知道工具
+// 看得到它），但不能匯出。
+const int kUsableRole = Qt::UserRole + 2;
+
 } // namespace
 
-JiraReportDialog::JiraReportDialog(QWidget *parent)
+JiraReportDialog::JiraReportDialog(PPS2_0DevTool *shell,
+                                   const QStringList &logPaths,
+                                   QWidget *parent)
     : QDialog(parent)
-    , m_itemList(new QListWidget(this))
-    , m_preview(new QTextEdit(this))
+    , m_shell(shell)
+    , m_logPaths(logPaths)
+    , m_functionList(new QListWidget(this))
+    , m_demoArea(new QScrollArea(this))
+    , m_demoLabel(new QLabel(this))
     , m_saveAsSevenZip(new QCheckBox(QString("Save as .7z"), this))
     , m_onlyFailedLog(new QCheckBox(QString("Only failed log"), this))
     , m_exportButton(new QPushButton(QString("Export"), this))
@@ -41,18 +82,17 @@ JiraReportDialog::JiraReportDialog(QWidget *parent)
 
     setFixedSize(kDialogWidth, kDialogHeight);
 
-    m_itemList->setFixedWidth(kListWidth);
-    m_itemList->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_functionList->setFixedWidth(kListWidth);
+    m_functionList->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_functionList->setSelectionMode(QAbstractItemView::SingleSelection);
 
-    // 預覽是結果不是草稿，所以唯讀。
-    m_preview->setReadOnly(true);
+    m_demoLabel->setAlignment(Qt::AlignCenter);
+    m_demoArea->setWidget(m_demoLabel);
+    m_demoArea->setWidgetResizable(true);
 
     // 預設值照使用者給的版面：壓縮打勾、只收失敗的 log 不打勾。
     m_saveAsSevenZip->setChecked(true);
     m_onlyFailedLog->setChecked(false);
-
-    // 需求未定案，還沒有要呼叫的腳本。
-    m_exportButton->setEnabled(false);
 
     QGroupBox *const arguments = new QGroupBox(QString("Export Argument"), this);
     QVBoxLayout *const argumentLayout = new QVBoxLayout(arguments);
@@ -60,11 +100,312 @@ JiraReportDialog::JiraReportDialog(QWidget *parent)
     argumentLayout->addWidget(m_onlyFailedLog);
 
     QVBoxLayout *const rightLayout = new QVBoxLayout;
-    rightLayout->addWidget(m_preview);
+    rightLayout->addWidget(m_demoArea);
     rightLayout->addWidget(arguments);
     rightLayout->addWidget(m_exportButton);
 
     QHBoxLayout *const mainLayout = new QHBoxLayout(this);
-    mainLayout->addWidget(m_itemList);
+    mainLayout->addWidget(m_functionList);
     mainLayout->addLayout(rightLayout);
+
+    connect(m_functionList, SIGNAL(itemSelectionChanged()),
+            this, SLOT(onFunctionChanged()));
+    connect(m_exportButton, SIGNAL(clicked()), this, SLOT(onExportClicked()));
+
+    // 設定在這裡取一次。對話框開著的時候設定檔不會重讀，所以沒有必要每次
+    // 按下 Export 都再問一次外殼。
+    m_sevenZipPath = m_shell->getFunctionConfig(QString("Log Info"))
+                     .value(QString(kSevenZipKey)).toString();
+
+    loadFunctions();
+    updateSevenZipState();
+    updateExportState();
+}
+
+// ---------------------------------------------------------------------------
+// 左欄：Jira Report Function
+// ---------------------------------------------------------------------------
+
+void JiraReportDialog::loadFunctions()
+{
+    const QString root = PythonRunner::resolveScriptPath(QString(kFunctionRoot));
+
+    QDir dir(root);
+    if (!dir.exists()) {
+        // 整個資料夾不見了（部署時漏掉）。這裡不跳訊息框 —— 對話框才剛
+        // 打開，一個空清單加上停用的 Export 已經說明了狀況，而訊息框會讓
+        // 使用者必須先關掉它才看得到視窗。紀錄留在 log 裡給查的人。
+        QTWarn(QString("Jira Report Function 目錄不存在：%1").arg(root));
+        return;
+    }
+
+    // 名稱排序，與左側 log 清單一致。目錄列舉的順序是檔案系統給的，在不同
+    // 機器上不一樣 —— 使用者記得的是「我的那一個在第三個」。
+    const QStringList names =
+            dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+
+    for (int i = 0; i < names.size(); ++i) {
+        const QString name = names.at(i);
+
+        // 底線開頭的是範本與工具自己的東西，不是給人選的樣式。
+        if (name.startsWith(QChar('_')))
+            continue;
+
+        const QString functionDir = dir.absoluteFilePath(name);
+        const bool usable =
+                QFileInfo(QDir(functionDir).filePath(QString(kFunctionScript)))
+                .isFile();
+
+        QListWidgetItem *const item = new QListWidgetItem(name, m_functionList);
+        item->setData(kDirRole, functionDir);
+        item->setData(kUsableRole, usable);
+
+        if (usable) {
+            item->setToolTip(functionDir);
+        } else {
+            // 列出來但標明不能用。整個跳過的話，使用者會以為工具沒看到他的
+            // 資料夾，而真正的原因（少了 function.py）他不會想到。
+            item->setToolTip(QString("%1\n缺少 %2，無法匯出")
+                             .arg(functionDir, QString(kFunctionScript)));
+            item->setForeground(Qt::gray);
+        }
+    }
+
+    // 預設選第一個。清單只有一項時尤其明顯 —— 不選的話使用者得先點一下那
+    // 唯一的項目，Export 才會亮。
+    if (m_functionList->count() > 0)
+        m_functionList->setCurrentRow(0);
+}
+
+void JiraReportDialog::onFunctionChanged()
+{
+    showDemoImage(selectedFunctionDir());
+    updateExportState();
+}
+
+QString JiraReportDialog::selectedFunctionDir() const
+{
+    const QListWidgetItem *const item = m_functionList->currentItem();
+    if (!item || !item->data(kUsableRole).toBool())
+        return QString();
+    return item->data(kDirRole).toString();
+}
+
+QString JiraReportDialog::selectedFunctionName() const
+{
+    const QListWidgetItem *const item = m_functionList->currentItem();
+    return item ? item->text() : QString();
+}
+
+void JiraReportDialog::showEvent(QShowEvent *event)
+{
+    QDialog::showEvent(event);
+
+    // 版面這時候才跑完，右欄的實際寬度到這裡才算得出來。
+    applyDemoScaling();
+}
+
+void JiraReportDialog::showDemoImage(const QString &functionDir)
+{
+    m_demoPixmap = QPixmap();
+    m_demoLabel->setPixmap(QPixmap());
+
+    if (functionDir.isEmpty()) {
+        m_demoLabel->setText(QString("請選擇左邊的 Jira Report Function"));
+        return;
+    }
+
+    const QString imagePath = QDir(functionDir).filePath(QString(kDemoImage));
+
+    QPixmap demo(imagePath);
+    if (demo.isNull()) {
+        // 示意圖不是必要的（樣式照樣跑得動），所以這裡是一行說明而不是錯誤。
+        m_demoLabel->setText(QString("這個樣式沒有 %1").arg(QString(kDemoImage)));
+        return;
+    }
+
+    m_demoLabel->setText(QString());
+    m_demoPixmap = demo;
+    applyDemoScaling();
+}
+
+void JiraReportDialog::applyDemoScaling()
+{
+    if (m_demoPixmap.isNull())
+        return;
+
+    // 比面板寬的時候縮到寬度剛好，不放大小圖。放大會糊掉，而這張圖存在的
+    // 唯一理由就是讓人看清楚那張表長什麼樣。
+    const int available = m_demoArea->viewport()->width();
+    if (available > 0 && m_demoPixmap.width() > available)
+        m_demoLabel->setPixmap(
+                    m_demoPixmap.scaledToWidth(available,
+                                               Qt::SmoothTransformation));
+    else
+        m_demoLabel->setPixmap(m_demoPixmap);
+}
+
+// ---------------------------------------------------------------------------
+// 選項
+// ---------------------------------------------------------------------------
+
+void JiraReportDialog::updateSevenZipState()
+{
+    QString reason;
+    if (m_sevenZipPath.isEmpty())
+        reason = QString("設定檔未設定 Function / Log Info / %1")
+                 .arg(QString(kSevenZipKey));
+    else if (!QFileInfo(m_sevenZipPath).isFile())
+        reason = QString("7z 執行檔不存在：%1").arg(m_sevenZipPath);
+
+    if (reason.isEmpty()) {
+        m_saveAsSevenZip->setEnabled(true);
+        m_saveAsSevenZip->setToolTip(m_sevenZipPath);
+        return;
+    }
+
+    // 勾不起來，而且說得出為什麼。讓它勾得起來的話，使用者會選完存檔路徑、
+    // 等整輪跑完，才在最後一步看到「7z 不在」。
+    m_saveAsSevenZip->setChecked(false);
+    m_saveAsSevenZip->setEnabled(false);
+    m_saveAsSevenZip->setToolTip(reason);
+    QTWarn(QString("Save as .7z 停用：%1").arg(reason));
+}
+
+void JiraReportDialog::updateExportState()
+{
+    m_exportButton->setEnabled(!selectedFunctionDir().isEmpty()
+                               && !m_logPaths.isEmpty());
+}
+
+// ---------------------------------------------------------------------------
+// 匯出
+// ---------------------------------------------------------------------------
+
+void JiraReportDialog::onExportClicked()
+{
+    const QString functionDir = selectedFunctionDir();
+    if (functionDir.isEmpty())
+        return;     // 鈕本來就該是停用的，這是第二道保險
+
+    if (!m_saveAsSevenZip->isChecked()) {
+        // 不打包就沒有檔案要存，直接開工。
+        runExport(QString());
+        return;
+    }
+
+    // 勾了設定之後又被改掉的情況（使用者在對話框開著的時候刪了 7z）。
+    updateSevenZipState();
+    if (!m_saveAsSevenZip->isEnabled()) {
+        m_shell->showUI_ErrorMessageBox(
+                    QString("無法打包：%1").arg(m_saveAsSevenZip->toolTip()));
+        return;
+    }
+
+    // 建議檔名裡有機種版本，而版本只有解析過才知道 —— 所以先跑一支只做
+    // 規劃的腳本。這一步同時檢查清單上的 log 是不是同一個機種版本：不是的
+    // 話在使用者挑存檔位置之前就失敗，而不是讓他挑完、等完才說不行。
+    QJsonArray logPathArray;
+    for (int i = 0; i < m_logPaths.size(); ++i)
+        logPathArray.append(m_logPaths.at(i));
+
+    QJsonObject params;
+    params.insert(QString("function_name"), selectedFunctionName());
+    params.insert(QString("log_paths"), logPathArray);
+    params.insert(QString("only_failed"), m_onlyFailedLog->isChecked());
+
+    m_shell->runFunctionScript(
+                QString("Log Info"), QString(kPlanScript),
+                QString("plan_jira_report"), params,
+                [this](const PythonRunner::PythonRunnerResult &result) {
+        if (!result.success) {
+            m_shell->showUI_ErrorMessageBox(
+                        QString("無法匯出：%1").arg(failureReason(result)));
+            return;
+        }
+
+        const QString suggested =
+                result.data.value(QString("suggested_name")).toString();
+
+        // 預設目錄用來源路徑，但使用者可以改 —— log 常放在唯讀或共用的網路
+        // 磁碟上，寫不進去。與 Export JSON 同一個做法。
+        const QString suggestedPath =
+                QDir(m_shell->getUI_sourcePathLineEditText()).filePath(suggested);
+
+        const QString archivePath = QFileDialog::getSaveFileName(
+                    this, QString("儲存 Jira Report 壓縮檔"),
+                    suggestedPath, QString("7z (*.7z)"));
+        if (archivePath.isEmpty())
+            return;     // 使用者取消
+
+        runExport(QDir::toNativeSeparators(archivePath));
+    });
+}
+
+void JiraReportDialog::runExport(const QString &archivePath)
+{
+    QTDebug(QString("[Log Info] 產生 Jira 報告：%1，%2 份 log，%3")
+            .arg(selectedFunctionName())
+            .arg(m_logPaths.size())
+            .arg(archivePath.isEmpty() ? QString("不打包") : archivePath));
+
+    QJsonArray logPathArray;
+    for (int i = 0; i < m_logPaths.size(); ++i)
+        logPathArray.append(m_logPaths.at(i));
+
+    QJsonObject params;
+    params.insert(QString("function_dir"),
+                  QDir::toNativeSeparators(selectedFunctionDir()));
+    params.insert(QString("log_paths"), logPathArray);
+    params.insert(QString("only_failed"), m_onlyFailedLog->isChecked());
+    params.insert(QString("archive_path"), archivePath);
+
+    // 耗時從這裡起算 —— 使用者挑存檔路徑花的時間不是工具花的時間，把它算
+    // 進去的話，「這一批要跑多久」這個數字就沒有意義了。
+    QElapsedTimer *const timer = new QElapsedTimer;
+    timer->start();
+
+    m_shell->runFunctionScript(
+                QString("Log Info"), QString(kExportScript),
+                QString("export_jira_report"), params,
+                [this, timer, archivePath]
+                (const PythonRunner::PythonRunnerResult &result) {
+        const qint64 elapsedMs = timer->elapsed();
+        delete timer;
+
+        if (!result.success) {
+            m_shell->showUI_ErrorMessageBox(
+                        QString("產生 Jira 報告失敗：%1").arg(failureReason(result)));
+            return;
+        }
+
+        // 結果視窗用外殼那一個共用的，不是這裡自己開一個：AI Analysis 的
+        // 結果也走同一個視窗，兩邊長得不一樣的話使用者得重新認一次。
+        //
+        // 勾了打包就給開啟目錄的入口（壓縮檔在那裡，而使用者接下來要做的
+        // 事就是把它附到 Jira 上）；沒勾就沒有產物，不給。
+        const QString folder = archivePath.isEmpty()
+                ? QString()
+                : QFileInfo(archivePath).absolutePath();
+
+        m_shell->showResultDialog(
+                    QString("Export Jira Report"),
+                    result.data.value(QString("html")).toString(),
+                    elapsedMs, folder, QString("Update to Jira"));
+    });
+
+    // runFunctionScript() 回 false 的情況（腳本不存在、Python 起不來、正在忙）
+    // 由外殼跳訊息框，但 onDone 不會被呼叫 —— 計時器會留在那裡。這是一次
+    // sizeof(QElapsedTimer) 的洩漏，發生在使用者已經看到錯誤訊息的路徑上；
+    // 改成成員變數的話要多管「上一次的還在跑嗎」，而外殼本來就不允許同時跑兩支。
+}
+
+QString JiraReportDialog::failureReason(
+        const PythonRunner::PythonRunnerResult &result)
+{
+    if (!result.message.isEmpty())
+        return result.message;
+    if (!result.hasJson)
+        return QString("腳本沒有回傳結果（exit code %1）").arg(result.exitCode);
+    return QString("未提供失敗原因");
 }
