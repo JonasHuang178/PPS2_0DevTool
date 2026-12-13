@@ -25,8 +25,8 @@ category 不列入比對：那正是用來分頁的欄位，各份不同才有�
 |---|---|---|
 | Tool branch | GitLab 的分支頁面 | 設定檔的 `Gitlab_Server_URL` + 下面的 `GITLAB_REPO_PATH` |
 | Tool SHA | GitLab 的 commit 頁面 | 同上（`-dirty` 會去掉） |
-| Pattern | Jira 上那個 pattern 的 Test Case | 下面的 `TEST_CASE_JQL` |
-| Version | Jira 上那一版的單 | 下面的 `VERSION_JQL` 加上標題比對 |
+| Pattern | Jira 上那個 pattern 的 Test Case | 下面的 `NAME_TERM_JQL` 加上種類與名稱比對 |
+| Version | Jira 上那一版的單 | 同一次查詢，加上標題結尾比對 |
 
 GitLab 的連結還需要**專案路徑**，在最上面的 `GITLAB_REPO_PATH`，留空就不產生
 那兩個連結。
@@ -394,10 +394,16 @@ def _total_row(total_seconds):
 
 
 def _result_cell(result):
+    """判定那一格。
+
+    PASS / FAIL 用粗體 —— 整張表只有這一欄是人掃過去在找的東西，其餘的資料格
+    都不粗體，粗的那幾格就是視線的落點。沒有判定時（總計那一列、或讀不出來）
+    留細體，那是「沒有這個值」，不是一種判定。
+    """
     color = RESULT_COLORS.get(result)
     if not color:
         return _escape(result or NO_RESULT)
-    return '<span style="color:%s;">%s</span>' % (color, _escape(result))
+    return '<b><span style="color:%s;">%s</span></b>' % (color, _escape(result))
 
 
 
