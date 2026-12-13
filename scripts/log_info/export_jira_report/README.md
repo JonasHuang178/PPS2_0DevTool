@@ -8,7 +8,7 @@ export_jira_report/
 ├── log_info_plan_jira_report.py     入口腳本：算壓縮檔的建議檔名（工具的，使用者不碰）
 ├── log_info_export_jira_report.py   入口腳本：產生報告與壓縮包（工具的，使用者不碰）
 └── function/
-    └── Normal/         {export_jira_report.py, demo.png}
+    └── Normal/         {export_jira_report.py, demo.png, input.txt}
 ```
 
 ## Jira Report Function
@@ -24,6 +24,7 @@ export_jira_report/
 |---|---|---|
 | `export_jira_report.py` | 是 | 實作 `build_report(inputs)`，回傳一段非空字串 |
 | `demo.png` | 否 | 畫面右欄的示意圖 —— 讓人看圖就選得出要哪一種 |
+| `input.txt` | 否 | 有這個檔案，畫面上就多一格 **Function Argument**；檔案內容就是那一格旁邊的說明 |
 
 缺 `export_jira_report.py` 的資料夾**仍然會列出來**（灰字，Export 停用）：整個跳過的
 話，使用者會以為工具沒看到他的資料夾，而真正的原因他不會想到。
@@ -36,6 +37,7 @@ def build_report(inputs):
     paths    = inputs["log_paths"]   # log 的完整路徑，順序與 document["logs"] 相同
     jira     = inputs["jira"]        # 查 Jira（見下）
     gitlab   = inputs["gitlab"]      # 組 GitLab 連結（見下）
+    argument = inputs["argument"]    # 畫面上 Function Argument 那一格（見下）
     return "<table>…</table>"
 ```
 
@@ -50,6 +52,25 @@ def build_report(inputs):
 `inputs["export"]` 長什麼樣，最快的方法是按畫面上的 **Export JSON** 匯出一份
 來看 —— 那一份和這裡拿到的是同一個形狀（見
 [`docs/log-info/cli.md`](../../../docs/log-info/cli.md)）。
+
+### `inputs["argument"]`
+
+有些值 log 裡沒有、設定檔也不該管 —— 典型的是 Normal 要的 GitLab 專案路徑：
+log 只記了 branch 與 SHA，沒有記它們屬於哪一個 repo。這種值由**整理 log 的
+那個人**在畫面上填。
+
+樣式資料夾裡放一個 `input.txt`，畫面上就多一格 Function Argument，檔案內容
+就是那一格旁邊的說明（寫給使用者看的，所以寫人話，不要寫變數名）。沒有這個
+檔案的樣式，那一區整個不顯示 —— 不需要輸入的樣式不該在畫面上留一格空白讓人
+猜要填什麼。
+
+工具不解讀那一格的內容，前後空白去掉之後原樣交給 `build_report()`。使用者
+沒填就是空字串，所以**空字串要有合理的行為**（Normal 的做法是不產生那兩個
+連結，表格其餘部分照舊），不要拿它去組一個半截的網址。
+
+那一格的值只記在這次執行期間（切換樣式、關掉再開都還在，關掉工具就沒了）。
+每次都一樣的部署，把值寫在樣式最上面的常數裡，使用者那一格留空即可 ——
+Normal 的 `GITLAB_REPO_PATH` 就是這樣，畫面上填了的話以畫面上的為準。
 
 ### `inputs["jira"]` / `inputs["gitlab"]`
 

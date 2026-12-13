@@ -334,7 +334,7 @@ scripts/log_info/export_jira_report/log_info_export_jira_report.py
 |---|---|---|
 | action | `plan_jira_report` | `export_jira_report` |
 | 設定鍵 | 無 | `SevenZip_Exe_Path`（選填，只有打包時用得到） |
-| 參數 | `function_name`（必填）、`log_paths`、`only_failed` | `function_dir`（必填）、`log_paths`、`only_failed`、`archive_path`（空 = 不打包） |
+| 參數 | `function_name`（必填）、`log_paths`、`only_failed` | `function_dir`（必填）、`log_paths`、`only_failed`、`archive_path`（空 = 不打包）、`argument`（畫面上 Function Argument 那一格，原樣交給樣式） |
 | 回傳 | `suggested_name` / `log_count` / `dropped` / `version` / `minor` | `html` / `log_count` / `dropped` / `archive_path` / `packed` / `version` / `minor` |
 
 規劃那一支只在勾了 `Save as .7z` 時跑：存檔對話框得在開工之前出現，而建議檔名

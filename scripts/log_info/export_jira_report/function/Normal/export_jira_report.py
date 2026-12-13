@@ -23,13 +23,14 @@ category 不列入比對：那正是用來分頁的欄位，各份不同才有�
 
 | 欄位 | 連到哪裡 | 來源 |
 |---|---|---|
-| Tool branch | GitLab 的分支頁面 | 設定檔的 `Gitlab_Server_URL` + 下面的 `GITLAB_REPO_PATH` |
+| Tool branch | GitLab 的分支頁面 | 設定檔的 `Gitlab_Server_URL` + 專案路徑 |
 | Tool SHA | GitLab 的 commit 頁面 | 同上（`-dirty` 會去掉） |
 | Pattern | Jira 上那個 pattern 的 Test Case | 下面的 `NAME_TERM_JQL` 加上種類與名稱比對 |
 | Version | Jira 上那一版的單 | 同一次查詢，加上標題結尾比對 |
 
-GitLab 的連結還需要**專案路徑**，在最上面的 `GITLAB_REPO_PATH`，留空就不產生
-那兩個連結。
+GitLab 的連結還需要**專案路徑**：對話框上的 Function Argument 那一格（說明文字
+在 `input.txt`），或最上面的 `GITLAB_REPO_PATH` 常數，那一格優先。兩個都空就不
+產生那兩個連結。
 
 **查不到就不放連結，欄位照樣顯示文字**：Jira 上沒有那張單是正常的結果，不是
 錯誤。設定檔沒設 Jira / GitLab 時也一樣 —— 報告本身不依賴它們。
@@ -47,8 +48,11 @@ import re
 # （`群組/專案`）。**留空就不產生 Tool branch / Tool SHA 的超連結**，欄位照樣
 # 顯示文字。
 #
-# 放在樣式裡而不是設定檔：一個樣式連到哪個專案是那個樣式的事，而設定檔是整個
-# 部署共用的。想換的人改這一行就好。
+# 兩個地方可以給，畫面上那一格優先：
+#
+#   1. 對話框的 **Function Argument**（說明文字在旁邊的 input.txt）。整理
+#      log 的人自己填，不必開這個檔案。只記在這次執行期間。
+#   2. 下面這個常數。每次都一樣的部署寫在這裡，使用者那一格留空就好。
 GITLAB_REPO_PATH = ""
 
 
@@ -159,10 +163,16 @@ def build_report(inputs):
     total_seconds = sum(_seconds_of(entry) for entry in logs)
 
     gitlab = inputs.get("gitlab")
+
+    # 畫面上那一格優先於常數。`.strip()` 是因為路徑多半是貼上來的，而貼上來
+    # 的字串尾巴很常多一個空白 —— 那會讓網址多一個 %20，而連過去是 404。
+    repo_path = (inputs.get("argument") or "").strip() or GITLAB_REPO_PATH
+
     links = _JiraLinks(inputs.get("jira"),
                        [entry["info"]["pattern"]["name"] for entry in logs])
 
-    parts = [_total_info(branch, sha, fw_version, total_seconds, gitlab),
+    parts = [_total_info(branch, sha, fw_version, total_seconds,
+                         gitlab, repo_path),
              _tab_info(logs, links)]
     return _readable("".join(parts))
 
@@ -241,16 +251,16 @@ def _readable(html):
 # Total Info
 # ---------------------------------------------------------------------------
 
-def _total_info(branch, sha, fw_version, total_seconds, gitlab):
+def _total_info(branch, sha, fw_version, total_seconds, gitlab, repo_path):
     # 標題是**產生這份報告的日期**，不是 log 的日期：同一批 log 整理兩次會是
     # 兩份報告，而讀報告的人要知道他看的是哪一次整理的。
     today = datetime.datetime.now().strftime("%Y%m%d")
 
     rows = [
         ("Tool branch",
-         _link(branch, gitlab.tree(GITLAB_REPO_PATH, branch) if gitlab else "")),
+         _link(branch, gitlab.tree(repo_path, branch) if gitlab else "")),
         ("Tool SHA",
-         _link(sha, gitlab.commit(GITLAB_REPO_PATH, sha) if gitlab else "")),
+         _link(sha, gitlab.commit(repo_path, sha) if gitlab else "")),
         ("FW Package Version", _escape(fw_version)),
         ("Total Execution Time", _escape(_spell_duration(total_seconds))),
     ]

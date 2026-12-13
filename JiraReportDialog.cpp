@@ -10,14 +10,18 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QGroupBox>
+#include <QFile>
+#include <QHash>
 #include <QHBoxLayout>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QLabel>
+#include <QLineEdit>
 #include <QListWidget>
 #include <QPixmap>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QTextStream>
 #include <QVBoxLayout>
 
 namespace {
@@ -26,9 +30,9 @@ namespace {
 //
 // 固定而不是可拖動，與主視窗、ProcessingDialog 一致 —— 尺寸會不會被拖動
 // 不該因視窗而異。寬度 1000 是為了讓右邊的示意圖放得下一張十欄的表而不必
-// 橫向捲動；高度 440 容得下左欄十幾列加上底下的選項與按鈕。
+// 橫向捲動；高度 600 容得下左欄十幾列，加上底下的 Function Argument、選項與按鈕。
 const int kDialogWidth  = 1000;
-const int kDialogHeight = 440;
+const int kDialogHeight = 600;
 
 // 左欄清單的寬度。固定寬度而不是依內容伸縮：內容一換，兩欄的分界就會跳，
 // 而使用者在兩次開啟之間記得的是「清單在左邊那一條」。
@@ -47,6 +51,20 @@ const char *kExportScript =
 // 一個樣式資料夾必須有的那一支。
 const char *kFunctionScript = "export_jira_report.py";
 const char *kDemoImage      = "demo.png";
+
+// 樣式要使用者填的那一格，說明文字放在這個檔案裡（整個檔案就是說明）。
+//
+// 為什麼是一個文字檔而不是從 export_jira_report.py 裡讀常數：Qt 這一側不解析
+// Python。也不另外跑一支腳本去問 —— 那是每點一次清單就起一次 Python，而拿到
+// 的東西只是一段要顯示的字。
+const char *kArgumentFile = "input.txt";
+
+// 使用者在那一格填過的值，依樣式名稱記住。
+//
+// 只活在這次執行期間（static 而不是寫進設定檔）：切去別的樣式再切回來、關掉
+// 對話框再開一次，值都還在 —— 那是同一次整理工作中最常發生的事。跨次執行要
+// 固定的值，樣式自己最上面的常數本來就在（例如 Normal 的 GITLAB_REPO_PATH）。
+QHash<QString, QString> s_arguments;
 
 // 設定檔裡 7z 執行檔路徑的鍵名。
 const char *kSevenZipKey = "SevenZip_Exe_Path";
@@ -69,6 +87,9 @@ JiraReportDialog::JiraReportDialog(PPS2_0DevTool *shell,
     , m_functionList(new QListWidget(this))
     , m_demoArea(new QScrollArea(this))
     , m_demoLabel(new QLabel(this))
+    , m_argumentBox(new QGroupBox(QString("Function Argument"), this))
+    , m_argumentHint(new QLabel(this))
+    , m_argumentEdit(new QLineEdit(this))
     , m_saveAsSevenZip(new QCheckBox(QString("Save as .7z"), this))
     , m_onlyFailedLog(new QCheckBox(QString("Only failed log"), this))
     , m_exportButton(new QPushButton(QString("Export"), this))
@@ -94,13 +115,24 @@ JiraReportDialog::JiraReportDialog(PPS2_0DevTool *shell,
     m_saveAsSevenZip->setChecked(true);
     m_onlyFailedLog->setChecked(false);
 
+    // 說明文字會換行（樣式寫幾句是樣式的事），所以要能折行而不是把對話框撐寬。
+    m_argumentHint->setWordWrap(true);
+
+    QVBoxLayout *const functionArgumentLayout = new QVBoxLayout(m_argumentBox);
+    functionArgumentLayout->addWidget(m_argumentHint);
+    functionArgumentLayout->addWidget(m_argumentEdit);
+    m_argumentBox->setVisible(false);
+
     QGroupBox *const arguments = new QGroupBox(QString("Export Argument"), this);
     QVBoxLayout *const argumentLayout = new QVBoxLayout(arguments);
     argumentLayout->addWidget(m_saveAsSevenZip);
     argumentLayout->addWidget(m_onlyFailedLog);
 
     QVBoxLayout *const rightLayout = new QVBoxLayout;
-    rightLayout->addWidget(m_demoArea);
+    // 多出來的高度全給示意圖（其餘三塊各自佔它們需要的高度就好）。不指定的
+    // 話 Qt 會平均分，而示意圖被壓成一條時，那張圖就失去了存在的意義。
+    rightLayout->addWidget(m_demoArea, 1);
+    rightLayout->addWidget(m_argumentBox);
     rightLayout->addWidget(arguments);
     rightLayout->addWidget(m_exportButton);
 
@@ -179,7 +211,15 @@ void JiraReportDialog::loadFunctions()
 
 void JiraReportDialog::onFunctionChanged()
 {
+    // 先把剛剛那一格收起來。使用者填到一半去看別的樣式的示意圖是常有的事，
+    // 回來發現要重打的話，下次他就不敢點了。
+    if (!m_currentFunction.isEmpty())
+        s_arguments.insert(m_currentFunction, m_argumentEdit->text());
+
+    m_currentFunction = selectedFunctionName();
+
     showDemoImage(selectedFunctionDir());
+    showFunctionArgument(selectedFunctionDir());
     updateExportState();
 }
 
@@ -227,6 +267,38 @@ void JiraReportDialog::showDemoImage(const QString &functionDir)
     m_demoLabel->setText(QString());
     m_demoPixmap = demo;
     applyDemoScaling();
+}
+
+void JiraReportDialog::showFunctionArgument(const QString &functionDir)
+{
+    m_argumentEdit->setText(s_arguments.value(m_currentFunction));
+
+    if (functionDir.isEmpty()) {
+        m_argumentBox->setVisible(false);
+        return;
+    }
+
+    QFile file(QDir(functionDir).filePath(QString(kArgumentFile)));
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        // 沒有 input.txt = 這個樣式不需要輸入。整區收起來。
+        m_argumentBox->setVisible(false);
+        return;
+    }
+
+    QTextStream in(&file);
+    in.setCodec("UTF-8");       // 說明文字是中文；不指定的話在不同系統上會亂碼
+    const QString hint = in.readAll().trimmed();
+    file.close();
+
+    if (hint.isEmpty()) {
+        QTWarn(QString("%1 是空的，Function Argument 不顯示：%2")
+               .arg(QString(kArgumentFile), functionDir));
+        m_argumentBox->setVisible(false);
+        return;
+    }
+
+    m_argumentHint->setText(hint);
+    m_argumentBox->setVisible(true);
 }
 
 void JiraReportDialog::applyDemoScaling()
@@ -359,6 +431,10 @@ void JiraReportDialog::runExport(const QString &archivePath)
     params.insert(QString("log_paths"), logPathArray);
     params.insert(QString("only_failed"), m_onlyFailedLog->isChecked());
     params.insert(QString("archive_path"), archivePath);
+
+    // 那一格的內容原樣交給樣式。工具不看它的內容 —— 要填什麼是樣式在
+    // input.txt 裡自己說的，Qt 這一側不該對它有任何假設。
+    params.insert(QString("argument"), m_argumentEdit->text().trimmed());
 
     // 耗時從這裡起算 —— 使用者挑存檔路徑花的時間不是工具花的時間，把它算
     // 進去的話，「這一批要跑多久」這個數字就沒有意義了。

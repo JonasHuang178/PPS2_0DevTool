@@ -52,7 +52,8 @@ def main():
             script_io.cfg("Jira_Access_Token", help="Jira 存取權杖"),
             script_io.cfg("Jira_Verify_SSL",
                           help="Jira 連線是否驗證憑證，預設驗證"),
-            # 專案路徑不在這裡 —— 那是樣式自己的事，寫在樣式最上面。
+            # 專案路徑不在這裡 —— 那是使用者在畫面上填的（inputs["argument"]），
+            # 或樣式最上面的常數。
             script_io.cfg("Gitlab_Server_URL", help="GitLab 伺服器位址"),
         ],
         params=[
@@ -64,6 +65,10 @@ def main():
                           help="只收判定為 Fail 的 log"),
             script_io.arg("archive_path", default="",
                           help="要寫出的 .7z 完整路徑；空字串代表不打包"),
+            # 畫面上 Function Argument 那一格。工具不解讀它的內容 —— 要填
+            # 什麼是樣式在自己的 input.txt 裡說的，這裡原樣轉交。
+            script_io.arg("argument", default="",
+                          help="畫面上 Function Argument 那一格的內容"),
         ],
     )
 
@@ -114,6 +119,7 @@ def main():
                       for entry in document["logs"]],
         "jira": jira,
         "gitlab": gitlab,
+        "argument": req["params"]["argument"],
     }
 
     script_io.progress("產生報告…")

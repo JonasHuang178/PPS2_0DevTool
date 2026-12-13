@@ -10,7 +10,9 @@
 
 QT_BEGIN_NAMESPACE
 class QCheckBox;
+class QGroupBox;
 class QLabel;
+class QLineEdit;
 class QListWidget;
 class QPushButton;
 class QScrollArea;
@@ -72,6 +74,11 @@ private:
     // 右欄示意圖。沒有 demo.png 時顯示一行說明，而不是留一塊空白。
     void showDemoImage(const QString &functionDir);
 
+    // 樣式自己要的那一格輸入。說明文字放在樣式資料夾的 input.txt，**有那個
+    // 檔案才顯示這一區** —— 不需要額外輸入的樣式不該在畫面上留一格空白讓人
+    // 猜要填什麼。
+    void showFunctionArgument(const QString &functionDir);
+
     // 把原圖依現在的面板寬度縮好放上去。載入與顯示各呼叫一次。
     void applyDemoScaling();
 
@@ -98,6 +105,15 @@ private:
     // 原圖。縮放一律從它算起 —— 拿上一次縮過的結果再縮一次，連續切換幾個
     // 樣式之後圖會越來越糊，而每一次單看都說不出哪裡不對。
     QPixmap m_demoPixmap;
+
+    // Function Argument：說明文字與那一格輸入。沒有 input.txt 的樣式整區隱藏。
+    QGroupBox *m_argumentBox;
+    QLabel    *m_argumentHint;
+    QLineEdit *m_argumentEdit;
+
+    // 上一次選到的樣式名稱。換樣式時要先把輸入收進 s_arguments 再換內容，
+    // 而 itemSelectionChanged 發出來的時候 currentItem() 已經是新的那一個了。
+    QString m_currentFunction;
 
     // Export Argument 的兩個選項。
     QCheckBox *m_saveAsSevenZip;
