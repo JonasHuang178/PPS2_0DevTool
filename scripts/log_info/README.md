@@ -53,3 +53,4 @@
 | `v3.7.0` | 2026-12-13 | 新增 Jira Report Function「Normal」（Total Info + 依 category 分頁的明細表）；category 結尾的 `.so` 去掉（`SCHEMA_VERSION` 18） |
 | `v3.8.0` | 2026-12-13 | Jira Report Function 多兩個輸入：`inputs["jira"]`（查 Jira，樣式只出 JQL）與 `inputs["gitlab"]`（組連結）。Normal 的 branch / SHA 連到 GitLab，Pattern / Version 連到 Jira；列依 Pattern 名稱排序。新增設定鍵 `Jira_Verify_SSL`；GitLab 專案路徑寫在樣式最上面的 `GITLAB_REPO_PATH`，不在設定檔 |
 | `v3.9.0` | 2026-12-13 | 只留 Normal 一個報告樣式，`_template` / `Summary Table` / `Fail Detail` 與 `samples/` 全部移除 |
+| `v3.10.0` | 2026-12-13 | Normal：資料格與 Total Info 的值不再粗體（只剩欄位名、表頭與總計），產出的 HTML 在標籤之間換行；共用結果視窗改成自動換行。修正 `GITLAB_REPO_PATH` 被測試值蓋掉的問題（v3.9.0 誤帶 `Jonas_Huang/pps2-pattern`，正確的預設是空字串） |

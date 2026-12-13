@@ -49,7 +49,7 @@ import re
 #
 # 放在樣式裡而不是設定檔：一個樣式連到哪個專案是那個樣式的事，而設定檔是整個
 # 部署共用的。想換的人改這一行就好。
-GITLAB_REPO_PATH = "Jonas_Huang/pps2-pattern"
+GITLAB_REPO_PATH = ""
 
 
 # --- Total Info ------------------------------------------------------------
@@ -141,7 +141,7 @@ def build_report(inputs):
 
     parts = [_total_info(branch, sha, fw_version, total_seconds, gitlab),
              _tab_info(logs, links)]
-    return "".join(parts)
+    return _readable("".join(parts))
 
 
 # ---------------------------------------------------------------------------
@@ -196,6 +196,24 @@ def _require_same(logs, group, keys):
                          % (LABELS.get(key, key), detail))
 
 
+
+# 這幾個標籤前面換行。產出的 HTML 要讓人在工具的結果視窗裡看得懂（一整段
+# 擠成一行的話，使用者沒辦法確認自己複製的是不是對的東西），而 HTML 裡**
+# 標籤之間的空白不會被算進內容**，所以這麼做不影響貼進 Jira 的結果。
+#
+# 只在標籤「之間」換行，不碰標籤裡面：`<td>` 與它的文字之間插一個換行，
+# 在某些版面會多出一個空格。
+_LINE_BREAK_BEFORE = ("<p ", "<table ", "<tbody>", "</tbody>", "</table>",
+                      "<tr>", "</tr>", "<td ", "<div ", "</div>")
+
+
+def _readable(html):
+    """在標籤之間加換行，讓這段 HTML 在結果視窗裡讀得出結構。"""
+    for tag in _LINE_BREAK_BEFORE:
+        html = html.replace(tag, "\n" + tag)
+    return html.lstrip("\n")
+
+
 # ---------------------------------------------------------------------------
 # Total Info
 # ---------------------------------------------------------------------------
@@ -225,9 +243,11 @@ def _total_info(branch, sha, fw_version, total_seconds, gitlab):
             '<td dir="auto" style="background-color:%s; width:%s;">'
             '<b><span style="font-size:11pt;">%s</span></b></td>'
             '<td dir="auto" style="background-color:%s; width:%s;">'
-            '<b><span style="font-size:11pt;">%s</span></b></td>'
+            '<span style="font-size:11pt;">%s</span></td>'
             '</tr>'
-            # value 已經轉義過（可能是一段 <a>），這裡不能再轉一次。
+            # 左欄（欄位名）粗體，右欄（值）不粗體 —— 整張表都粗的話，粗體
+            # 就不再指出任何東西。value 已經轉義過（可能是一段 <a>），不能
+            # 再轉一次。
             % (TOTAL_LABEL_BG, TOTAL_LABEL_WIDTH, _escape(label),
                TOTAL_VALUE_BG, TOTAL_VALUE_WIDTH, value))
 
@@ -315,8 +335,10 @@ def _tab_table(entries, links):
 
         out.append('<tr>')
         for (_title, width, align), value in zip(COLUMNS, values):
+            # 資料格不粗體。表頭與最後一列的總計才粗 —— 那兩個是「要先看到
+            # 的」，而每一格都粗等於沒有任何一格被指出來。
             out.append('<td dir="auto" style="background-color:%s; %s '
-                       'text-align:%s; width:%s;"><b>%s</b></td>'
+                       'text-align:%s; width:%s;">%s</td>'
                        % (DATA_BG, CELL_BORDER, align, width, value))
         out.append('</tr>')
 

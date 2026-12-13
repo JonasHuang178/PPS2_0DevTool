@@ -626,9 +626,10 @@ void PPS2_0DevTool::showResultDialog(const QString &title,
     view->setReadOnly(true);
     view->setPlainText(content);
 
-    // 不自動換行。報告是一行一列的 HTML，換行之後哪裡是一列會看不出來，
-    // 而使用者在這個視窗裡要做的事是整段選起來複製。
-    view->setLineWrapMode(QPlainTextEdit::NoWrap);
+    // 自動換行。這裡的內容常常是很長的一行（一整段 HTML、一行很長的分析），
+    // 不換行的話使用者得一路往右捲才看得到後面，而他打開這個視窗就是為了先
+    // 確認內容對不對再複製。整段選起來複製不受換行影響 —— 那是顯示，不是內容。
+    view->setLineWrapMode(QPlainTextEdit::WidgetWidth);
     layout->addWidget(view);
 
     QDialogButtonBox *buttons =
