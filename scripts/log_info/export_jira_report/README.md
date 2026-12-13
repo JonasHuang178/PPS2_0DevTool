@@ -24,7 +24,7 @@ export_jira_report/
 |---|---|---|
 | `export_jira_report.py` | 是 | 實作 `build_report(inputs)`，回傳一段非空字串 |
 | `demo.png` | 否 | 畫面右欄的示意圖 —— 讓人看圖就選得出要哪一種 |
-| `input.txt` | 否 | 有這個檔案，畫面上就多一格 **Function Argument**；檔案內容就是那一格旁邊的說明 |
+| `input.txt` | 否 | 有這個檔案，Export Argument 裡就多一格輸入。**第一行是標籤**（例如 `Gitlab Repo Path`），其餘行是底下的說明（可以不寫） |
 
 缺 `export_jira_report.py` 的資料夾**仍然會列出來**（灰字，Export 停用）：整個跳過的
 話，使用者會以為工具沒看到他的資料夾，而真正的原因他不會想到。
@@ -59,10 +59,16 @@ def build_report(inputs):
 log 只記了 branch 與 SHA，沒有記它們屬於哪一個 repo。這種值由**整理 log 的
 那個人**在畫面上填。
 
-樣式資料夾裡放一個 `input.txt`，畫面上就多一格 Function Argument，檔案內容
-就是那一格旁邊的說明（寫給使用者看的，所以寫人話，不要寫變數名）。沒有這個
-檔案的樣式，那一區整個不顯示 —— 不需要輸入的樣式不該在畫面上留一格空白讓人
-猜要填什麼。
+樣式資料夾裡放一個 `input.txt`，Export Argument 裡就多一格輸入：
+
+```
+Gitlab Repo Path
+GitLab 網址裡伺服器後面那一段（群組/專案），例如 Jonas_Huang/pps2-pattern。…
+```
+
+**第一行是標籤**，其餘行是底下那段說明（寫給使用者看的，所以寫人話，不要寫
+變數名；一行說得完就只寫一行）。沒有這個檔案的樣式不顯示那一格 —— 不需要
+輸入的樣式不該在畫面上留一格空白讓人猜要填什麼。
 
 工具不解讀那一格的內容，前後空白去掉之後原樣交給 `build_report()`。使用者
 沒填就是空字串，所以**空字串要有合理的行為**（Normal 的做法是不產生那兩個

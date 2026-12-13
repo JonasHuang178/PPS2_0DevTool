@@ -153,8 +153,8 @@ Export Jira Report 的 `Save as .7z` 需要一個 7z 執行檔：
 Export Jira Report 的報告裡那些超連結用的是 `Service` 底下的
 `Jira_Server_URL` / `Jira_Access_Token`（`Jira_Verify_SSL` 選填，預設驗證憑證）
 與 `Gitlab_Server_URL`。**GitLab 的專案路徑不在設定檔裡** —— log 只記了 branch 與
-SHA，沒有記它們屬於哪一個 repo，所以由整理 log 的人在對話框的 **Function Argument**
-那一格填（`群組/專案`）。每次都一樣的話，寫在報告樣式 `export_jira_report.py` 最上面
+SHA，沒有記它們屬於哪一個 repo，所以由整理 log 的人在對話框 Export Argument 裡的
+**Gitlab Repo Path** 那一格填（`群組/專案`）。每次都一樣的話，寫在報告樣式 `export_jira_report.py` 最上面
 的 `GITLAB_REPO_PATH`，那一格留空即可；兩邊都有時以畫面上填的為準。
 
 ### 命名風格

@@ -31,14 +31,14 @@
 
 ## Export Jira Report
 
-按下去開啟一個對話框：左欄選報告樣式，右欄顯示那個樣式的示意圖，底下是那個樣式
-要的輸入與兩個匯出選項。
+按下去開啟一個對話框：左欄選報告樣式，右欄顯示那個樣式的示意圖，底下的 Export Argument 裡是兩個匯出選項
+與那個樣式自己要的輸入。
 
 | 區塊 | 內容 |
 |---|---|
 | 左欄 | **Jira Report Function** —— `scripts/log_info/export_jira_report/function/` 底下一個資料夾一個樣式，資料夾名稱就是顯示的名稱 |
 | 右欄 | 那個樣式的 `demo.png`。看圖選要哪一種 |
-| **Function Argument** | 那個樣式要使用者填的一格，旁邊的說明由樣式自己寫（資料夾裡的 `input.txt`）。沒有那個檔案的樣式不顯示這一區。Normal 收的是 GitLab 專案路徑（`群組/專案`），填了之後報告最上面的 Tool branch / Tool SHA 才連得過去 |
+| 樣式自己的那一格 | 標籤與說明由樣式寫在資料夾裡的 `input.txt`（第一行標籤，其餘說明）；沒有那個檔案的樣式不顯示。Normal 的是 `Gitlab Repo Path`（`群組/專案`），填了之後報告最上面的 Tool branch / Tool SHA 才連得過去 |
 | `Save as .7z` | 把那幾份 log 與一份 `log_info.json` 打包。需要設定檔的 `Function / Log Info / SevenZip_Exe_Path`，沒設定時這一項停用並在 tooltip 說明原因 |
 | `Only failed log` | 只收判定為 `[Test Fail]` 的 log。表格、JSON、壓縮包三者用同一組 |
 

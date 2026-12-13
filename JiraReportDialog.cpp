@@ -52,7 +52,10 @@ const char *kExportScript =
 const char *kFunctionScript = "export_jira_report.py";
 const char *kDemoImage      = "demo.png";
 
-// 樣式要使用者填的那一格，說明文字放在這個檔案裡（整個檔案就是說明）。
+// 樣式要使用者填的那一格，文字放在這個檔案裡：
+//
+//   第一行    那一格的標籤（例如 `Gitlab Repo Path`），短
+//   其餘行    標籤底下的說明，可以不寫
 //
 // 為什麼是一個文字檔而不是從 export_jira_report.py 裡讀常數：Qt 這一側不解析
 // Python。也不另外跑一支腳本去問 —— 那是每點一次清單就起一次 Python，而拿到
@@ -87,7 +90,8 @@ JiraReportDialog::JiraReportDialog(PPS2_0DevTool *shell,
     , m_functionList(new QListWidget(this))
     , m_demoArea(new QScrollArea(this))
     , m_demoLabel(new QLabel(this))
-    , m_argumentBox(new QGroupBox(QString("Function Argument"), this))
+    , m_argumentBox(new QWidget(this))
+    , m_argumentLabel(new QLabel(this))
     , m_argumentHint(new QLabel(this))
     , m_argumentEdit(new QLineEdit(this))
     , m_saveAsSevenZip(new QCheckBox(QString("Save as .7z"), this))
@@ -118,21 +122,29 @@ JiraReportDialog::JiraReportDialog(PPS2_0DevTool *shell,
     // 說明文字會換行（樣式寫幾句是樣式的事），所以要能折行而不是把對話框撐寬。
     m_argumentHint->setWordWrap(true);
 
+    // 標籤與輸入格同一列，說明在底下。整區（m_argumentBox）由樣式的 input.txt
+    // 決定顯不顯示，但它住在 Export Argument 裡 —— 匯出前要給的東西只有一個
+    // 地方，使用者不必分辨「這一格算設定還是算參數」。
+    QHBoxLayout *const argumentRow = new QHBoxLayout;
+    argumentRow->addWidget(m_argumentLabel);
+    argumentRow->addWidget(m_argumentEdit, 1);
+
     QVBoxLayout *const functionArgumentLayout = new QVBoxLayout(m_argumentBox);
+    functionArgumentLayout->setContentsMargins(0, 0, 0, 0);
+    functionArgumentLayout->addLayout(argumentRow);
     functionArgumentLayout->addWidget(m_argumentHint);
-    functionArgumentLayout->addWidget(m_argumentEdit);
     m_argumentBox->setVisible(false);
 
     QGroupBox *const arguments = new QGroupBox(QString("Export Argument"), this);
     QVBoxLayout *const argumentLayout = new QVBoxLayout(arguments);
     argumentLayout->addWidget(m_saveAsSevenZip);
     argumentLayout->addWidget(m_onlyFailedLog);
+    argumentLayout->addWidget(m_argumentBox);
 
     QVBoxLayout *const rightLayout = new QVBoxLayout;
     // 多出來的高度全給示意圖（其餘三塊各自佔它們需要的高度就好）。不指定的
     // 話 Qt 會平均分，而示意圖被壓成一條時，那張圖就失去了存在的意義。
     rightLayout->addWidget(m_demoArea, 1);
-    rightLayout->addWidget(m_argumentBox);
     rightLayout->addWidget(arguments);
     rightLayout->addWidget(m_exportButton);
 
@@ -287,17 +299,26 @@ void JiraReportDialog::showFunctionArgument(const QString &functionDir)
 
     QTextStream in(&file);
     in.setCodec("UTF-8");       // 說明文字是中文；不指定的話在不同系統上會亂碼
-    const QString hint = in.readAll().trimmed();
+    const QString text = in.readAll().trimmed();
     file.close();
 
-    if (hint.isEmpty()) {
-        QTWarn(QString("%1 是空的，Function Argument 不顯示：%2")
+    if (text.isEmpty()) {
+        QTWarn(QString("%1 是空的，那一格不顯示：%2")
                .arg(QString(kArgumentFile), functionDir));
         m_argumentBox->setVisible(false);
         return;
     }
 
+    // 第一行是標籤，其餘是說明。說明沒寫就只有標籤加一格 —— 一行就說得完的
+    // 東西不必硬湊第二行。
+    const int breakAt = text.indexOf(QChar('\n'));
+    const QString label = (breakAt < 0 ? text : text.left(breakAt)).trimmed();
+    const QString hint  = (breakAt < 0 ? QString()
+                                       : text.mid(breakAt + 1)).trimmed();
+
+    m_argumentLabel->setText(label + QString("："));
     m_argumentHint->setText(hint);
+    m_argumentHint->setVisible(!hint.isEmpty());
     m_argumentBox->setVisible(true);
 }
 

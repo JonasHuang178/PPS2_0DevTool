@@ -10,7 +10,6 @@
 
 QT_BEGIN_NAMESPACE
 class QCheckBox;
-class QGroupBox;
 class QLabel;
 class QLineEdit;
 class QListWidget;
@@ -106,8 +105,10 @@ private:
     // 樣式之後圖會越來越糊，而每一次單看都說不出哪裡不對。
     QPixmap m_demoPixmap;
 
-    // Function Argument：說明文字與那一格輸入。沒有 input.txt 的樣式整區隱藏。
-    QGroupBox *m_argumentBox;
+    // 樣式要的那一格：標籤、輸入格與底下的說明，住在 Export Argument 裡。
+    // 沒有 input.txt 的樣式整塊隱藏（m_argumentBox 是裝它們的容器）。
+    QWidget   *m_argumentBox;
+    QLabel    *m_argumentLabel;
     QLabel    *m_argumentHint;
     QLineEdit *m_argumentEdit;
 

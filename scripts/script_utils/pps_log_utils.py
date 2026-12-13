@@ -93,7 +93,7 @@ __all__ = ["SCHEMA_VERSION", "SECTION_ORDER", "SECTIONS", "FIELD_PATHS",
 #   1  只有 info（鍵 : 值 的扁平結果）
 #   2  加上 sections（五段切割）與 truncated_at
 #   3  加上 test_result（post 末尾結果區塊的判定與執行時間）
-SCHEMA_VERSION = 18
+SCHEMA_VERSION = 19
 
 
 # ---------------------------------------------------------------------------
@@ -1071,8 +1071,56 @@ TAIL_REGION = "post_onwards"
 RESULT_REGION = TAIL_REGION
 
 
+# 第二個衍生區域：front_info 裡 `[Device Info]` 那一行之後的那一塊。
+#
+# 為什麼要它：device 的七個鍵（`Version`、`Minor`…）都是常見字，而 front_info
+# 的開頭還有工具自己的檔頭。真實的 log 在 `[Device Info]` 之前就出現過一行
+# `Version : <工具的版本>`，而規則取第一個對上的 —— 畫面上那一格於是顯示工具
+# 的版本，看起來像是「有讀到，只是值不對」，比空白更難發現。
+#
+# 綁在區塊上之後，`[Device Info]` 之前出現幾次 `Version` 都不影響。
+DEVICE_REGION = "device_info_block"
+
+# `[Device Info]`：中括號裡有 Device 與 Info 就算，空白與大小寫不計。區塊到
+# 下一個 `[...]` 標頭為止（沒有下一個就到 front_info 結尾）。
+#
+# 認得寬一點（`[DeviceInfo]`、`[ Device Information ]` 都收）：這一行是區塊的
+# 入口，認不出來的代價是七個欄位一起空白，而不是某一欄取錯。
+DEVICE_HEADER_RE = re.compile(r"^\s*\[\s*device\s*info\w*\s*\]\s*$",
+                              re.IGNORECASE)
+BLOCK_HEADER_RE = re.compile(r"^\s*\[[^\]]*\]\s*$")
+
+
+def device_region_lines(lines):
+    """front_info 裡屬於 Device Info 區塊的那幾行。
+
+    找不到 `[Device Info]` 時回**整段 front_info**，並留一筆 warn：那種 log
+    的檔頭長得和已知的都不一樣，與其七個欄位一起空白（使用者只會看到畫面上
+    一片空），不如照舊整段找，頂多是這次的改善沒生效。
+    """
+    start = None
+    for index, line in enumerate(lines):
+        if DEVICE_HEADER_RE.match(line):
+            start = index + 1
+            break
+
+    if start is None:
+        logger.warn("front_info 裡找不到 [Device Info]，device 欄位改為整段尋找")
+        return list(lines)
+
+    block = []
+    for line in lines[start:]:
+        if BLOCK_HEADER_RE.match(line):
+            break           # 下一個區塊開始了
+        block.append(line)
+    return block
+
+
 def region_lines(sections, name):
-    """規則要搜的那幾行。普通區段就是它自己，TAIL_REGION 是衍生區域。"""
+    """規則要搜的那幾行。普通區段就是它自己，另外兩個是衍生區域。"""
+    if name == DEVICE_REGION:
+        return device_region_lines(region_lines(sections, "front_info"))
+
     if name != TAIL_REGION:
         section = sections.get(name)
         if section is None or not section.present or not section.lines:
@@ -1108,13 +1156,14 @@ FIELD_RULES = (
     ("front_info", "pattern", "tool_version",
      prefix_value("APP Release Version")),
 
-    ("front_info", "device", "name",          prefix_value("DeviceName")),
-    ("front_info", "device", "capacity",      prefix_value("Capacity")),
-    ("front_info", "device", "version",       prefix_value("Version")),
-    ("front_info", "device", "model_number",  prefix_value("ModelNumber")),
-    ("front_info", "device", "serial_number", prefix_value("SerialNumber")),
-    ("front_info", "device", "chip_id",       prefix_value("Chip ID")),
-    ("front_info", "device", "minor",         prefix_value("Minor")),
+    # device 的七欄只在 `[Device Info]` 區塊裡找（見 DEVICE_REGION）。
+    (DEVICE_REGION, "device", "name",          prefix_value("DeviceName")),
+    (DEVICE_REGION, "device", "capacity",      prefix_value("Capacity")),
+    (DEVICE_REGION, "device", "version",       prefix_value("Version")),
+    (DEVICE_REGION, "device", "model_number",  prefix_value("ModelNumber")),
+    (DEVICE_REGION, "device", "serial_number", prefix_value("SerialNumber")),
+    (DEVICE_REGION, "device", "chip_id",       prefix_value("Chip ID")),
+    (DEVICE_REGION, "device", "minor",         prefix_value("Minor")),
 )
 
 
@@ -1356,10 +1405,17 @@ def parse_rule_fields(sections):
     info = {}
     found = 0
 
+    # 同一個區段會被好幾條規則用到（device 那七條都是 DEVICE_REGION）。算一次
+    # 存起來：衍生區域要切一次 front_info，而找不到 `[Device Info]` 時那一刀
+    # 還會留一筆 warn —— 不存的話同一句話會在 log 裡出現七次。
+    regions = {}
+
     for section_name, group, field, matcher in FIELD_RULES:
         info.setdefault(group, {}).setdefault(field, "")
 
-        lines = region_lines(sections, section_name)
+        if section_name not in regions:
+            regions[section_name] = region_lines(sections, section_name)
+        lines = regions[section_name]
         if not lines:
             continue
 
