@@ -368,8 +368,7 @@ void JiraReportDialog::runExport(const QString &archivePath)
     m_shell->runFunctionScript(
                 QString("Log Info"), QString(kExportScript),
                 QString("export_jira_report"), params,
-                [this, timer, archivePath]
-                (const PythonRunner::PythonRunnerResult &result) {
+                [this, timer](const PythonRunner::PythonRunnerResult &result) {
         const qint64 elapsedMs = timer->elapsed();
         delete timer;
 
@@ -382,16 +381,13 @@ void JiraReportDialog::runExport(const QString &archivePath)
         // 結果視窗用外殼那一個共用的，不是這裡自己開一個：AI Analysis 的
         // 結果也走同一個視窗，兩邊長得不一樣的話使用者得重新認一次。
         //
-        // 勾了打包就給開啟目錄的入口（壓縮檔在那裡，而使用者接下來要做的
-        // 事就是把它附到 Jira 上）；沒勾就沒有產物，不給。
-        const QString folder = archivePath.isEmpty()
-                ? QString()
-                : QFileInfo(archivePath).absolutePath();
-
+        // 不給開啟目錄的入口（folder 傳空字串）：壓縮檔存在哪裡是使用者自己
+        // 剛剛在存檔對話框裡選的，他知道在哪。這個視窗要做的事只有一件 ——
+        // 把中間那段 HTML 複製走。
         m_shell->showResultDialog(
                     QString("Export Jira Report"),
                     result.data.value(QString("html")).toString(),
-                    elapsedMs, folder, QString("Update to Jira"));
+                    elapsedMs, QString(), QString("Update to Jira"));
     });
 
     // runFunctionScript() 回 false 的情況（腳本不存在、Python 起不來、正在忙）

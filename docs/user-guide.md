@@ -120,7 +120,8 @@ GitLab MR 時查一次（會出現處理中對話框，可取消）；查不到�
 `Spent time: 00h 00m 00s`，中間一大塊是可以整段選取複製的內容，`OK` 左邊有一顆
 `Open log folder` 直接開啟那一次的紀錄目錄，完整路徑在它的 tooltip 上。未勾選
 紀錄時那顆按鈕不出現。這個視窗是共用的，Log Info 的 Export Jira Report 用的
-也是它（那裡 `OK` 左邊還多一顆尚未實作、停用中的 `Update to Jira`）。
+也是它 —— 那裡沒有 `Open log folder`（壓縮檔存在哪裡是使用者自己剛剛選的），
+`OK` 左邊是一顆尚未實作、停用中的 `Update to Jira`。
 
 三件要知道的代價：
 
