@@ -45,6 +45,16 @@ def main():
             # 裡，不是參數。沒勾 .7z 的時候用不到它，因此不是 required。
             script_io.cfg("SevenZip_Exe_Path",
                           help="7z 執行檔的完整路徑；只有要打包時才會用到"),
+
+            # 報告樣式要連到 Jira 與 GitLab 時用得到。全部選填 —— 沒設定就是
+            # 報告裡沒有那些連結，報告本身照樣產得出來。
+            script_io.cfg("Jira_Server_URL", help="Jira 伺服器位址"),
+            script_io.cfg("Jira_Access_Token", help="Jira 存取權杖"),
+            script_io.cfg("Jira_Verify_SSL",
+                          help="Jira 連線是否驗證憑證，預設驗證"),
+            script_io.cfg("Gitlab_Server_URL", help="GitLab 伺服器位址"),
+            script_io.cfg("Gitlab_Pattern_Repo_Path",
+                          help="pattern 原始碼的 GitLab 專案路徑，例如 group/repo"),
         ],
         params=[
             script_io.arg("function_dir", required=True,
@@ -93,11 +103,18 @@ def main():
 
     # 給 function.py 的輸入。log_paths 跟著篩選後的那幾份走，順序與
     # document["logs"] 相同 —— 擴充腳本想自己開檔時，index 對得上。
+    #
+    # 兩個服務物件由這裡建好再交出去：伺服器位址與權杖留在工具這一側，擴充
+    # 腳本只出一句 JQL（見 jira_report 的模組說明）。
+    jira, gitlab = jira_report.services_from_config(req["config"])
+
     inputs = {
         "export": document,
         "log_paths": [os.path.join(document["source_path"],
                                    entry["file"]["path"])
                       for entry in document["logs"]],
+        "jira": jira,
+        "gitlab": gitlab,
     }
 
     script_io.progress("產生報告…")

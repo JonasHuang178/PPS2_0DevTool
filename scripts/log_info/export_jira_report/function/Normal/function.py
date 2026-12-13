@@ -18,6 +18,20 @@ category 不列入比對：那正是用來分頁的欄位，各份不同才有�
 
 解析不出內容的 log 也是錯誤，不是略過 —— 它沒有 category 可以歸、沒有時間
 可以加總，默默跳過的話報告會少一列，而少的是哪一份沒有任何地方說得出來。
+
+## 三種超連結
+
+| 欄位 | 連到哪裡 | 來源 |
+|---|---|---|
+| Tool branch | GitLab 的分支頁面 | 設定檔的 `Gitlab_Server_URL` + `Gitlab_Pattern_Repo_Path` |
+| Tool SHA | GitLab 的 commit 頁面 | 同上（`-dirty` 會去掉） |
+| Pattern | Jira 上那個 pattern 的 Test Case | 下面的 `TEST_CASE_JQL` |
+| Version | Jira 上那一版的單 | 下面的 `VERSION_JQL` 加上標題比對 |
+
+**查不到就不放連結，欄位照樣顯示文字**：Jira 上沒有那張單是正常的結果，不是
+錯誤。設定檔沒設 Jira / GitLab 時也一樣 —— 報告本身不依賴它們。
+
+真正呼叫失敗（權杖過期、連不上）會讓整份報告失敗，那是設定壞了，不是資料。
 """
 
 import collections
@@ -60,6 +74,31 @@ RESULT_COLORS = {"PASS": "#16a085", "FAIL": "#c0392b"}
 # 「log 完整但判定抓不到」。
 NO_RESULT = "-"
 
+# --- Jira 查詢 -------------------------------------------------------------
+#
+# 兩句 JQL 放在這裡給人改。`{name}` 與 `{version}` 由下面的程式帶入，其餘
+# 原樣送給 Jira。
+#
+# 引號內的值會先去掉雙引號（JQL 沒有跳脫字元可用，pattern 名稱裡混進一個
+# 雙引號會讓整句語法錯誤，而錯誤訊息是 Jira 回的、看不出跟 pattern 有關）。
+
+# Pattern 那一欄連到的單：名稱相符的 Test Case。
+TEST_CASE_JQL = 'Summary ~ "{name}" AND issuetype = "Test Case"'
+
+# Version 那一欄連到的單：先用名稱撈回來，再在本地比對標題。
+VERSION_JQL = 'Summary ~ "{name}"'
+
+# Version 的標題要長成這樣（`*` 代表前面可以是任意字串，後面必須完全相符）：
+#
+#     <任意字串><Pattern Name> v<版本號>
+#
+# 「完全相符」是刻意的 —— `~` 是模糊比對，Jira 會把 `PPS2_E27T_RDT v1.4.2`
+# 與 `PPS2_E27T_RDT v1.4.20` 一起撈回來，連錯版本比沒有連結更糟。
+VERSION_SUMMARY_FORMAT = "{name} v{number}"
+
+# 查回來要哪些欄位。created 用來在多筆之中挑最新的那一筆。
+JIRA_FIELDS = "summary,created"
+
 # 分頁容器的 id。固定字串 —— 同一批 log 重跑兩次得到同一份 HTML，比對兩份
 # 報告時才不會每一行都顯示有差異。
 TABS_ID = "BQrbVSzm"
@@ -81,8 +120,11 @@ def build_report(inputs):
 
     total_seconds = sum(_seconds_of(entry) for entry in logs)
 
-    parts = [_total_info(branch, sha, fw_version, total_seconds),
-             _tab_info(logs)]
+    gitlab = inputs.get("gitlab")
+    links = _JiraLinks(inputs.get("jira"))
+
+    parts = [_total_info(branch, sha, fw_version, total_seconds, gitlab),
+             _tab_info(logs, links)]
     return "".join(parts)
 
 
@@ -142,16 +184,16 @@ def _require_same(logs, group, keys):
 # Total Info
 # ---------------------------------------------------------------------------
 
-def _total_info(branch, sha, fw_version, total_seconds):
+def _total_info(branch, sha, fw_version, total_seconds, gitlab):
     # 標題是**產生這份報告的日期**，不是 log 的日期：同一批 log 整理兩次會是
     # 兩份報告，而讀報告的人要知道他看的是哪一次整理的。
     today = datetime.datetime.now().strftime("%Y%m%d")
 
     rows = [
-        ("Tool branch", branch),
-        ("Tool SHA", sha),
-        ("FW Package Version", fw_version),
-        ("Total Execution Time", _spell_duration(total_seconds)),
+        ("Tool branch", _link(branch, gitlab.tree(branch) if gitlab else "")),
+        ("Tool SHA", _link(sha, gitlab.commit(sha) if gitlab else "")),
+        ("FW Package Version", _escape(fw_version)),
+        ("Total Execution Time", _escape(_spell_duration(total_seconds))),
     ]
 
     out = ['<p dir="auto"><b style="font-size:24px; text-align:start">'
@@ -167,8 +209,9 @@ def _total_info(branch, sha, fw_version, total_seconds):
             '<td dir="auto" style="background-color:%s; width:%s;">'
             '<b><span style="font-size:11pt;">%s</span></b></td>'
             '</tr>'
+            # value 已經轉義過（可能是一段 <a>），這裡不能再轉一次。
             % (TOTAL_LABEL_BG, TOTAL_LABEL_WIDTH, _escape(label),
-               TOTAL_VALUE_BG, TOTAL_VALUE_WIDTH, _escape(value)))
+               TOTAL_VALUE_BG, TOTAL_VALUE_WIDTH, value))
 
     out.append('</tbody></table>')
     return "".join(out)
@@ -178,17 +221,20 @@ def _total_info(branch, sha, fw_version, total_seconds):
 # Tab Info
 # ---------------------------------------------------------------------------
 
-def _tab_info(logs):
-    # 依 category 分組。組內保持清單原本的順序（那是排序那一步的產出，畫面上
-    # 看到的就是那個順序）；分頁本身照名稱排序 —— 分頁列的順序若取決於哪一份
-    # log 先出現，同一批 log 換個掃描順序就會換一個排法。
+def _tab_info(logs, links):
+    # 依 category 分組。分頁與組內的列都照名稱排序 —— 順序若取決於哪一份 log
+    # 先被掃到，同一批 log 換個掃描順序就會換一個排法，而兩份報告擺在一起比
+    # 的時候，那種差異看起來像是內容不同。
     buckets = {}
     for entry in logs:
         buckets.setdefault(entry["info"]["git_pattern"]["category"],
                            []).append(entry)
 
-    groups = collections.OrderedDict(
-        (name, buckets[name]) for name in sorted(buckets, key=_natural_key))
+    groups = collections.OrderedDict()
+    for name in sorted(buckets, key=_natural_key):
+        groups[name] = sorted(
+            buckets[name],
+            key=lambda entry: _natural_key(entry["info"]["pattern"]["name"]))
 
     out = ['<div class="jeditor-tabs" data-id="%s">' % TABS_ID,
            '<div class="tabs-nav">']
@@ -204,7 +250,7 @@ def _tab_info(logs):
     for index, (category, entries) in enumerate(groups.items()):
         out.append('<div class="%stab-data-panel" name="tab%d">'
                    % ("active " if index == 0 else "", index))
-        out.append(_tab_table(entries))
+        out.append(_tab_table(entries, links))
         out.append('</div>')
 
     out.append('</div></div>')
@@ -221,7 +267,7 @@ def _natural_key(name):
             for part in re.split(r"(\d+)", name)]
 
 
-def _tab_table(entries):
+def _tab_table(entries, links):
     out = ['<table border="1" class="jeditorTable" '
            'style="border-width: 1px 1px 1px 1px; width:100%;"><tbody>',
            '<tr>']
@@ -238,20 +284,22 @@ def _tab_table(entries):
         seconds = _seconds_of(entry)
         total += seconds
 
-        values = (str(number),
-                  info["pattern"]["name"],
-                  info["pattern"]["version"],
-                  _clock(seconds),
+        name    = info["pattern"]["name"]
+        version = info["pattern"]["version"]
+
+        # 每一格都在這裡轉義完畢（連結是 HTML，不能再轉一次）。
+        values = (_escape(str(number)),
+                  _link(name, links.test_case(name)),
+                  _link(version, links.version(name, version)),
+                  _escape(_clock(seconds)),
                   _result_cell(info["log"]["result"]),
                   "")
 
         out.append('<tr>')
         for (_title, width, align), value in zip(COLUMNS, values):
-            # Result 那一格已經帶著 <span> 的顏色，不能再轉義一次。
-            body = value if value.startswith("<span") else "<b>%s</b>" % _escape(value)
             out.append('<td dir="auto" style="background-color:%s; %s '
-                       'text-align:%s; width:%s;">%s</td>'
-                       % (DATA_BG, CELL_BORDER, align, width, body))
+                       'text-align:%s; width:%s;"><b>%s</b></td>'
+                       % (DATA_BG, CELL_BORDER, align, width, value))
         out.append('</tr>')
 
     out.append(_total_row(total))
@@ -285,9 +333,100 @@ def _total_row(total_seconds):
 def _result_cell(result):
     color = RESULT_COLORS.get(result)
     if not color:
-        return "<b>%s</b>" % _escape(result or NO_RESULT)
-    return ('<span style="color:%s;"><b>%s</b></span>'
-            % (color, _escape(result)))
+        return _escape(result or NO_RESULT)
+    return '<span style="color:%s;">%s</span>' % (color, _escape(result))
+
+
+
+# ---------------------------------------------------------------------------
+# Jira 連結
+# ---------------------------------------------------------------------------
+
+class _JiraLinks(object):
+    """把 pattern 名稱與版本換成 Jira 的網址。
+
+    查過的結果留在記憶體裡：同一個 pattern 在一批 log 裡出現好幾次是常態，
+    不快取的話同一句 JQL 會送出好幾趟，而 Jira 的搜尋不便宜。
+    """
+
+    def __init__(self, jira):
+        self._jira = jira
+        self._test_case = {}
+        self._version = {}
+
+    def test_case(self, name):
+        """那個 pattern 的 Test Case 單，找不到回空字串。"""
+        if not name or self._jira is None:
+            return ""
+        if name not in self._test_case:
+            issues = self._jira.search(TEST_CASE_JQL.format(name=_jql(name)),
+                                       fields=JIRA_FIELDS)
+            self._test_case[name] = self._browse(_newest(issues))
+        return self._test_case[name]
+
+    def version(self, name, version):
+        """那一版的單，找不到回空字串。
+
+        `~` 是模糊比對，撈回來的不一定是要的那一張 —— 所以撈回來之後**在本地
+        比對標題**：`<任意字串><Pattern Name> v<版本號>`，後半段要一字不差。
+        """
+        if not name or not version or self._jira is None:
+            return ""
+
+        key = (name, version)
+        if key in self._version:
+            return self._version[key]
+
+        number = version[1:] if version[:1] in ("v", "V") else version
+        wanted = VERSION_SUMMARY_FORMAT.format(name=name, number=number)
+
+        issues = self._jira.search(VERSION_JQL.format(name=_jql(name)),
+                                   fields=JIRA_FIELDS)
+        matched = [issue for issue in issues
+                   if _summary_of(issue).endswith(wanted)]
+
+        self._version[key] = self._browse(_newest(matched))
+        return self._version[key]
+
+    def _browse(self, issue):
+        return self._jira.browse(issue.get("key", "")) if issue else ""
+
+
+def _jql(value):
+    """把一個值放進 JQL 的雙引號裡。
+
+    JQL 沒有可用的跳脫寫法，所以值裡的雙引號直接拿掉 —— 留著的話整句語法
+    錯誤，而 Jira 回的錯誤訊息看不出跟 pattern 名稱有關。
+    """
+    return str(value or "").replace('"', "")
+
+
+def _summary_of(issue):
+    return (issue.get("fields") or {}).get("summary") or ""
+
+
+def _newest(issues):
+    """多筆時取建立日期最新的那一筆；沒有就回 None。
+
+    時間字串形如 `2026-11-19T19:39:03.220+0800`，只看前 19 個字（到秒）——
+    同一台 Jira 的時區一致，而毫秒與時區在「哪一張比較新」這件事上不影響
+    結果。看不懂的字串排在最後，不讓它搶走第一名。
+    """
+    if not issues:
+        return None
+
+    def key(issue):
+        created = (issue.get("fields") or {}).get("created") or ""
+        return (created[:19], issue.get("key", ""))
+
+    return sorted(issues, key=key, reverse=True)[0]
+
+
+def _link(text, url):
+    """`<a>` 包起來；沒有網址就只有轉義過的文字。"""
+    if not url:
+        return _escape(text)
+    return '<a href="%s">%s</a>' % (_escape(url), _escape(text))
 
 
 # ---------------------------------------------------------------------------

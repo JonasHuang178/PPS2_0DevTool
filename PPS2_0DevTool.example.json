@@ -8,6 +8,7 @@
       "Gitlab_Verify_SSL": "false",
       "Jira_Server_URL": "https://jira.example.com",
       "Jira_Access_Token": "",
+      "Jira_Verify_SSL": "true",
       "AI_Provider_List": [
         {
           "Provider": "openai",
@@ -24,7 +25,8 @@
       "Log Info": {
         "Visible": "true",
         "Program": "python",
-        "SevenZip_Exe_Path": ""
+        "SevenZip_Exe_Path": "",
+        "Gitlab_Pattern_Repo_Path": ""
       },
       "Single Building": {
         "Visible": "true",

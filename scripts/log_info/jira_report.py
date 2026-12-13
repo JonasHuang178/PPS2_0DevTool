@@ -23,12 +23,21 @@
 
     export      匯出文件（和 Export JSON 產出的那一份同形狀）
     log_paths   log 的完整路徑清單，順序與 export["logs"] 相同
+    jira        查 Jira 用的小物件（JiraService）
+    gitlab      組 GitLab 連結用的小物件（GitLabService）
 
 回傳一段字串 —— 使用者會把它貼進 Jira 的描述欄。叫 `build_report` 而不是
 `build_table`：已經預計要有產生 Confluence page 的樣式，而那不是一張表。
 
-擴充腳本只回答一個問題，不做 I/O、不碰憑證 —— 和 AI Analysis 的 device
-hook 同一條規則。它拿到的是**已經解析好**的資料，不必自己讀 log。
+擴充腳本只回答一個問題，**不自己開連線、不碰憑證** —— 和 AI Analysis 的
+device hook 同一條規則。它拿到的是已經解析好的資料，不必自己讀 log；要查
+Jira 就用 `inputs["jira"]`，伺服器位址與權杖由工具從設定檔取好綁進去，
+擴充腳本只出一句 JQL。
+
+為什麼不乾脆讓擴充腳本自己 import jira_utils：那樣每一個樣式都要自己處理
+「設定檔的鍵叫什麼、沒設定怎麼辦、SSL 要不要驗」，而那幾件事每個樣式都該
+一樣。更實際的是權杖——它一旦進了使用者可以隨意編輯的檔案，就會有人把它
+印出來除錯。
 """
 
 import datetime
@@ -46,7 +55,8 @@ from script_utils import logger
 __all__ = ["FUNCTION_DIR_NAME", "DEMO_IMAGE_NAME", "FUNCTION_SCRIPT_NAME",
            "ENTRY_POINT", "FunctionError", "ArchiveError",
            "run_function", "suggest_archive_name", "build_archive",
-           "ARCHIVE_JSON_NAME"]
+           "ARCHIVE_JSON_NAME", "JiraService", "GitLabService",
+           "services_from_config", "CONFIG_KEYS"]
 
 FUNCTION_DIR_NAME    = "function"
 FUNCTION_SCRIPT_NAME = "function.py"
@@ -68,6 +78,109 @@ class FunctionError(Exception):
 
 class ArchiveError(Exception):
     """打包失敗：7z 不在、跑起來失敗、或要收的 log 不見了。"""
+
+
+# ---------------------------------------------------------------------------
+# 給擴充腳本用的服務
+# ---------------------------------------------------------------------------
+
+# 入口腳本要宣告的設定鍵。擺在這裡而不是寫在入口腳本裡：服務是這一支在建的，
+# 「要哪些鍵」跟著建的人走，否則加一個鍵得記得改兩個地方。
+CONFIG_KEYS = ("Jira_Server_URL", "Jira_Access_Token", "Jira_Verify_SSL",
+               "Gitlab_Server_URL", "Gitlab_Pattern_Repo_Path")
+
+
+def _truthy(value):
+    return str(value).strip().lower() in ("1", "true", "yes", "on")
+
+
+class JiraService(object):
+    """擴充腳本查 Jira 的窗口：它給 JQL，這裡負責其餘全部。
+
+    權杖不當屬性公開，只當閉包用 —— 擴充腳本是使用者自己寫的檔案，而
+    `inputs["jira"].token` 一旦存在，遲早會有人把它印進某個除錯訊息裡。
+    """
+
+    def __init__(self, base_url, token, verify_ssl=True):
+        self._base_url = (base_url or "").rstrip("/")
+        self._token = token or ""
+        self._verify_ssl = verify_ssl
+
+    @property
+    def configured(self):
+        """位址與權杖都有才算設定好。缺一個就查不了，而且錯誤訊息會很難懂。"""
+        return bool(self._base_url and self._token)
+
+    def search(self, jql, fields=None, max_items=None):
+        """以 JQL 查 issue，回傳 issue 清單；沒設定好就回空清單。
+
+        沒設定時回空而不是拋例外：Jira 的連結是報告的加分項，不是報告本身。
+        整個工具沒有連 Jira 的部署也該產得出報告。真正呼叫失敗（權杖過期、
+        連不上）仍然會拋出來 —— 那是設定壞了，不是「這筆查不到」。
+        """
+        if not self.configured:
+            logger.debug("Jira 未設定，略過查詢：%s", jql)
+            return []
+
+        from script_utils import jira_utils
+        return jira_utils.search_issues(self._base_url, self._token, jql,
+                                        fields=fields, max_items=max_items,
+                                        verify_ssl=self._verify_ssl)
+
+    def browse(self, key):
+        """一張 issue 的網頁位址。key 形如 PROJ-123。"""
+        if not self._base_url or not key:
+            return ""
+        return "%s/browse/%s" % (self._base_url, key)
+
+
+class GitLabService(object):
+    """組 GitLab 連結用。只組網址，不打 API —— 連結不需要認證。"""
+
+    def __init__(self, server_url, repo_path):
+        self._server_url = (server_url or "").rstrip("/")
+        self._repo_path = (repo_path or "").strip("/")
+
+    @property
+    def configured(self):
+        return bool(self._server_url and self._repo_path)
+
+    def _url(self, kind, value):
+        if not self.configured or not value:
+            return ""
+        return "%s/%s/-/%s/%s" % (self._server_url, self._repo_path, kind,
+                                  value)
+
+    def tree(self, branch):
+        """分支的頁面。branch 裡的斜線原樣保留 —— GitLab 的網址就是那樣寫的。"""
+        return self._url("tree", branch)
+
+    def commit(self, sha):
+        """commit 的頁面。
+
+        `-dirty` 去掉：那是「建置時有未提交的改動」的標記，不是 commit 的一
+        部分，帶著它連過去會是一個 404。
+        """
+        sha = (sha or "").strip()
+        if sha.endswith("-dirty"):
+            sha = sha[:-len("-dirty")]
+        return self._url("commit", sha)
+
+
+def services_from_config(config):
+    """從請求的 config 建出兩個服務物件。"""
+    jira = JiraService(config.get("Jira_Server_URL", ""),
+                       config.get("Jira_Access_Token", ""),
+                       # 沒設定就驗證。內部 CA 的正解是給 CA 路徑，不是關掉驗證，
+                       # 所以預設不是「關」。
+                       _truthy(config.get("Jira_Verify_SSL", "true")))
+    gitlab = GitLabService(config.get("Gitlab_Server_URL", ""),
+                           config.get("Gitlab_Pattern_Repo_Path", ""))
+
+    logger.info("Jira %s；GitLab %s",
+                "已設定" if jira.configured else "未設定",
+                "已設定" if gitlab.configured else "未設定")
+    return jira, gitlab
 
 
 # ---------------------------------------------------------------------------

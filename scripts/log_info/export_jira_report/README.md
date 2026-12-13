@@ -33,13 +33,15 @@ export_jira_report/
 def build_report(inputs):
     document = inputs["export"]      # 匯出文件，和 Export JSON 產出的同形狀
     paths    = inputs["log_paths"]   # log 的完整路徑，順序與 document["logs"] 相同
+    jira     = inputs["jira"]        # 查 Jira（見下）
+    gitlab   = inputs["gitlab"]      # 組 GitLab 連結（見下）
     return "<table>…</table>"
 ```
 
 三條規則：
 
-1. **只回答一個問題** —— 把資料變成一段 HTML。不讀檔、不連網、不碰憑證。
-   拿到的資料已經解析好了。
+1. **只回答一個問題** —— 把資料變成一段 HTML。不讀檔、不自己開連線、不碰
+   憑證。拿到的資料已經解析好了；要查 Jira 用 `inputs["jira"]`。
 2. **回傳非空字串**。回傳 `None` 或其他型別，工具會指名是哪一個樣式出的問題
    並中止，而不是把 `None` 四個字顯示給使用者貼進 Jira。
 3. **例外不用自己攔**。拋出去工具會接住，訊息裡會帶上樣式名稱。
@@ -47,6 +49,30 @@ def build_report(inputs):
 `inputs["export"]` 長什麼樣，最快的方法是按畫面上的 **Export JSON** 匯出一份
 來看 —— 那一份和這裡拿到的是同一個形狀（見
 [`docs/log-info/cli.md`](../../../docs/log-info/cli.md)）。
+
+### `inputs["jira"]` / `inputs["gitlab"]`
+
+伺服器位址與權杖由工具從設定檔取好綁進去，樣式只出一句 JQL：
+
+```python
+issues = jira.search('Summary ~ "PPS2_E27T_RDT"', fields="summary,created")
+url    = jira.browse(issues[0]["key"])       # https://jira…/browse/PROJ-123
+
+branch_url = gitlab.tree("release/2.0")      # …/-/tree/release/2.0
+commit_url = gitlab.commit("0011…-dirty")    # …/-/commit/0011…（-dirty 去掉）
+```
+
+| | 需要的設定鍵 | 沒設定時 |
+|---|---|---|
+| `jira` | `Jira_Server_URL` + `Jira_Access_Token`（`Jira_Verify_SSL` 選填，預設驗證） | `search()` 回空清單、`browse()` 回空字串 |
+| `gitlab` | `Gitlab_Server_URL` + `Gitlab_Pattern_Repo_Path` | 兩個方法都回空字串 |
+
+兩者都有 `.configured` 可以先問。**沒設定不是錯誤** —— 連結是報告的加分項，
+沒有連 Jira 的部署照樣該產得出報告，所以回空值而不是拋例外。真正呼叫失敗
+（權杖過期、連不上）會拋出來，那是設定壞了，不是「這一筆查不到」。
+
+權杖不會出現在 `inputs` 裡的任何地方：樣式是使用者自己編輯的檔案，而一個
+拿得到的權杖遲早會被印進某個除錯訊息。
 
 值記得轉義：log 裡的內容是從別人的機器上讀出來的文字，裡面出現 `<` 的那一天，
 整張表會從那一格開始變成一團亂碼。兩個內建樣式都有一個 `_escape()` 可以抄。
