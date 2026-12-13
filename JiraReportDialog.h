@@ -73,13 +73,12 @@ private:
     // 右欄示意圖。沒有 demo.png 時顯示一行說明，而不是留一塊空白。
     void showDemoImage(const QString &functionDir);
 
-    // 樣式自己要的那一格輸入。標籤放在樣式資料夾的 input.txt，**有那個檔案
-    // 才顯示那一格** —— 不需要額外輸入的樣式不該在畫面上留一格空白讓人猜要
-    // 填什麼。
-    void showFunctionArgument(const QString &functionDir);
+    // Gitlab Repo Path 那一格：換樣式時換成那個樣式的預設值（使用者改過的話
+    // 就是他改過的值）。
+    void showRepoPath(const QString &functionDir);
 
-    // 樣式 export_jira_report.py 裡的 ARGUMENT_DEFAULT，沒寫或讀不出來回空字串。
-    static QString argumentDefault(const QString &functionDir);
+    // 樣式 export_jira_report.py 裡的 GITLAB_REPO_PATH，沒寫或讀不出來回空字串。
+    static QString repoPathDefault(const QString &functionDir);
 
     // 把原圖依現在的面板寬度縮好放上去。載入與顯示各呼叫一次。
     void applyDemoScaling();
@@ -108,15 +107,13 @@ private:
     // 樣式之後圖會越來越糊，而每一次單看都說不出哪裡不對。
     QPixmap m_demoPixmap;
 
-    // 樣式要的那一格：標籤與輸入格，住在 Export Argument 裡。沒有 input.txt
-    // 的樣式整塊隱藏（m_argumentBox 是裝它們的容器）。
-    QWidget   *m_argumentBox;
-    QLabel    *m_argumentLabel;
-    QLineEdit *m_argumentEdit;
+    // Export Argument 裡的 Gitlab Repo Path 那一格。
 
     // 上一次選到的樣式名稱。換樣式時要先把輸入收進 s_arguments 再換內容，
     // 而 itemSelectionChanged 發出來的時候 currentItem() 已經是新的那一個了。
     QString m_currentFunction;
+
+    QLineEdit *m_repoPathEdit;
 
     // Export Argument 的兩個選項。
     QCheckBox *m_saveAsSevenZip;

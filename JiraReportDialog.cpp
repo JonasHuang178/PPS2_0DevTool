@@ -53,26 +53,25 @@ const char *kExportScript =
 const char *kFunctionScript = "export_jira_report.py";
 const char *kDemoImage      = "demo.png";
 
-// 樣式要使用者填的那一格：**有這個檔案才顯示那一格**，檔案的第一行就是它的
-// 標籤（例如 `Gitlab Repo Path`）。
+// Gitlab Repo Path 那一格。
 //
-// 為什麼是一個文字檔而不是從 export_jira_report.py 裡讀：Qt 這一側不跑 Python，
-// 也不為了一段要顯示的字、每點一次清單就起一支腳本。
-const char *kArgumentFile = "input.txt";
+// 標籤是固定的，那一格也一直在 —— 這個對話框產的就是 Jira 報告，而報告裡
+// 的 branch / SHA 要連到哪個 repo，log 裡沒有記，只能由人給。
+const char *kRepoPathLabel = "Gitlab Repo Path：";
 
 // 那一格的預設值從樣式的 export_jira_report.py 讀：最上面那一行
 //
-//     ARGUMENT_DEFAULT = "群組/專案"
+//     GITLAB_REPO_PATH = "群組/專案"
 //
 // 名稱固定，每個樣式都一樣 —— 名稱由樣式自己取的話，Qt 這一側要先知道去找
 // 什麼，那就變成每個樣式都要再登記一次。
 //
-// 只認這一種寫法：單引號或雙引號的一行字串，後面可以接註解。認不出來就當作
-// 沒有預設值（那一格留空），不會因此失敗 —— 這是為了方便，不是必要的設定。
-// 這也是 Qt 這一側唯一會去看 .py 內容的地方，刻意只用一條夠窄的規則，不要
-// 讓它長成一個 Python 剖析器。
-const char *kArgumentDefaultPattern =
-        "^\\s*ARGUMENT_DEFAULT\\s*=\\s*([\"'])(.*)\\1\\s*(#.*)?$";
+// 只認這一種寫法：單引號或雙引號的一行字串，後面可以接註解。認不出來（沒寫、
+// 或寫成運算式）就當作空的，那一格留空，不會因此失敗 —— 它是預設值，不是
+// 必要的設定。這也是 Qt 這一側唯一會去看 .py 內容的地方，刻意只用一條夠窄
+// 的規則，不要讓它長成一個 Python 剖析器。
+const char *kRepoPathPattern =
+        "^\\s*GITLAB_REPO_PATH\\s*=\\s*([\"'])(.*)\\1\\s*(#.*)?$";
 
 // 使用者在那一格填過的值，依樣式名稱記住。
 //
@@ -102,9 +101,7 @@ JiraReportDialog::JiraReportDialog(PPS2_0DevTool *shell,
     , m_functionList(new QListWidget(this))
     , m_demoArea(new QScrollArea(this))
     , m_demoLabel(new QLabel(this))
-    , m_argumentBox(new QWidget(this))
-    , m_argumentLabel(new QLabel(this))
-    , m_argumentEdit(new QLineEdit(this))
+    , m_repoPathEdit(new QLineEdit(this))
     , m_saveAsSevenZip(new QCheckBox(QString("Save as .7z"), this))
     , m_onlyFailedLog(new QCheckBox(QString("Only failed log"), this))
     , m_exportButton(new QPushButton(QString("Export"), this))
@@ -130,20 +127,17 @@ JiraReportDialog::JiraReportDialog(PPS2_0DevTool *shell,
     m_saveAsSevenZip->setChecked(true);
     m_onlyFailedLog->setChecked(false);
 
-    // 標籤與輸入格同一列。整塊（m_argumentBox）由樣式的 input.txt 決定顯不
-    // 顯示，但它住在 Export Argument 裡 —— 匯出前要給的東西只有一個地方，
-    // 使用者不必分辨「這一格算設定還是算參數」。
-    QHBoxLayout *const functionArgumentLayout = new QHBoxLayout(m_argumentBox);
-    functionArgumentLayout->setContentsMargins(0, 0, 0, 0);
-    functionArgumentLayout->addWidget(m_argumentLabel);
-    functionArgumentLayout->addWidget(m_argumentEdit, 1);
-    m_argumentBox->setVisible(false);
+    // 標籤與輸入格同一列，住在 Export Argument 裡 —— 匯出前要給的東西只有
+    // 一個地方，使用者不必分辨「這一格算設定還是算參數」。
+    QHBoxLayout *const repoPathLayout = new QHBoxLayout;
+    repoPathLayout->addWidget(new QLabel(QString(kRepoPathLabel), this));
+    repoPathLayout->addWidget(m_repoPathEdit, 1);
 
     QGroupBox *const arguments = new QGroupBox(QString("Export Argument"), this);
     QVBoxLayout *const argumentLayout = new QVBoxLayout(arguments);
     argumentLayout->addWidget(m_saveAsSevenZip);
     argumentLayout->addWidget(m_onlyFailedLog);
-    argumentLayout->addWidget(m_argumentBox);
+    argumentLayout->addLayout(repoPathLayout);
 
     QVBoxLayout *const rightLayout = new QVBoxLayout;
     // 多出來的高度全給示意圖（其餘三塊各自佔它們需要的高度就好）。不指定的
@@ -230,12 +224,12 @@ void JiraReportDialog::onFunctionChanged()
     // 先把剛剛那一格收起來。使用者填到一半去看別的樣式的示意圖是常有的事，
     // 回來發現要重打的話，下次他就不敢點了。
     if (!m_currentFunction.isEmpty())
-        s_arguments.insert(m_currentFunction, m_argumentEdit->text());
+        s_arguments.insert(m_currentFunction, m_repoPathEdit->text());
 
     m_currentFunction = selectedFunctionName();
 
     showDemoImage(selectedFunctionDir());
-    showFunctionArgument(selectedFunctionDir());
+    showRepoPath(selectedFunctionDir());
     updateExportState();
 }
 
@@ -285,7 +279,7 @@ void JiraReportDialog::showDemoImage(const QString &functionDir)
     applyDemoScaling();
 }
 
-QString JiraReportDialog::argumentDefault(const QString &functionDir)
+QString JiraReportDialog::repoPathDefault(const QString &functionDir)
 {
     QFile file(QDir(functionDir).filePath(QString(kFunctionScript)));
     if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
@@ -294,7 +288,7 @@ QString JiraReportDialog::argumentDefault(const QString &functionDir)
     QTextStream in(&file);
     in.setCodec("UTF-8");
     // 多一層括號：少了它，這一行會被當成一個函式宣告（most vexing parse）。
-    const QRegExp rule((QString(kArgumentDefaultPattern)));
+    const QRegExp rule((QString(kRepoPathPattern)));
 
     QString value;
     while (!in.atEnd()) {
@@ -309,47 +303,18 @@ QString JiraReportDialog::argumentDefault(const QString &functionDir)
     return value;
 }
 
-void JiraReportDialog::showFunctionArgument(const QString &functionDir)
+void JiraReportDialog::showRepoPath(const QString &functionDir)
 {
     if (functionDir.isEmpty()) {
-        m_argumentEdit->clear();
-        m_argumentBox->setVisible(false);
+        m_repoPathEdit->clear();
         return;
     }
 
-    QFile file(QDir(functionDir).filePath(QString(kArgumentFile)));
-    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
-        // 沒有 input.txt = 這個樣式不需要輸入。整塊收起來。
-        m_argumentEdit->clear();
-        m_argumentBox->setVisible(false);
-        return;
-    }
-
-    QTextStream in(&file);
-    in.setCodec("UTF-8");       // 說明文字是中文；不指定的話在不同系統上會亂碼
-    const QString text = in.readAll().trimmed();
-    file.close();
-
-    if (text.isEmpty()) {
-        QTWarn(QString("%1 是空的，那一格不顯示：%2")
-               .arg(QString(kArgumentFile), functionDir));
-        m_argumentEdit->clear();
-        m_argumentBox->setVisible(false);
-        return;
-    }
-
-    // 第一行就是標籤。多寫的行忽略 —— 那一格旁邊放得下的只有一個短詞。
-    const int breakAt = text.indexOf(QChar('\n'));
-    const QString label = (breakAt < 0 ? text : text.left(breakAt)).trimmed();
-
-    // 填過的值優先；還沒填過的話用樣式自己寫的預設值。「填過」包含清空：
-    // 使用者把預設值刪掉是一個決定，切出去再切回來不該把它變回來。
-    m_argumentEdit->setText(s_arguments.contains(m_currentFunction)
+    // 使用者改過的值優先；還沒改過的話用樣式自己寫的預設值。「改過」包含
+    // 清空：把預設值刪掉是一個決定，切出去再切回來不該把它變回來。
+    m_repoPathEdit->setText(s_arguments.contains(m_currentFunction)
                             ? s_arguments.value(m_currentFunction)
-                            : argumentDefault(functionDir));
-
-    m_argumentLabel->setText(label + QString("："));
-    m_argumentBox->setVisible(true);
+                            : repoPathDefault(functionDir));
 }
 
 void JiraReportDialog::applyDemoScaling()
@@ -483,9 +448,11 @@ void JiraReportDialog::runExport(const QString &archivePath)
     params.insert(QString("only_failed"), m_onlyFailedLog->isChecked());
     params.insert(QString("archive_path"), archivePath);
 
-    // 那一格的內容原樣交給樣式。工具不看它的內容 —— 要填什麼是樣式在
-    // input.txt 裡自己說的，Qt 這一側不該對它有任何假設。
-    params.insert(QString("argument"), m_argumentEdit->text().trimmed());
+    // 那一格的內容原樣交給樣式（前後空白去掉：路徑多半是貼上來的，而貼上來
+    // 的字串尾巴很常多一個空白）。空字串是正常的 —— 樣式該有不產生連結的
+    // 行為，而不是組出一個半截的網址。
+    params.insert(QString("gitlab_repo_path"),
+                  m_repoPathEdit->text().trimmed());
 
     // 耗時從這裡起算 —— 使用者挑存檔路徑花的時間不是工具花的時間，把它算
     // 進去的話，「這一批要跑多久」這個數字就沒有意義了。

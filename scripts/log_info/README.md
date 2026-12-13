@@ -60,3 +60,4 @@
 | `v3.13.0` | 2026-12-13 | Export Jira Report 的 Export Argument 裡多一格輸入：樣式放一個 `input.txt`（檔案第一行就是那一格的標籤）就會出現，內容原樣進 `inputs["argument"]`。Normal 的標籤是 `Gitlab Repo Path`，預設值取自樣式的 `ARGUMENT_DEFAULT`（原 `GITLAB_REPO_PATH`）；對話框高度 440 → 600 |
 | `v3.14.0` | 2026-12-13 | device 的七個欄位改成**只在含有 `Device Information` 的那一行之後找**（`SCHEMA_VERSION` 19）：檔頭在那一行之前還有 `Version :` 時，Version 會取到工具的版本而不是機種的。找不到那一行時七欄留空並留一筆 warn（`[Device Info]` 這種舊檔頭不算） |
 | `v3.15.0` | 2026-12-13 | 那一格只剩標籤與輸入（說明拿掉，`input.txt` 現在只有一行）；預設值改由工具讀樣式的 `ARGUMENT_DEFAULT` 直接填進去 |
+| `v3.16.0` | 2026-12-13 | `input.txt` 併回樣式：那一格固定叫 `Gitlab Repo Path` 且一直在，預設值讀樣式的 `GITLAB_REPO_PATH`（原 `ARGUMENT_DEFAULT`），參數改名 `argument` → `gitlab_repo_path` |

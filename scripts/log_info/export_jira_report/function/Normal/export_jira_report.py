@@ -29,7 +29,7 @@ category 不列入比對：那正是用來分頁的欄位，各份不同才有�
 | Version | Jira 上那一版的單 | 同一次查詢，加上標題結尾比對 |
 
 GitLab 的連結還需要**專案路徑**：對話框 Export Argument 裡的 `Gitlab Repo Path`
-那一格。那一格的預設值是最上面的 `ARGUMENT_DEFAULT`，使用者可以當場改掉。空的
+那一格。那一格的預設值是最上面的 `GITLAB_REPO_PATH`，使用者可以當場改掉；空的
 話就不產生那兩個連結。
 
 **查不到就不放連結，欄位照樣顯示文字**：Jira 上沒有那張單是正常的結果，不是
@@ -49,11 +49,11 @@ import re
 # 顯示文字。
 #
 # 下面這個常數是**畫面上那一格的預設值**：對話框開啟時工具會讀這一行，把值
-# 填進 Export Argument 的 `Gitlab Repo Path`（那一格的標籤寫在旁邊的
-# input.txt）。使用者可以當場改掉，改過的以畫面上的為準。
+# 填進 Export Argument 的 `Gitlab Repo Path`。使用者可以當場改掉，最後用的
+# 一定是那一格裡的字 —— 這一行只決定它一開始長什麼樣。
 #
-# 名稱固定叫 ARGUMENT_DEFAULT，每個樣式都一樣 —— 工具要先知道去找什麼。
-ARGUMENT_DEFAULT = ""
+# 名稱固定叫 GITLAB_REPO_PATH，每個樣式都一樣 —— 工具要先知道去找什麼。
+GITLAB_REPO_PATH = ""
 
 
 # --- Total Info ------------------------------------------------------------
@@ -164,9 +164,13 @@ def build_report(inputs):
 
     gitlab = inputs.get("gitlab")
 
-    # 畫面上那一格優先於常數。`.strip()` 是因為路徑多半是貼上來的，而貼上來
-    # 的字串尾巴很常多一個空白 —— 那會讓網址多一個 %20，而連過去是 404。
-    repo_path = (inputs.get("argument") or "").strip() or ARGUMENT_DEFAULT
+    # 用畫面上那一格的值。空的就不產生那兩個連結 —— 工具已經把常數當成預設
+    # 值填進那一格了，空的代表使用者把它清掉，那是一個決定。
+    #
+    # 沒有畫面的 CLI 呼叫拿不到那一格，所以那裡（而且只有那裡）退回常數。
+    repo_path = (inputs.get("gitlab_repo_path") or "").strip()
+    if "gitlab_repo_path" not in inputs:
+        repo_path = GITLAB_REPO_PATH
 
     links = _JiraLinks(inputs.get("jira"),
                        [entry["info"]["pattern"]["name"] for entry in logs])

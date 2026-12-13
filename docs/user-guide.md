@@ -155,7 +155,7 @@ Export Jira Report 的報告裡那些超連結用的是 `Service` 底下的
 與 `Gitlab_Server_URL`。**GitLab 的專案路徑不在設定檔裡** —— log 只記了 branch 與
 SHA，沒有記它們屬於哪一個 repo，所以由整理 log 的人在對話框 Export Argument 裡的
 **Gitlab Repo Path** 那一格填（`群組/專案`）。每次都一樣的話，把它寫成報告樣式
-`export_jira_report.py` 最上面的 `ARGUMENT_DEFAULT`，開啟對話框時就已經填好在那一格裡。
+`export_jira_report.py` 最上面的 `GITLAB_REPO_PATH`，開啟對話框時就已經填好在那一格裡。
 
 ### 命名風格
 

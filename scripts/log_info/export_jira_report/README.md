@@ -8,7 +8,7 @@ export_jira_report/
 ├── log_info_plan_jira_report.py     入口腳本：算壓縮檔的建議檔名（工具的，使用者不碰）
 ├── log_info_export_jira_report.py   入口腳本：產生報告與壓縮包（工具的，使用者不碰）
 └── function/
-    └── Normal/         {export_jira_report.py, demo.png, input.txt}
+    └── Normal/         {export_jira_report.py, demo.png}
 ```
 
 ## Jira Report Function
@@ -24,7 +24,6 @@ export_jira_report/
 |---|---|---|
 | `export_jira_report.py` | 是 | 實作 `build_report(inputs)`，回傳一段非空字串 |
 | `demo.png` | 否 | 畫面右欄的示意圖 —— 讓人看圖就選得出要哪一種 |
-| `input.txt` | 否 | 有這個檔案，Export Argument 裡就多一格輸入。**第一行是標籤**（例如 `Gitlab Repo Path`），其餘行是底下的說明（可以不寫） |
 
 缺 `export_jira_report.py` 的資料夾**仍然會列出來**（灰字，Export 停用）：整個跳過的
 話，使用者會以為工具沒看到他的資料夾，而真正的原因他不會想到。
@@ -37,7 +36,7 @@ def build_report(inputs):
     paths    = inputs["log_paths"]   # log 的完整路徑，順序與 document["logs"] 相同
     jira     = inputs["jira"]        # 查 Jira（見下）
     gitlab   = inputs["gitlab"]      # 組 GitLab 連結（見下）
-    argument = inputs["argument"]    # 畫面上 Function Argument 那一格（見下）
+    repo     = inputs["gitlab_repo_path"]   # 畫面上那一格填的專案路徑（見下）
     return "<table>…</table>"
 ```
 
@@ -53,42 +52,32 @@ def build_report(inputs):
 來看 —— 那一份和這裡拿到的是同一個形狀（見
 [`docs/log-info/cli.md`](../../../docs/log-info/cli.md)）。
 
-### `inputs["argument"]`
+### `inputs["gitlab_repo_path"]`
 
-有些值 log 裡沒有、設定檔也不該管 —— 典型的是 Normal 要的 GitLab 專案路徑：
-log 只記了 branch 與 SHA，沒有記它們屬於哪一個 repo。這種值由**整理 log 的
-那個人**在畫面上填。
-
-樣式資料夾裡放一個 `input.txt`，Export Argument 裡就多一格輸入。**檔案的第一
-行就是那一格的標籤**（寫給使用者看的，所以寫人話，不要寫變數名）：
-
-```
-Gitlab Repo Path
-```
-
-沒有這個檔案的樣式不顯示那一格 —— 不需要輸入的樣式不該在畫面上留一格空白
-讓人猜要填什麼。
+GitLab 專案路徑（`群組/專案`），由**整理 log 的那個人**在對話框 Export
+Argument 的 `Gitlab Repo Path` 那一格填。log 裡沒有這個值 —— 只記了 branch
+與 SHA，沒記它們屬於哪一個 repo —— 設定檔也不該管，因為那是整個部署共用的。
 
 那一格的**預設值**寫在 `export_jira_report.py` 最上面，名稱固定：
 
 ```python
-ARGUMENT_DEFAULT = "Jonas_Huang/pps2-pattern"
+GITLAB_REPO_PATH = "Jonas/Example"
 ```
 
-對話框開啟時工具會讀這一行填進去，使用者可以當場改掉。只認單引號或雙引號的
-一行字串（後面可以接註解），認不出來就當作沒有預設值。名稱固定是因為工具得
-先知道去找什麼 —— 每個樣式自己取名的話，等於每個樣式都要再登記一次。
+對話框開啟時工具讀這一行填進那一格，使用者可以當場改掉。只認單引號或雙引號
+的一行字串（後面可以接註解），認不出來就當作空的。名稱固定是因為工具得先
+知道去找什麼 —— 每個樣式自己取名的話，等於每個樣式都要再登記一次。
 
-工具不解讀那一格的內容，前後空白去掉之後原樣交給 `build_report()`。使用者
-沒填就是空字串，所以**空字串要有合理的行為**（Normal 的做法是不產生那兩個
-連結，表格其餘部分照舊），不要拿它去組一個半截的網址。
+**最後用的一定是那一格裡的字**，常數只決定它一開始長什麼樣。空字串是正常的
+（使用者把它清掉了），所以**空的要有合理的行為** —— Normal 的做法是不產生
+那兩個連結，表格其餘部分照舊，而不是組出一個半截的網址。
 
 使用者改過的值只記在這次執行期間（切換樣式、關掉對話框再開都還在，關掉工具
-就沒了，下次再開又是 `ARGUMENT_DEFAULT`）。清空也算改過 —— 把預設值刪掉是
-一個決定，切出去再切回來不會把它變回來。
+就沒了）。清空也算改過 —— 把預設值刪掉是一個決定，切出去再切回來不會把它
+變回來。
 
-CLI 直接呼叫（沒有畫面）時 `argument` 是空字串，所以樣式裡還是要自己退回
-`ARGUMENT_DEFAULT`，Normal 的寫法是 `inputs["argument"].strip() or ARGUMENT_DEFAULT`。
+沒有畫面的 CLI 呼叫根本不會有 `gitlab_repo_path` 這個鍵，那種情況才退回常數
+（Normal 是這樣寫的）。
 
 ### `inputs["jira"]` / `inputs["gitlab"]`
 
