@@ -93,7 +93,7 @@ __all__ = ["SCHEMA_VERSION", "SECTION_ORDER", "SECTIONS", "FIELD_PATHS",
 #   1  只有 info（鍵 : 值 的扁平結果）
 #   2  加上 sections（五段切割）與 truncated_at
 #   3  加上 test_result（post 末尾結果區塊的判定與執行時間）
-SCHEMA_VERSION = 17
+SCHEMA_VERSION = 18
 
 
 # ---------------------------------------------------------------------------
@@ -712,6 +712,26 @@ def truncated_at(sections):
 # 判定」有用得多。
 VERDICT_RE = re.compile(r"\[\s*Test\s+(?P<verdict>[A-Za-z]+)\s*\]")
 
+# category 可能帶著共用程式庫的副檔名（`mp_cpp.so`）。那是檔名的一部分，
+# 不是 category 本身 —— 同一個 category 在版本字串裡帶 `.so`、在別處不帶的話，
+# 兩邊就比不起來，而分頁上也會出現 `mp_cpp.so` 這種給機器看的字。
+#
+# 只拿掉結尾那一個，不是把最後一個點之後的東西都砍掉：category 裡本來就可能
+# 有點（`e27t.v2`），砍過頭的症狀是分頁名稱少一截，而那看起來像是 log 的問題。
+LIBRARY_SUFFIX = ".so"
+
+
+def _strip_library_suffix(category):
+    """`mp_cpp.so` → `mp_cpp`；沒有那個結尾就原樣回傳。
+
+    整個值就是 `.so` 時不動它：拿掉之後剩下空字串，而空的 category 在分頁上
+    是「(no category)」—— 那比一個怪名字更難查。
+    """
+    if category.endswith(LIBRARY_SUFFIX) and category != LIBRARY_SUFFIX:
+        return category[:-len(LIBRARY_SUFFIX)]
+    return category
+
+
 # Pattern Name：判定那一行的**下一行**，格式
 #
 #     CATEGORY, PATTERN NAME - PATTERN NAME
@@ -884,7 +904,8 @@ def parse_test_result(sections):
 
         hit = PATTERN_NAME_RE.match(raw)
         if hit:
-            result["pattern_category"] = hit.group("category")
+            result["pattern_category"] = _strip_library_suffix(
+                hit.group("category"))
             name = hit.group("name")
 
             # " - " 兩側應該相同。相同時留一份，不同時原樣留著並記一筆 ——
@@ -1016,6 +1037,9 @@ def git_version_fields(message):
     if category != hit.group("category2"):
         logger.debug("版本字串兩處的 category 不一致：%r 與 %r",
                      category, hit.group("category2"))
+
+    # 比對用原樣（兩處本來就該一字不差），回傳時才去掉 .so。
+    category = _strip_library_suffix(category)
 
     dirty = bool(hit.group("dirty"))
     sha = hit.group("sha")

@@ -168,6 +168,7 @@ log 上出現。
 | 15 | **重新定義五段的邊界**（改用 `----> Start Test....` 等階段標記，分隔線不再是邊界）；加上階段判定 `verdict`、`post.regions`（四個小區域）與 `gaps` |
 | 16 | `post` 也有 `verdict`（由兩個小區域彙總）；加上 `skipped_sections`（整段沒跑到的區段），`truncated_at` 不再把它們誤報成中斷 |
 | 17 | `info` 加上 `stage` 群組（各段的階段判定與 `failed`，只記錄不顯示） |
+| 18 | category 結尾的 `.so` 去掉（`mp_cpp.so` → `mp_cpp`）。影響 `git_pattern.category` 與 `pattern.category` |
 
 **找到 0 個欄位是 `PASS` 而不是 `FAIL`** —— 那代表「這份 log 不是這個版面」，
 而腳本分不出它與「這份 log 壞了」的差別。回 FAIL 會讓使用者在前者看到一個
@@ -268,7 +269,7 @@ echo '{"request_version":"2.0.0","action":"export_json",
     "version": "v2.0.0",
     "feature": "Log Info",
     "feature_version": "v3.6.0",
-    "parse_schema_version": 17
+    "parse_schema_version": 18
   },
   "source_path": "D:\\PPS2\\logs",
   "log_count": 6,
@@ -1026,7 +1027,7 @@ Time : 2026/12/03 17:34:07 -> 2026/12/03 18:30:00
 
 | 鍵 | 畫面 | 用途 |
 |---|---|---|
-| `category` | ✅ Category | `Binary(…)` 與 `Pattern(…)` 括號裡那個 |
+| `category` | ✅ Category | `Binary(…)` 與 `Pattern(…)` 括號裡那個。**結尾的 `.so` 會去掉**（`mp_cpp.so` → `mp_cpp`）—— 那是檔名的一部分，不是 category 本身。整個值就是 `.so` 時不動它 |
 | `branch` | ✅ Branch | 建置時所在的 git branch |
 | `sha` | ✅ SHA | **binary 的** commit，有 `-dirty` 就帶著（代表建置時有未提交的改動） |
 | `component` | ❌ 只記錄 | `Version :` 後面那個定值（`Pattern`）。格式改了才看得出來是從什麼變成什麼 |

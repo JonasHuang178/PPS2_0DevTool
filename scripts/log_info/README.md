@@ -27,7 +27,7 @@
 | `sample_truncated.log` | 在 main 中途結束 —— 驗證不完整的 log 不會讓解析爆掉 |
 | `sample_partial.log` | **區段之間有空隙**（進 `gaps`）、**Create Server Result 整段沒跑**（`present` 為 false）、`exit_test` 判定 Fail |
 | `sample_pre_fail.log` | **pre 判定 Fail，所以沒有 main 這一段**（`skipped_sections: ["main"]`）—— 檔案是完整的，驗證「少一段」不會被報成中斷 |
-| `sample_post_fail.log` | pre / main 都 Pass，但 `create_server_result` 判定 Fail → `post.verdict` 是 `FAIL` |
+| `sample_post_fail.log` | pre / main 都 Pass，但 `create_server_result` 判定 Fail → `post.verdict` 是 `FAIL`；版本字串的 category 帶 `.so`（`Binary(E24T.so)`），驗證那個結尾會被去掉 |
 
 後兩份是刻意的壞資料：每次跑都會驗到「缺東西」那條路，不是只在手動測試裡成立。
 
@@ -64,3 +64,4 @@
 | `v3.4.0` | 2026-12-10 | Export JSON：新增 `log_info_export.py`，把清單上全部的 log 匯出成一份 JSON（`EXPORT_SCHEMA_VERSION` 1，路徑相對於 `source_path`）。按鈕接上存檔對話框 |
 | `v3.5.0` | 2026-12-13 | 來源清單改成**遞迴**掃描，顯示名稱改成相對於來源路徑的路徑；Export Jira Report 鈕開啟對話框（目前只有版面） |
 | `v3.6.0` | 2026-12-13 | Export Jira Report 實作完成：**Jira Report Function** 機制（`export_jira_report/function/<名稱>/`）、`.7z` 打包（`SevenZip_Exe_Path`）、`Only failed log` 篩選、機種版本一致性檢查；結果視窗沿用共用的那一個（不給 `Open log folder`，多一顆停用中的 `Update to Jira`）。匯出文件的組裝抽到 `export_document.py` 給三支腳本共用 |
+| `v3.7.0` | 2026-12-13 | 新增 Jira Report Function「Normal」（Total Info + 依 category 分頁的明細表）；category 結尾的 `.so` 去掉（`SCHEMA_VERSION` 18） |
