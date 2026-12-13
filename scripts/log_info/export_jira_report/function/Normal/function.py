@@ -9,11 +9,15 @@
                  （# / Pattern / Version / Execution Time / Result / Comment），
                  最後一列是那個 category 的總執行時間
 
-**一次匯出的 log 必須來自同一個韌體與同一份 binary**：Device Info 七欄與 Git
-Info 的 branch / SHA 全部一樣。不一樣就拋出例外（工具會跳錯誤訊息框）——
-Total Info 那張表只寫得下一組值，挑其中一組等於對讀報告的人說謊。
+**一次匯出的 log 必須來自同一個韌體與同一份 binary**：Device Info 的
+Version / Minor 與 Git Info 的 branch / SHA 全部一樣。不一樣就拋出例外
+（工具會跳錯誤訊息框）—— Total Info 那張表只寫得下一組值，挑其中一組等於
+對讀報告的人說謊。
 
 category 不列入比對：那正是用來分頁的欄位，各份不同才有分頁可言。
+
+解析不出內容的 log 也是錯誤，不是略過 —— 它沒有 category 可以歸、沒有時間
+可以加總，默默跳過的話報告會少一列，而少的是哪一份沒有任何地方說得出來。
 """
 
 import collections
@@ -52,16 +56,26 @@ CELL_BORDER = "border-width:0px 1px 1px 0px;"
 # 判定的顏色。認不得的判定不上色 —— 上了色等於宣稱我們看得懂它。
 RESULT_COLORS = {"PASS": "#16a085", "FAIL": "#c0392b"}
 
-# 沒有判定（解析不出來）時顯示的字。
+# 沒有判定時顯示的字。解析不出來的 log 在更前面就擋掉了，這裡會遇到的是
+# 「log 完整但判定抓不到」。
 NO_RESULT = "-"
+
+# 分頁容器的 id。固定字串 —— 同一批 log 重跑兩次得到同一份 HTML，比對兩份
+# 報告時才不會每一行都顯示有差異。
+TABS_ID = "BQrbVSzm"
 
 
 def build_report(inputs):
     document = inputs["export"]
 
-    logs = [entry for entry in document["logs"] if entry["parsed"]]
+    logs = document["logs"]
     if not logs:
-        raise ValueError("沒有任何一份 log 解析得出內容，無法產生報告")
+        raise ValueError("沒有 log 可以整理")
+
+    unparsed = [entry["file"]["path"] for entry in logs if not entry["parsed"]]
+    if unparsed:
+        raise ValueError("這幾份 log 解析不出內容，無法整理進報告：%s"
+                         % "、".join(unparsed))
 
     branch, sha, fw_version = _common_identity(logs)
 
@@ -76,11 +90,9 @@ def build_report(inputs):
 # 一致性
 # ---------------------------------------------------------------------------
 
-# Device Info 的七欄全部要一樣。七欄一起比而不是只比 Version / Minor：
-# Total Info 上只寫 Version-Minor，但「同一個版本、不同顆硬碟」混在一份報告
-# 裡仍然是錯的，而那種錯在報告上完全看不出來。
-DEVICE_KEYS = ("name", "capacity", "version", "minor",
-               "model_number", "serial_number", "chip_id")
+# Device Info 只比這兩欄 —— Total Info 上寫的就是 Version-Minor。Serial
+# Number 與 Chip ID 不比：同一批測試換過硬碟是正常的，比了只會擋下正常的匯出。
+DEVICE_KEYS = ("version", "minor")
 
 # Git Info 只比這兩個 —— category 是拿來分頁的，各份不同才有分頁可言。
 GIT_KEYS = ("branch", "sha")
@@ -167,13 +179,18 @@ def _total_info(branch, sha, fw_version, total_seconds):
 # ---------------------------------------------------------------------------
 
 def _tab_info(logs):
-    # 依 category 分組，組內保持清單原本的順序（那是排序那一步的產出）。
-    groups = collections.OrderedDict()
+    # 依 category 分組。組內保持清單原本的順序（那是排序那一步的產出，畫面上
+    # 看到的就是那個順序）；分頁本身照名稱排序 —— 分頁列的順序若取決於哪一份
+    # log 先出現，同一批 log 換個掃描順序就會換一個排法。
+    buckets = {}
     for entry in logs:
-        groups.setdefault(entry["info"]["git_pattern"]["category"],
-                          []).append(entry)
+        buckets.setdefault(entry["info"]["git_pattern"]["category"],
+                           []).append(entry)
 
-    out = ['<div class="jeditor-tabs" data-id="%s">' % _tabs_id(groups),
+    groups = collections.OrderedDict(
+        (name, buckets[name]) for name in sorted(buckets, key=_natural_key))
+
+    out = ['<div class="jeditor-tabs" data-id="%s">' % TABS_ID,
            '<div class="tabs-nav">']
 
     for index, category in enumerate(groups):
@@ -194,22 +211,14 @@ def _tab_info(logs):
     return "".join(out)
 
 
-def _tabs_id(groups):
-    """分頁容器的 id。
+def _natural_key(name):
+    """自然排序用的鍵：`E2T` 排在 `E10T` 之前，且不分大小寫。
 
-    由內容算出來而不是亂數：同一批 log 重跑兩次得到同一份 HTML，比對兩份
-    報告時才不會每一行都顯示有差異。
+    與左側 log 清單同一種排法。純字串排序會把 `E10T` 排到 `E2T` 前面，而
+    使用者找分頁是照數字找的。
     """
-    seed = "|".join(groups)
-    value = 0
-    for char in seed:
-        value = (value * 31 + ord(char)) & 0xFFFFFFFF
-    alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
-    out = []
-    for _ in range(8):
-        out.append(alphabet[value % len(alphabet)])
-        value //= len(alphabet)
-    return "".join(out)
+    return [int(part) if part.isdigit() else part.lower()
+            for part in re.split(r"(\d+)", name)]
 
 
 def _tab_table(entries):
@@ -312,9 +321,23 @@ def _clock(seconds):
 
 
 def _spell_duration(seconds):
-    """`2 Hours 27 Minutes 30 Seconds`。"""
-    return "%d Hours %d Minutes %d Seconds" % (
-        seconds // 3600, seconds // 60 % 60, seconds % 60)
+    """`2 Hours 27 Minutes 30 Seconds`。
+
+    前面是 0 的單位省略（`27 Minutes 30 Seconds`、`30 Seconds`）—— 跑了半分鐘
+    的那一次寫成「0 Hours 0 Minutes 30 Seconds」，要讀三個數字才知道是半分鐘。
+    中間的 0 不省略：`2 Hours 0 Minutes 30 Seconds` 省掉中間那一段會變成
+    「2 Hours 30 Seconds」，一眼看過去像是兩個半小時。
+    """
+    units = ((seconds // 3600, "Hours"),
+             (seconds // 60 % 60, "Minutes"),
+             (seconds % 60, "Seconds"))
+
+    parts = []
+    for value, label in units:
+        if not parts and value == 0 and label != "Seconds":
+            continue        # 還沒開始，而且不是最後一個單位
+        parts.append("%d %s" % (value, label))
+    return " ".join(parts)
 
 
 def _escape(value):
