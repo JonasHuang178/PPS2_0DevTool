@@ -1153,13 +1153,13 @@ PATTERN_FIELDS_FROM_TEST_RESULT = (
 # 靠「第幾個連字號」：pattern 名稱裡本來就可能有連字號（PPS2-E27T-RDT），
 # 數連字號會在那種名稱上切錯，而切錯之後 author 看起來仍然像一個正常的值。
 #
-# 名稱與 Author 之間是 `->`，箭頭的 `>` 收成選用的（`-` 單獨出現也算）——
-# 兩種寫法都見過，而只認一種的症狀是 Author / Version / SHA **三個一起空**
-# （它們是同一條規則一次取出來的），看起來像是這份 log 沒有這些資訊。
+# 名稱與 Author 之間是 `->`，箭頭完整，不收單獨一個 `-`：log 裡就是寫 `->`，
+# 多收一種沒見過的寫法等於多一條沒有樣本蓋到的路。對不上時 Author / Version /
+# SHA **三個一起空**（它們是同一條規則一次取出來的），而不是某一欄抓不到。
 #
 # 括號裡的 SHA 前面同樣有一個 g（和版本字串那一行一致）。
 PATTERN_AUTHOR_RE = re.compile(
-    r"^\s*(?P<prefix>.*?)\s*-\s*>?\s*Author\s*" + _SEPARATOR_CLASS + r"\s*"
+    r"^\s*(?P<prefix>.*?)\s*->\s*Author\s*" + _SEPARATOR_CLASS + r"\s*"
     r"(?P<author>[^,]+?)\s*,\s*"
     r"Version\s*" + _SEPARATOR_CLASS + r"\s*"
     r"(?P<version>[^()]+?)\s*"
