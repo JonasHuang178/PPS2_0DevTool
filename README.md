@@ -140,7 +140,7 @@ PPS2_0DevTool/
 │   │       ├── log_info_plan_jira_report.py     算壓縮檔的建議檔名
 │   │       ├── log_info_export_jira_report.py   產生報告與壓縮包
 │   │       └── function/                        **使用者自己的**報告樣式
-│   │           └── Normal/                      {function.py, demo.png}
+│   │           └── Normal/                      {export_jira_report.py, demo.png}
 │   │
 │   ├── single_building/
 │   │   ├── __init__.py       功能專屬：設定檔名、挑選的副檔名

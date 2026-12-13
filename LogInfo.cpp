@@ -4,8 +4,11 @@
 #include "debug.h"
 #include "pps2_0devtool.h"
 
+#include <QBrush>
+#include <QColor>
 #include <QDateTime>
 #include <QDir>
+#include <QFont>
 #include <QFileDialog>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -343,6 +346,7 @@ QList<LogInfo::FileEntry> LogInfo::parseFiles(const QJsonObject &data)
         FileEntry entry;
         entry.name = item.value(QString("name")).toString();
         entry.path = item.value(QString("path")).toString();
+        entry.failed = item.value(QString("failed")).toBool();
         if (entry.name.isEmpty())
             continue;
 
@@ -363,6 +367,18 @@ void LogInfo::setSourceEntries(const QList<FileEntry> &entries)
         QStandardItem *item = new QStandardItem(entries.at(i).name);
         item->setData(entries.at(i).path, kPathRole);
         item->setToolTip(entries.at(i).path);
+
+        // 失敗的那幾列紅色粗體。顏色與粗體一起上 —— 只有顏色的話，分不出
+        // 紅綠的人在這個清單上看到的就是一片一樣的字。
+        //
+        // 「哪一份算失敗」由腳本決定（它看檔名），Qt 只負責畫。
+        if (entries.at(i).failed) {
+            item->setForeground(QBrush(QColor(192, 57, 43)));
+            QFont font = item->font();
+            font.setBold(true);
+            item->setFont(font);
+        }
+
         m_sourceModel->appendRow(item);
     }
 

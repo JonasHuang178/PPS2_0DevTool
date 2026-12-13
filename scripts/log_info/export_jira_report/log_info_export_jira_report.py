@@ -100,7 +100,7 @@ def main():
             "沒有判定為 Fail 的 log（清單上 %d 份全部不是 Fail）" % dropped,
             code="JIRA_NO_FAILED_LOGS")
 
-    # 給 function.py 的輸入。log_paths 跟著篩選後的那幾份走，順序與
+    # 給樣式的 export_jira_report.py 的輸入。log_paths 跟著篩選後的那幾份走，順序與
     # document["logs"] 相同 —— 擴充腳本想自己開檔時，index 對得上。
     #
     # 兩個服務物件由這裡建好再交出去：伺服器位址與權杖留在工具這一側，擴充

@@ -62,6 +62,24 @@ def _display_name(path, base):
     return relative
 
 
+# 檔名最後一段若是這個，代表那一輪是失敗的。
+#
+#     PPS2_E27T_RDT_20261213_FAIL.log  ->  失敗
+#     PPS2_E27T_RDT_20261213_PASS.log  ->  不是
+#
+# 判在這裡而不是 Qt 端：「檔名長這樣代表失敗」是一條會改的規則（命名慣例是
+# 人訂的），而規則一律留在 Python。Qt 只拿到一個布林，負責把那一列畫成紅色。
+#
+# 不分大小寫：命名慣例沒有強制大小寫，而 `fail` 與 `FAIL` 是同一件事。
+FAILED_SUFFIX = "FAIL"
+
+
+def _failed_by_name(path):
+    """檔名去掉副檔名之後，用 `_` 切開的最後一段是不是 FAIL。"""
+    stem = os.path.splitext(os.path.basename(path))[0]
+    return stem.rsplit("_", 1)[-1].strip().upper() == FAILED_SUFFIX
+
+
 def main():
     req = script_io.parse_request(
         action=ACTION,
@@ -102,6 +120,11 @@ def main():
     # 不遞迴時這個值就等於檔名本身，所以這一段對單層目錄沒有任何影響。
     for item in files:
         item["name"] = _display_name(item["path"], source_path)
+
+        # 失敗與否從**檔名**看，不開檔 —— 這一步只是列清單，而開一百份 log
+        # 只為了決定清單的顏色，會讓切換來源路徑從瞬間變成等好幾秒。真正的
+        # 判定在右側欄位（那一份選到時才解析）。
+        item["failed"] = _failed_by_name(item["path"])
 
     # 排序在這裡做，不在 Qt 端。
     #

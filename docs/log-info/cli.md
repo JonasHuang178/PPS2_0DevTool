@@ -47,9 +47,9 @@ echo '{"request_version":"2.0.0","action":"list_source",
   "detail": "來源路徑：/path/to/logs",
   "data": {
     "files": [
-      {"name": "run1/run.log", "path": "/path/to/logs/run1/run.log"},
-      {"name": "run2/run.log", "path": "/path/to/logs/run2/run.log"},
-      {"name": "top.log",      "path": "/path/to/logs/top.log"}
+      {"name": "run1/a_FAIL.log", "path": "/path/…/run1/a_FAIL.log", "failed": true},
+      {"name": "run2/run.log",    "path": "/path/…/run2/run.log",    "failed": false},
+      {"name": "top.log",         "path": "/path/…/top.log",         "failed": false}
     ]
   }
 }
@@ -58,6 +58,13 @@ echo '{"request_version":"2.0.0","action":"list_source",
 `name` 是**相對於 `source_path` 的路徑**，不是檔名。遞迴之後同名檔案是常態
 （每個資料夾裡都有一份 `run.log`），只給檔名的話清單上會出現好幾列一模一樣
 的字，而使用者無從分辨。檔案就在來源路徑那一層時，這個值就等於檔名。
+
+`failed` 是**依檔名**判定的：去掉副檔名、用 `_` 切開，最後一段是 `FAIL`
+（不分大小寫）就是 `true`。畫面上那幾列顯示紅色粗體。
+
+不開檔 —— 這一步只是列清單，開一百份 log 只為了決定清單的顏色，會讓切換
+來源路徑從瞬間變成等好幾秒。真正的判定（`[Test Fail]`）在 `log_info_parse.py`
+那一步，選到那一份時才做。兩者不一致時以後者為準。
 
 `files` 已依自然排序排好（數字段落依數值、不分大小寫），呼叫端不需要再排。
 找到 0 個是 `PASS` 而不是 `FAIL` ——「這個目錄沒有 log」不是錯誤。
@@ -314,7 +321,7 @@ echo '{"request_version":"2.0.0","action":"export_json",
 ## `export_jira_report/` 的兩支入口腳本
 
 把清單上的 log 整理成一段貼得進 Jira 的 HTML，必要時連 log 帶一份 JSON 打成
-一包 `.7z`。報告長什麼樣由**使用者自己的** `function.py` 決定 —— 機制、資料夾
+一包 `.7z`。報告長什麼樣由**使用者自己的** `export_jira_report.py` 決定 —— 機制、資料夾
 結構與怎麼寫一個樣式，見
 [`scripts/log_info/export_jira_report/README.md`](../../scripts/log_info/export_jira_report/README.md)。
 
@@ -365,7 +372,7 @@ log_info.json          與 Export JSON 同形狀（篩選後的那幾份）
 | 勾了 `only_failed`，但一份 `[Test Fail]` 都沒有 | `JIRA_NO_FAILED_LOGS` |
 | 清單上的 log 機種 Version / Minor 不一致 | `JIRA_DEVICE_MISMATCH` |
 | 樣式資料夾不存在 | `JIRA_FUNCTION_NOT_FOUND` |
-| `function.py` 匯入／執行失敗，或回傳的不是非空字串 | `JIRA_FUNCTION_FAILED` |
+| `export_jira_report.py` 匯入／執行失敗，或回傳的不是非空字串 | `JIRA_FUNCTION_FAILED` |
 | 7z 沒設定／不存在／執行失敗，或要打包的 log 不見了 | `JIRA_ARCHIVE_FAILED` |
 
 機種版本不一致為什麼是失敗而不是挑一個：檔名上寫其中一個，拿到這包的人會以為

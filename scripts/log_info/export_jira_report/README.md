@@ -8,7 +8,7 @@ export_jira_report/
 ├── log_info_plan_jira_report.py     入口腳本：算壓縮檔的建議檔名（工具的，使用者不碰）
 ├── log_info_export_jira_report.py   入口腳本：產生報告與壓縮包（工具的，使用者不碰）
 └── function/
-    └── Normal/         {function.py, demo.png}
+    └── Normal/         {export_jira_report.py, demo.png}
 ```
 
 ## Jira Report Function
@@ -22,10 +22,10 @@ export_jira_report/
 
 | 檔案 | 必要 | 做什麼 |
 |---|---|---|
-| `function.py` | 是 | 實作 `build_report(inputs)`，回傳一段非空字串 |
+| `export_jira_report.py` | 是 | 實作 `build_report(inputs)`，回傳一段非空字串 |
 | `demo.png` | 否 | 畫面右欄的示意圖 —— 讓人看圖就選得出要哪一種 |
 
-缺 `function.py` 的資料夾**仍然會列出來**（灰字，Export 停用）：整個跳過的
+缺 `export_jira_report.py` 的資料夾**仍然會列出來**（灰字，Export 停用）：整個跳過的
 話，使用者會以為工具沒看到他的資料夾，而真正的原因他不會想到。
 
 ### `build_report(inputs)`
@@ -77,7 +77,7 @@ commit_url = gitlab.commit(REPO, "0011…-dirty")     # …/-/commit/0011…（-
 拿得到的權杖遲早會被印進某個除錯訊息。
 
 值記得轉義：log 裡的內容是從別人的機器上讀出來的文字，裡面出現 `<` 的那一天，
-整張表會從那一格開始變成一團亂碼。`Normal/function.py` 裡有一個 `_escape()`
+整張表會從那一格開始變成一團亂碼。`Normal/export_jira_report.py` 裡有一個 `_escape()`
 可以抄。
 
 ## Export Argument
@@ -120,5 +120,5 @@ parsed-logs_Summary_Table_EDFM10.3-000057_20260123_1530.7z
 | `JIRA_NO_FAILED_LOGS` | 勾了 `Only failed log`，但一份 Fail 都沒有 |
 | `JIRA_DEVICE_MISMATCH` | 清單上的 log 機種版本不一致 |
 | `JIRA_FUNCTION_NOT_FOUND` | 指定的樣式資料夾不存在 |
-| `JIRA_FUNCTION_FAILED` | 使用者的 `function.py` 匯入失敗、執行失敗、或回傳不對 |
+| `JIRA_FUNCTION_FAILED` | 使用者的 `export_jira_report.py` 匯入失敗、執行失敗、或回傳不對 |
 | `JIRA_ARCHIVE_FAILED` | 7z 沒設定／不存在／執行失敗，或要打包的 log 不見了 |

@@ -7,12 +7,12 @@
     ├── log_info_plan_jira_report.py     入口腳本（工具的，使用者不碰）
     ├── log_info_export_jira_report.py   入口腳本（工具的，使用者不碰）
     └── function/
-        └── Normal/           {function.py, demo.png}
+        └── Normal/           {export_jira_report.py, demo.png}
 
 資料夾名稱就是畫面上顯示的名稱 —— 沒有另一份註冊表要維護。多一份註冊表就
 多一個「資料夾加了但沒出現」的失敗方式，而那種失敗沒有任何錯誤訊息。
 
-`function.py` 只需要實作一個函式：
+`export_jira_report.py` 只需要實作一個函式：
 
     def build_report(inputs):
         return "<table>…</table>"
@@ -57,7 +57,7 @@ __all__ = ["FUNCTION_DIR_NAME", "DEMO_IMAGE_NAME", "FUNCTION_SCRIPT_NAME",
            "services_from_config", "CONFIG_KEYS"]
 
 FUNCTION_DIR_NAME    = "function"
-FUNCTION_SCRIPT_NAME = "function.py"
+FUNCTION_SCRIPT_NAME = "export_jira_report.py"
 DEMO_IMAGE_NAME      = "demo.png"
 ENTRY_POINT          = "build_report"
 
@@ -67,7 +67,7 @@ ARCHIVE_JSON_NAME = "log_info.json"
 
 
 class FunctionError(Exception):
-    """使用者的 function.py 有問題：找不到、匯不進來、執行失敗、回傳不對。
+    """使用者的 export_jira_report.py 有問題：找不到、匯不進來、執行失敗、回傳不對。
 
     這一類錯誤一律指名是哪一個 function 出的問題（訊息裡帶資料夾名稱）——
     使用者手上同時有好幾個樣式，只說「執行失敗」他得自己一個一個試。
@@ -186,13 +186,13 @@ def services_from_config(config):
 
 
 # ---------------------------------------------------------------------------
-# function.py
+# export_jira_report.py
 # ---------------------------------------------------------------------------
 
 def run_function(function_dir, inputs):
-    """載入 `function_dir/function.py` 並呼叫 `build_report(inputs)`。
+    """載入 `function_dir/export_jira_report.py` 並呼叫 `build_report(inputs)`。
 
-    每次都重新載入，不留快取：使用者在工具開著的時候改 function.py 是常態，
+    每次都重新載入，不留快取：使用者在工具開著的時候改 export_jira_report.py 是常態，
     而快取會讓他以為自己的修改沒有效果。
     """
     name   = os.path.basename(os.path.normpath(function_dir))
@@ -202,7 +202,7 @@ def run_function(function_dir, inputs):
         raise FunctionError("Jira Report Function「%s」缺少 %s"
                             % (name, FUNCTION_SCRIPT_NAME))
 
-    # 模組名稱帶上資料夾名稱，否則兩個 function.py 會在 sys.modules 裡撞名，
+    # 模組名稱帶上資料夾名稱，否則兩個 export_jira_report.py 會在 sys.modules 裡撞名，
     # 第二次載入的其實是第一次那一份。
     module_name = "jira_report_function_%s" % re.sub(r"\W", "_", name)
 

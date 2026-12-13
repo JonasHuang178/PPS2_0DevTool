@@ -121,6 +121,12 @@ private:
     {
         QString name;
         QString path;
+
+        // 這一輪失敗了（由腳本依檔名判定）。清單上那一列會是紅色粗體 ——
+        // 使用者打開這個分頁最常見的目的就是「哪幾份掛了」。
+        bool failed;
+
+        FileEntry() : failed(false) {}
     };
 
     // 解析選到的那一份 log。路徑為空時只清空欄位，不呼叫腳本。

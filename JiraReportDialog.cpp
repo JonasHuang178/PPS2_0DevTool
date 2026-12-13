@@ -45,7 +45,7 @@ const char *kExportScript =
         "scripts/log_info/export_jira_report/log_info_export_jira_report.py";
 
 // 一個樣式資料夾必須有的那一支。
-const char *kFunctionScript = "function.py";
+const char *kFunctionScript = "export_jira_report.py";
 const char *kDemoImage      = "demo.png";
 
 // 設定檔裡 7z 執行檔路徑的鍵名。
@@ -54,7 +54,7 @@ const char *kSevenZipKey = "SevenZip_Exe_Path";
 // 清單項目上存放樣式資料夾完整路徑的角色。
 const int kDirRole = Qt::UserRole + 1;
 
-// 那個資料夾裡有沒有 function.py。沒有的項目仍然列出來（使用者才知道工具
+// 那個資料夾裡有沒有 export_jira_report.py。沒有的項目仍然列出來（使用者才知道工具
 // 看得到它），但不能匯出。
 const int kUsableRole = Qt::UserRole + 2;
 
@@ -164,7 +164,7 @@ void JiraReportDialog::loadFunctions()
             item->setToolTip(functionDir);
         } else {
             // 列出來但標明不能用。整個跳過的話，使用者會以為工具沒看到他的
-            // 資料夾，而真正的原因（少了 function.py）他不會想到。
+            // 資料夾，而真正的原因（少了 export_jira_report.py）他不會想到。
             item->setToolTip(QString("%1\n缺少 %2，無法匯出")
                              .arg(functionDir, QString(kFunctionScript)));
             item->setForeground(Qt::gray);
