@@ -52,9 +52,8 @@ def main():
             script_io.cfg("Jira_Access_Token", help="Jira 存取權杖"),
             script_io.cfg("Jira_Verify_SSL",
                           help="Jira 連線是否驗證憑證，預設驗證"),
+            # 專案路徑不在這裡 —— 那是樣式自己的事，寫在樣式最上面。
             script_io.cfg("Gitlab_Server_URL", help="GitLab 伺服器位址"),
-            script_io.cfg("Gitlab_Pattern_Repo_Path",
-                          help="pattern 原始碼的 GitLab 專案路徑，例如 group/repo"),
         ],
         params=[
             script_io.arg("function_dir", required=True,

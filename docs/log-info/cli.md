@@ -91,20 +91,9 @@ scripts/log_info/log_info_parse.py
 cd scripts
 
 echo '{"request_version":"2.0.0","action":"parse_log","source_path":"",
-       "config":{},"params":{"log_path":"log_info/samples/sample_pass.log"}}' \
+       "config":{},"params":{"log_path":"/path/to/run.log"}}' \
   | python log_info/log_info_parse.py --request-stdin
 ```
-
-`log_info/samples/` 底下有六份寫死內容的測試用 log，各自蓋一種情境：
-
-| sample | 涵蓋的情境 |
-|---|---|
-| `sample_pass.log` | 五段完整、四個小區域都在、每一階段都 Pass |
-| `sample_fail.log` | main 判定 Fail，git SHA 帶 `-dirty` |
-| `sample_pre_fail.log` | pre 判定 Fail，**沒有 main 這一段**（`skipped_sections`） |
-| `sample_post_fail.log` | `create_server_result` 判定 Fail → `post.verdict` 是 `FAIL` |
-| `sample_partial.log` | 區段之間有空隙（`gaps`）、`create_server_result` 整段沒跑 |
-| `sample_truncated.log` | 在 main 中途結束（`truncated_at`） |
 
 ### 回應
 
@@ -112,7 +101,7 @@ echo '{"request_version":"2.0.0","action":"parse_log","source_path":"",
 {
   "result": "PASS",
   "message": "找到 20 個欄位；Test Fail，執行 00:01:45",
-  "detail": "log：…/sample_pass.log",
+  "detail": "log：…/run.log",
   "data": {
     "schema_version": 3,
     "found": 19,
@@ -189,7 +178,7 @@ Python 呼叫端都可以直接用，不必開子行程：
 ```python
 from script_utils import pps_log_utils
 
-info, found = pps_log_utils.parse_file("…/sample_pass.log")
+info, found = pps_log_utils.parse_file("…/run.log")
 print(info["device"]["name"])
 
 # 已經有內容在手上（例如從 artifact 下載下來的）就不必先落地成檔案
@@ -251,10 +240,10 @@ scripts/log_info/log_info_export.py
 cd scripts
 
 echo '{"request_version":"2.0.0","action":"export_json",
-       "source_path":"log_info/samples","config":{},
+       "source_path":"/path/to/logs","config":{},
        "params":{"out_path":"/tmp/out.json",
-                 "log_paths":["log_info/samples/sample_pass.log",
-                              "log_info/samples/sample_fail.log"]}}' \
+                 "log_paths":["/path/to/logs/run1.log",
+                              "/path/to/logs/run2.log"]}}' \
   | python log_info/log_info_export.py --request-stdin
 ```
 
@@ -350,9 +339,9 @@ scripts/log_info/export_jira_report/log_info_export_jira_report.py
 cd scripts
 
 echo '{"request_version":"2.0.0","action":"export_jira_report",
-       "source_path":"log_info/samples","config":{},
-       "params":{"function_dir":"log_info/export_jira_report/function/Summary Table",
-                 "log_paths":["log_info/samples/sample_fail.log"],
+       "source_path":"/path/to/logs","config":{},
+       "params":{"function_dir":"log_info/export_jira_report/function/Normal",
+                 "log_paths":["/path/to/logs/run1.log"],
                  "only_failed":false,"archive_path":""}}' \
   | python log_info/export_jira_report/log_info_export_jira_report.py --request-stdin
 ```
@@ -398,7 +387,7 @@ python3 tools/pps_log.py <log> --json       # 完整的 JSON
 ```
 
 ```
-scripts/log_info/samples/sample_post_fail.log  46 行
+run_post_fail.log  46 行
 
   section     present    lines               行數   entry     判定
   --------------------------------------------------------------
@@ -419,7 +408,7 @@ scripts/log_info/samples/sample_post_fail.log  46 行
 pre 判定 FAIL 的 log 少了 `main` 整段，但檔案是完整的：
 
 ```
-scripts/log_info/samples/sample_pre_fail.log  42 行
+run_pre_fail.log  42 行
 
   section     present    lines               行數   entry     判定
   --------------------------------------------------------------
@@ -441,7 +430,7 @@ scripts/log_info/samples/sample_pre_fail.log  42 行
 檔案在中途斷掉又是另一回事：
 
 ```
-scripts/log_info/samples/sample_truncated.log  24 行
+run_truncated.log  24 行
 
   section     present    lines               行數   entry     判定
   --------------------------------------------------------------
@@ -458,6 +447,8 @@ scripts/log_info/samples/sample_truncated.log  24 行
 
 拿到一份新的 log、或懷疑邊界切錯時，第一件事就是跑這支看行號對不對；
 `--lines` 會把每一段的頭尾印出來，結束標記就落在每段的最後一行。
+
+> 下面那幾段輸出是實際跑出來的樣子，用的 log 不在版控裡（檔名只是示意）。
 
 這支住在 `tools/` 而不是 `scripts/`，因為兩條硬性規則：共用模組不准印
 stdout（AUTHORING 3.8），入口腳本不准有自訂的命令列參數（禁止清單）——

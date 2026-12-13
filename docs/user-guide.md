@@ -135,7 +135,7 @@ GitLab MR 時查一次（會出現處理中對話框，可取消）；查不到�
 - **自己寫過 device 的人要改一行**：擴充腳本收到的 `inputs["debug_write"]` 改名為
   `inputs["log_write"]`，參數 `debug_dir` 改名為 `log_dir`。
 
-### Log Info 的 `SevenZip_Exe_Path`
+### Log Info 的設定鍵
 
 Export Jira Report 的 `Save as .7z` 需要一個 7z 執行檔：
 
@@ -143,21 +143,17 @@ Export Jira Report 的 `Save as .7z` 需要一個 7z 執行檔：
 "Log Info": {
   "Visible": "true",
   "Program": "python",
-  "SevenZip_Exe_Path": "C:\\Program Files\\7-Zip\\7z.exe",
-  "Gitlab_Pattern_Repo_Path": "Jonas_Huang/pps2-pattern"
+  "SevenZip_Exe_Path": "C:\\Program Files\\7-Zip\\7z.exe"
 }
 ```
 
-兩個都**選填**：
+**選填** —— 沒設定（或檔案不在）時 `Save as .7z` 會停用，原因寫在它的 tooltip 上，
+功能其餘部分照常。在設定檔裡而不是參數，是因為每台機器裝在哪裡不一樣。
 
-- `SevenZip_Exe_Path` 沒設定（或檔案不在）時 `Save as .7z` 會停用，原因寫在它的
-  tooltip 上，功能其餘部分照常。在設定檔裡而不是參數，是因為每台機器裝在哪裡不一樣。
-- `Gitlab_Pattern_Repo_Path` 是 pattern 原始碼的 GitLab 專案路徑（`群組/專案`），
-  報告裡的 branch 與 SHA 超連結靠它加上 `Service.Gitlab_Server_URL` 組出來。沒設定
-  就只是沒有那兩個連結。
-
-報告裡連到 Jira 的那些連結用的是 `Service.Jira_Server_URL` 與
-`Service.Jira_Access_Token`（`Jira_Verify_SSL` 選填，預設驗證憑證）。
+Export Jira Report 的報告裡那些超連結用的是 `Service` 底下的
+`Jira_Server_URL` / `Jira_Access_Token`（`Jira_Verify_SSL` 選填，預設驗證憑證）
+與 `Gitlab_Server_URL`。**GitLab 的專案路徑不在設定檔裡**，在報告樣式自己的
+`function.py` 最上面（`GITLAB_REPO_PATH`）—— 一個樣式連到哪個專案是那個樣式的事。
 
 ### 命名風格
 

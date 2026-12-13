@@ -8,12 +8,13 @@ export_jira_report/
 ├── log_info_plan_jira_report.py     入口腳本：算壓縮檔的建議檔名（工具的，使用者不碰）
 ├── log_info_export_jira_report.py   入口腳本：產生報告與壓縮包（工具的，使用者不碰）
 └── function/
-    ├── _template/      複製這一份開始寫自己的（底線開頭 = 不出現在清單上）
-    ├── Fail Detail/    {function.py, demo.png}
-    └── Summary Table/  {function.py, demo.png}
+    └── Normal/         {function.py, demo.png}
 ```
 
 ## Jira Report Function
+
+要做一個新的樣式，**複製 `Normal/` 改**；不想讓它出現在清單上的話，資料夾
+名稱前面加底線。
 
 **一個資料夾就是一個報告樣式**，資料夾名稱就是畫面左欄顯示的名稱。沒有註冊
 表要維護 —— 多一份註冊表就多一個「資料夾加了但沒出現」的失敗方式，而那種
@@ -58,14 +59,15 @@ def build_report(inputs):
 issues = jira.search('Summary ~ "PPS2_E27T_RDT"', fields="summary,created")
 url    = jira.browse(issues[0]["key"])       # https://jira…/browse/PROJ-123
 
-branch_url = gitlab.tree("release/2.0")      # …/-/tree/release/2.0
-commit_url = gitlab.commit("0011…-dirty")    # …/-/commit/0011…（-dirty 去掉）
+REPO = "group/project"                              # 寫在樣式最上面
+branch_url = gitlab.tree(REPO, "release/2.0")       # …/-/tree/release/2.0
+commit_url = gitlab.commit(REPO, "0011…-dirty")     # …/-/commit/0011…（-dirty 去掉）
 ```
 
 | | 需要的設定鍵 | 沒設定時 |
 |---|---|---|
 | `jira` | `Jira_Server_URL` + `Jira_Access_Token`（`Jira_Verify_SSL` 選填，預設驗證） | `search()` 回空清單、`browse()` 回空字串 |
-| `gitlab` | `Gitlab_Server_URL` + `Gitlab_Pattern_Repo_Path` | 兩個方法都回空字串 |
+| `gitlab` | `Gitlab_Server_URL`（**專案路徑由樣式自己給**，不在設定檔裡） | 兩個方法都回空字串 |
 
 兩者都有 `.configured` 可以先問。**沒設定不是錯誤** —— 連結是報告的加分項，
 沒有連 Jira 的部署照樣該產得出報告，所以回空值而不是拋例外。真正呼叫失敗
@@ -75,7 +77,8 @@ commit_url = gitlab.commit("0011…-dirty")    # …/-/commit/0011…（-dirty �
 拿得到的權杖遲早會被印進某個除錯訊息。
 
 值記得轉義：log 裡的內容是從別人的機器上讀出來的文字，裡面出現 `<` 的那一天，
-整張表會從那一格開始變成一團亂碼。兩個內建樣式都有一個 `_escape()` 可以抄。
+整張表會從那一格開始變成一團亂碼。`Normal/function.py` 裡有一個 `_escape()`
+可以抄。
 
 ## Export Argument
 

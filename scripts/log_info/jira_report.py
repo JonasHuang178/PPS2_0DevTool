@@ -7,9 +7,7 @@
     ├── log_info_plan_jira_report.py     入口腳本（工具的，使用者不碰）
     ├── log_info_export_jira_report.py   入口腳本（工具的，使用者不碰）
     └── function/
-        ├── _template/        複製這一份開始寫自己的
-        ├── Summary Table/    {function.py, demo.png}
-        └── Fail Detail/      {function.py, demo.png}
+        └── Normal/           {function.py, demo.png}
 
 資料夾名稱就是畫面上顯示的名稱 —— 沒有另一份註冊表要維護。多一份註冊表就
 多一個「資料夾加了但沒出現」的失敗方式，而那種失敗沒有任何錯誤訊息。
@@ -87,7 +85,7 @@ class ArchiveError(Exception):
 # 入口腳本要宣告的設定鍵。擺在這裡而不是寫在入口腳本裡：服務是這一支在建的，
 # 「要哪些鍵」跟著建的人走，否則加一個鍵得記得改兩個地方。
 CONFIG_KEYS = ("Jira_Server_URL", "Jira_Access_Token", "Jira_Verify_SSL",
-               "Gitlab_Server_URL", "Gitlab_Pattern_Repo_Path")
+               "Gitlab_Server_URL")
 
 
 def _truthy(value):
@@ -135,27 +133,32 @@ class JiraService(object):
 
 
 class GitLabService(object):
-    """組 GitLab 連結用。只組網址，不打 API —— 連結不需要認證。"""
+    """組 GitLab 連結用。只組網址，不打 API —— 連結不需要認證。
 
-    def __init__(self, server_url, repo_path):
+    **專案路徑由樣式自己給**（`群組/專案`），不在設定檔裡：一個樣式連到哪個
+    專案是那個樣式的事，而設定檔是部署共用的。寫在樣式最上面，想換的人改一行
+    就好，不必動到全工具的設定。
+    """
+
+    def __init__(self, server_url):
         self._server_url = (server_url or "").rstrip("/")
-        self._repo_path = (repo_path or "").strip("/")
 
     @property
     def configured(self):
-        return bool(self._server_url and self._repo_path)
+        """伺服器位址有沒有設定。專案路徑是呼叫時才給的，不算在這裡。"""
+        return bool(self._server_url)
 
-    def _url(self, kind, value):
-        if not self.configured or not value:
+    def _url(self, repo_path, kind, value):
+        repo_path = (repo_path or "").strip("/")
+        if not self._server_url or not repo_path or not value:
             return ""
-        return "%s/%s/-/%s/%s" % (self._server_url, self._repo_path, kind,
-                                  value)
+        return "%s/%s/-/%s/%s" % (self._server_url, repo_path, kind, value)
 
-    def tree(self, branch):
+    def tree(self, repo_path, branch):
         """分支的頁面。branch 裡的斜線原樣保留 —— GitLab 的網址就是那樣寫的。"""
-        return self._url("tree", branch)
+        return self._url(repo_path, "tree", branch)
 
-    def commit(self, sha):
+    def commit(self, repo_path, sha):
         """commit 的頁面。
 
         `-dirty` 去掉：那是「建置時有未提交的改動」的標記，不是 commit 的一
@@ -164,7 +167,7 @@ class GitLabService(object):
         sha = (sha or "").strip()
         if sha.endswith("-dirty"):
             sha = sha[:-len("-dirty")]
-        return self._url("commit", sha)
+        return self._url(repo_path, "commit", sha)
 
 
 def services_from_config(config):
@@ -174,8 +177,7 @@ def services_from_config(config):
                        # 沒設定就驗證。內部 CA 的正解是給 CA 路徑，不是關掉驗證，
                        # 所以預設不是「關」。
                        _truthy(config.get("Jira_Verify_SSL", "true")))
-    gitlab = GitLabService(config.get("Gitlab_Server_URL", ""),
-                           config.get("Gitlab_Pattern_Repo_Path", ""))
+    gitlab = GitLabService(config.get("Gitlab_Server_URL", ""))
 
     logger.info("Jira %s；GitLab %s",
                 "已設定" if jira.configured else "未設定",

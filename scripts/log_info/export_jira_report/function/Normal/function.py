@@ -23,10 +23,13 @@ category 不列入比對：那正是用來分頁的欄位，各份不同才有�
 
 | 欄位 | 連到哪裡 | 來源 |
 |---|---|---|
-| Tool branch | GitLab 的分支頁面 | 設定檔的 `Gitlab_Server_URL` + `Gitlab_Pattern_Repo_Path` |
+| Tool branch | GitLab 的分支頁面 | 設定檔的 `Gitlab_Server_URL` + 下面的 `GITLAB_REPO_PATH` |
 | Tool SHA | GitLab 的 commit 頁面 | 同上（`-dirty` 會去掉） |
 | Pattern | Jira 上那個 pattern 的 Test Case | 下面的 `TEST_CASE_JQL` |
 | Version | Jira 上那一版的單 | 下面的 `VERSION_JQL` 加上標題比對 |
+
+GitLab 的連結還需要**專案路徑**，在最上面的 `GITLAB_REPO_PATH`，留空就不產生
+那兩個連結。
 
 **查不到就不放連結，欄位照樣顯示文字**：Jira 上沒有那張單是正常的結果，不是
 錯誤。設定檔沒設 Jira / GitLab 時也一樣 —— 報告本身不依賴它們。
@@ -37,6 +40,17 @@ category 不列入比對：那正是用來分頁的欄位，各份不同才有�
 import collections
 import datetime
 import re
+
+# --- 要連到哪個 GitLab 專案 ------------------------------------------------
+#
+# pattern 原始碼的專案路徑，也就是 GitLab 網址 `https://<伺服器>/` 後面那一段
+# （`群組/專案`）。**留空就不產生 Tool branch / Tool SHA 的超連結**，欄位照樣
+# 顯示文字。
+#
+# 放在樣式裡而不是設定檔：一個樣式連到哪個專案是那個樣式的事，而設定檔是整個
+# 部署共用的。想換的人改這一行就好。
+GITLAB_REPO_PATH = "Jonas_Huang/pps2-pattern"
+
 
 # --- Total Info ------------------------------------------------------------
 
@@ -90,11 +104,13 @@ VERSION_JQL = 'Summary ~ "{name}"'
 
 # Version 的標題要長成這樣（`*` 代表前面可以是任意字串，後面必須完全相符）：
 #
-#     <任意字串><Pattern Name> v<版本號>
+#     <任意字串><Pattern Name> <版本號>
+#
+# 版本號原樣用 —— log 裡就是 `v1.4.2`，自己再補一個 v 會變成 `vv1.4.2`。
 #
 # 「完全相符」是刻意的 —— `~` 是模糊比對，Jira 會把 `PPS2_E27T_RDT v1.4.2`
 # 與 `PPS2_E27T_RDT v1.4.20` 一起撈回來，連錯版本比沒有連結更糟。
-VERSION_SUMMARY_FORMAT = "{name} v{number}"
+VERSION_SUMMARY_FORMAT = "{name} {version}"
 
 # 查回來要哪些欄位。created 用來在多筆之中挑最新的那一筆。
 JIRA_FIELDS = "summary,created"
@@ -190,8 +206,10 @@ def _total_info(branch, sha, fw_version, total_seconds, gitlab):
     today = datetime.datetime.now().strftime("%Y%m%d")
 
     rows = [
-        ("Tool branch", _link(branch, gitlab.tree(branch) if gitlab else "")),
-        ("Tool SHA", _link(sha, gitlab.commit(sha) if gitlab else "")),
+        ("Tool branch",
+         _link(branch, gitlab.tree(GITLAB_REPO_PATH, branch) if gitlab else "")),
+        ("Tool SHA",
+         _link(sha, gitlab.commit(GITLAB_REPO_PATH, sha) if gitlab else "")),
         ("FW Package Version", _escape(fw_version)),
         ("Total Execution Time", _escape(_spell_duration(total_seconds))),
     ]
@@ -377,8 +395,7 @@ class _JiraLinks(object):
         if key in self._version:
             return self._version[key]
 
-        number = version[1:] if version[:1] in ("v", "V") else version
-        wanted = VERSION_SUMMARY_FORMAT.format(name=name, number=number)
+        wanted = VERSION_SUMMARY_FORMAT.format(name=name, version=version)
 
         issues = self._jira.search(VERSION_JQL.format(name=_jql(name)),
                                    fields=JIRA_FIELDS)

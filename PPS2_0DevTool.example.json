@@ -25,8 +25,7 @@
       "Log Info": {
         "Visible": "true",
         "Program": "python",
-        "SevenZip_Exe_Path": "",
-        "Gitlab_Pattern_Repo_Path": ""
+        "SevenZip_Exe_Path": ""
       },
       "Single Building": {
         "Visible": "true",

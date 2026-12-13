@@ -11,25 +11,11 @@
 | `export_document.py` | 匯出文件的形狀（`build_document()`、篩選、機種識別）—— 三支匯出腳本共用 |
 | `jira_report.py` | Jira Report Function 的載入與執行、`.7z` 打包 |
 | `export_jira_report/` | Jira 報告：兩支入口腳本與使用者的報告樣式（見[該目錄的 README](export_jira_report/README.md)） |
-| `samples/` | 寫死內容的測試用 log（六份，見下表） |
 
 **log 的版面與解析不在這個目錄裡**，在
 [`script_utils/pps_log_utils.py`](../script_utils/pps_log_utils.py)：
 「讀 PPS log」是一種技術能力，不是這個分頁的私有邏輯，CI 與別的腳本都會
 想要同一個東西。這個目錄裡的入口腳本只是把它接到請求／回應上。
-
-`samples/` 四份都照真實規格寫，各自蓋一種情況：
-
-| 檔案 | 蓋到的情況 |
-|---|---|
-| `sample_pass.log` | 五段完整、四個小區域都在、每一階段都 Pass |
-| `sample_fail.log` | 同上但 main 判定 Fail，git SHA 帶 `-dirty` |
-| `sample_truncated.log` | 在 main 中途結束 —— 驗證不完整的 log 不會讓解析爆掉 |
-| `sample_partial.log` | **區段之間有空隙**（進 `gaps`）、**Create Server Result 整段沒跑**（`present` 為 false）、`exit_test` 判定 Fail |
-| `sample_pre_fail.log` | **pre 判定 Fail，所以沒有 main 這一段**（`skipped_sections: ["main"]`）—— 檔案是完整的，驗證「少一段」不會被報成中斷 |
-| `sample_post_fail.log` | pre / main 都 Pass，但 `create_server_result` 判定 Fail → `post.verdict` 是 `FAIL`；版本字串的 category 帶 `.so`（`Binary(E24T.so)`），驗證那個結尾會被去掉 |
-
-後兩份是刻意的壞資料：每次跑都會驗到「缺東西」那條路，不是只在手動測試裡成立。
 
 這個功能**沒有報告可以承載版號**，所以名稱與版號記在每支入口腳本開頭的診斷輸出裡
 （console 第一行）。
@@ -65,4 +51,5 @@
 | `v3.5.0` | 2026-12-13 | 來源清單改成**遞迴**掃描，顯示名稱改成相對於來源路徑的路徑；Export Jira Report 鈕開啟對話框（目前只有版面） |
 | `v3.6.0` | 2026-12-13 | Export Jira Report 實作完成：**Jira Report Function** 機制（`export_jira_report/function/<名稱>/`）、`.7z` 打包（`SevenZip_Exe_Path`）、`Only failed log` 篩選、機種版本一致性檢查；結果視窗沿用共用的那一個（不給 `Open log folder`，多一顆停用中的 `Update to Jira`）。匯出文件的組裝抽到 `export_document.py` 給三支腳本共用 |
 | `v3.7.0` | 2026-12-13 | 新增 Jira Report Function「Normal」（Total Info + 依 category 分頁的明細表）；category 結尾的 `.so` 去掉（`SCHEMA_VERSION` 18） |
-| `v3.8.0` | 2026-12-13 | Jira Report Function 多兩個輸入：`inputs["jira"]`（查 Jira，樣式只出 JQL）與 `inputs["gitlab"]`（組連結）。Normal 的 branch / SHA 連到 GitLab，Pattern / Version 連到 Jira；列依 Pattern 名稱排序。新增設定鍵 `Gitlab_Pattern_Repo_Path` 與 `Jira_Verify_SSL` |
+| `v3.8.0` | 2026-12-13 | Jira Report Function 多兩個輸入：`inputs["jira"]`（查 Jira，樣式只出 JQL）與 `inputs["gitlab"]`（組連結）。Normal 的 branch / SHA 連到 GitLab，Pattern / Version 連到 Jira；列依 Pattern 名稱排序。新增設定鍵 `Jira_Verify_SSL`；GitLab 專案路徑寫在樣式最上面的 `GITLAB_REPO_PATH`，不在設定檔 |
+| `v3.9.0` | 2026-12-13 | 只留 Normal 一個報告樣式，`_template` / `Summary Table` / `Fail Detail` 與 `samples/` 全部移除 |

@@ -135,17 +135,12 @@ PPS2_0DevTool/
 │   │   ├── log_info_export.py                   清單上的 log 全部匯出成一份 JSON
 │   │   ├── export_document.py                   匯出文件的形狀（三支匯出腳本共用）
 │   │   ├── jira_report.py                       報告樣式的載入與執行、.7z 打包
-│   │   ├── export_jira_report/                  Jira 報告
-│   │   │   ├── README.md                        怎麼寫一個報告樣式
-│   │   │   ├── log_info_plan_jira_report.py     算壓縮檔的建議檔名
-│   │   │   ├── log_info_export_jira_report.py   產生報告與壓縮包
-│   │   │   └── function/                        **使用者自己的**報告樣式
-│   │   │       ├── _template/                   {function.py, demo.png}
-│   │   │       ├── Fail Detail/
-│   │   │       └── Summary Table/
-│   │   └── samples/          寫死內容的測試用 log（**暫定版面**）
-│   │       ├── sample_pass.log
-│   │       └── sample_fail.log
+│   │   └── export_jira_report/                  Jira 報告
+│   │       ├── README.md                        怎麼寫一個報告樣式
+│   │       ├── log_info_plan_jira_report.py     算壓縮檔的建議檔名
+│   │       ├── log_info_export_jira_report.py   產生報告與壓縮包
+│   │       └── function/                        **使用者自己的**報告樣式
+│   │           └── Normal/                      {function.py, demo.png}
 │   │
 │   ├── single_building/
 │   │   ├── __init__.py       功能專屬：設定檔名、挑選的副檔名
