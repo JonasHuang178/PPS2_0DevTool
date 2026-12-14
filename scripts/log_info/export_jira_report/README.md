@@ -8,7 +8,8 @@ export_jira_report/
 ├── log_info_plan_jira_report.py     入口腳本：算壓縮檔的建議檔名（工具的，使用者不碰）
 ├── log_info_export_jira_report.py   入口腳本：產生報告與壓縮包（工具的，使用者不碰）
 └── function/
-    └── Normal/         {export_jira_report.py, demo.png}
+    ├── Normal/         {export_jira_report.py, demo.png}
+    └── Validation/     {export_jira_report.py, demo.png}
 ```
 
 ## Jira Report Function

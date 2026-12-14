@@ -62,3 +62,4 @@
 | `v3.15.0` | 2026-12-13 | 那一格只剩標籤與輸入（說明拿掉，`input.txt` 現在只有一行）；預設值改由工具讀樣式的 `ARGUMENT_DEFAULT` 直接填進去 |
 | `v3.16.0` | 2026-12-13 | `input.txt` 併回樣式：那一格固定叫 `Gitlab Repo Path` 且一直在，預設值讀樣式的 `GITLAB_REPO_PATH`（原 `ARGUMENT_DEFAULT`），參數改名 `argument` → `gitlab_repo_path` |
 | `v3.17.0` | 2026-12-13 | Normal 的 Total Info 改成表驅動：列由最上面的 `TOTAL_ROWS`（顯示名稱 + 取值名字）決定，取值函式登記在 `TOTAL_VALUES`，與 Tab Info 的 `COLUMNS` 同一種寫法 |
+| `v3.18.0` | 2026-12-14 | 新增報告樣式 **Validation**（由 Normal 複製）：Total Info 六列（多 CFW Version / MST Version / Total Passed，沒有 FW Package Version），明細表七欄（Result 換成 CFW / MST）。那五個的值還沒決定，先回空字串。`COLUMNS` 在這個樣式裡多一個「取值的名字」，取值函式登記在 `COLUMN_VALUES` |
