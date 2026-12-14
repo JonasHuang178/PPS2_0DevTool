@@ -69,3 +69,4 @@
 | `v3.21.0` | 2026-12-14 | 樣式多一個輸入 `inputs["only_failed"]`（畫面上 `Only failed log` 有沒有勾）。Validation 勾了的話 Total Passed 後面接一段 `(only failed log)` —— 那時候的通過率只是手上這幾份的 |
 | `v3.22.0` | 2026-12-14 | 新增報告樣式 **Normal_FW_Compare**（同一隻 pattern 跑很多個 FW 版本）：不檢查 Device Version / Minor，改成只檢查 branch / SHA；依 pattern 名稱分頁，每一列是一個 FW 版本，Total Info 多 Pattern / FW Package Version（幾版 + 是哪幾版）/ Total Passed |
 | `v3.23.0` | 2026-12-14 | 新增報告樣式 **Validation_FW_Compare**（Validation 的欄位 + FW Compare 的前提）；`Normal FW Compare` 更名 `Normal_FW_Compare` |
+| `v3.23.1` | 2026-12-14 | Validation 的 MST Version 出現好幾個不再報錯，改成全部列出來（`2（a、b）`），與 Validation_FW_Compare 一致 |

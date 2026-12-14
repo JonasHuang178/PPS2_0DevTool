@@ -13,7 +13,8 @@ Total Passed；明細表把 Result 換成 **CFW** 與 **MST** 兩欄。
 
 MST Version 從 log 的 main 區段裡那一行取（見 MST_VERSION_RE），所以這個
 樣式會把 log 再解析一次 —— 匯出文件裡只有解析好的欄位，沒有原文，而那一行
-目前不是 parser 認得的欄位。
+目前不是 parser 認得的欄位。一批 log 裡出現好幾個 MST 版本不是錯誤，那一列
+會把它們全部列出來。
 
 CFW / MST 那兩欄與 Total Passed 都從 main 區段的兩行推出來（見 MODE_GROUPS
 上面那一段）：`Pattern support mode:` 決定哪一欄有東西（沒有的那一欄反灰），
@@ -133,6 +134,10 @@ NOT_SUPPORTED_BG = "#d5d8dc"
 # 分母是「support mode 有這一組」的列數，分子是那之中寫著 PASS 的。空白的
 # （支援、但沒跑到，看不出是 PASS 還 FAIL）算分母不算分子 —— 算進分子等於
 # 把沒跑到的當成通過。
+# MST 版本有好幾個的時候的寫法：`2（MST_2.14.0、MST_2.15.0）`。
+NAME_JOIN       = "、"
+VERSIONS_FORMAT = "{count}（{versions}）"
+
 TOTAL_PASSED_FORMAT = "[CFW]：{cfw}, [MST]：{mst}"
 TOTAL_PASSED_ITEM   = "{passed}/{total}({rate}%)"
 
@@ -410,30 +415,26 @@ def _total_cfw_version(info):
 
 
 def _total_mst_version(info):
-    """每一份 log 的 MST 版本應該相同，取那一個；都沒有的話是 Not found。
+    """MST 版本。只有一個就是那一個，一個都沒有是 Not found。
 
-    不一致就拋例外，和 branch / SHA 同一條規則 —— 這一列只寫得下一個值，
-    挑其中一個等於對讀報告的人說謊。
+    **有好幾個不是錯誤**，全部列出來：一批 log 裡混著不同的 MST 版本是會
+    發生的事，而為了這件事讓整份報告產不出來，使用者只會被擋住。
 
-    「有些 log 找得到、有些找不到」不算不一致：找不到的那幾份只是沒印那一
-    行，而不是印了不一樣的版本。真的全部都沒有才是 Not found。
+    「有些 log 找得到、有些找不到」也不影響：找不到的那幾份只是沒印那一行。
     """
-    found = collections.OrderedDict()
-    for entry in info["logs"]:
-        version = info["facts"][entry["file"]["path"]]["mst_version"]
-        if version:
-            found.setdefault(version, []).append(entry["file"]["path"])
-
-    if not found:
+    versions = _unique(info["facts"][entry["file"]["path"]]["mst_version"]
+                       for entry in info["logs"])
+    if not versions:
         return _escape(MST_NOT_FOUND)
+    if len(versions) == 1:
+        return _escape(versions[0])
+    return _escape(VERSIONS_FORMAT.format(
+        count=len(versions), versions=NAME_JOIN.join(versions)))
 
-    if len(found) > 1:
-        raise ValueError(
-            "每一份 log 的 MST version 應該相同，但出現了不同的值：%s"
-            % "；".join("%s（%s）" % (version, "、".join(paths))
-                        for version, paths in found.items()))
 
-    return _escape(next(iter(found)))
+def _unique(values):
+    """去掉空值與重複，照自然順序排。"""
+    return sorted(set(value for value in values if value), key=_natural_key)
 
 
 def _total_passed(info):
