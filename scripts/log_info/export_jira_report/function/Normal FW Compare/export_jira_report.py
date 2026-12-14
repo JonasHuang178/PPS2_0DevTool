@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Jira Report Function：FW Compare。
+"""Jira Report Function：Normal FW Compare。
 
 **同一隻 pattern 跑過很多個 FW 版本**時用的那一份。Normal 的前提剛好相反
 （同一個 FW、很多隻 pattern），所以兩邊的「一樣」與「不一樣」整個對調：
 
-                    Normal              FW Compare
+                    Normal              Normal FW Compare
     必須一樣        FW 版本             pattern 的 binary（branch / SHA）
     各份不同        pattern             FW 版本
     分頁依據        category            pattern 名稱
