@@ -315,6 +315,18 @@ SECTION_CASES = "案例清單"
 # 只是沒有。一條路徑上有好幾頁都寫了的話，**深的那一頁贏**（和規則同一個道理）。
 SECTION_NOTE = "測項說明"
 
+# 測項說明裡的超連結寫成什麼樣子。
+#
+# note.txt 是貼進 Jira 的 comment 的，而 Jira 的連結寫法是 [顯示文字|網址]，
+# 所以在這裡就換成那個形狀 —— JSON 裡存的已經是最終要貼出去的字。
+#
+# 為什麼不留到 format_report_note 再換：網址**只有解析 storage 的這一刻存在**。
+# 要把它帶到後面，note 就得從一個字串改成「文字 + 連結清單」，而那會一路動到
+# JSON 的形狀、analyze_log 的讀取、報告與終端機摘要四個地方。
+#
+# 設成 "" 就不換，只留顯示文字（網址丟掉，和加這個設定之前一樣）。
+NOTE_LINK_FORMAT = "[{text}|{url}]"
+
 # 階段頁：log 框架跑的是 pre-process() / main-process() / post-process()，前後
 # 兩個階段各有一份案例清單，寫在**獨立的頁面**上，標題就是下面這兩個。
 #
@@ -418,6 +430,68 @@ _BLOCK_TAGS = ("p", "li", "div", "h1", "h2", "h3", "h4", "h5", "h6")
 
 _BREAK = "\n"               # 段落界線的記號，只在格子內部用
 
+# 顯示文字裡有這些字，Jira 的 [文字|網址] 就會從那裡斷掉。
+_LINK_BREAKERS = "|]"
+
+
+def absolute_url(url):
+    """連結的網址 → 貼到別的系統上也點得到的網址。不能用就回 ""。
+
+    note.txt 最後是貼在 Jira 上的，和 Confluence 不是同一個站 —— 相對路徑
+    貼過去是死的，而死連結在票上和好的長得一模一樣，點下去才知道。
+    """
+    url = (url or "").strip()
+    if not url:
+        return ""
+    if url.startswith("#"):
+        return ""                       # 同一頁裡的錨點，離開這一頁就沒意義
+    if urlparse(url).scheme:
+        return url                      # http、https、mailto…
+    if url.startswith("/"):
+        return "%s%s" % (CONFLUENCE_URL.rstrip("/"), url)
+    return ""                           # 看不懂的相對路徑，不猜
+
+
+def page_url(anchor):
+    """Confluence 內部頁面連結（<ac:link>）→ 網址。拼不出來就回 ""。
+
+    **連空間 key 都寫明**的時候才拼。沒寫的那種指的是「當頁所在的空間」，而這
+    支腳本抓內文只 expand 了 body.storage，根本沒拿到當頁的空間 —— 拿設定區的
+    SPACE_KEY 去湊，會在跨空間的頁面上拼出一個看起來正常的死連結。
+    拼不出來就只留顯示文字：少一個連結看得出來，連到別頁去看不出來。
+    """
+    title = anchor.get("title") or ""
+    space = anchor.get("space") or ""
+    if not title or not space:
+        return ""
+    return "%s/display/%s/%s" % (CONFLUENCE_URL.rstrip("/"), space,
+                                 title.replace(" ", "+"))
+
+
+def link_text(shown, url):
+    """顯示文字 + 網址 → 要寫進測項說明裡的那一段字。"""
+    shown = " ".join((shown or "").split())
+    url = absolute_url(url)
+
+    if not url:
+        return shown                    # 只剩文字（錨點、拼不出來的內部連結）
+    if not NOTE_LINK_FORMAT:
+        return shown or url             # 設定關掉了
+    if not shown or shown == url:
+        # 顯示文字就是網址（把網址貼上去、Confluence 自動變成連結的那種）。
+        # 寫成 [網址|網址] 只是把同一串字印兩次，而 Jira 本來就會把裸網址變成
+        # 可以點的連結。
+        return url
+
+    hit = [one for one in _LINK_BREAKERS if one in shown]
+    if hit:
+        # 照樣寫出去，但要講 —— 悄悄改掉人家寫的字更糟，而 Jira 上看到的會是
+        # 一段斷掉的連結，不講的話沒人知道為什麼。
+        logger.warn("超連結的顯示文字裡有 %s，Jira 的連結會從那裡斷掉：%s"
+                    % ("、".join(hit), shown))
+
+    return NOTE_LINK_FORMAT.replace("{text}", shown).replace("{url}", url)
+
 
 class _TableReader(HTMLParser):
     """從 storage 挑出表格。只收最外層的表，巢狀表的文字併進所在的格。
@@ -442,26 +516,50 @@ class _TableReader(HTMLParser):
         self._row = None
         self._cell = None
         self._links = None      # 這一格裡 <a href> 的網址，照出現順序
+        self._free = None       # 不在格子裡的那些字，一個區塊收成一筆
+        self._free_at = None    # 那一筆是從哪裡開始的（行, 欄）
+        self._anchor = None     # 正在收的那個連結，見 _open_anchor
 
     # -- 標籤 ---------------------------------------------------------------
 
     def handle_starttag(self, tag, attrs):
         if tag == "table":
+            self._flush_free()          # 表格前面那段字先收起來，位置才排得對
             self._open.append(self.getpos())
             if len(self._open) == 1:
                 self._rows = []
             return
 
-        if tag == "br" and self._cell is not None:
-            self._cell.append(_BREAK)
+        if tag == "br":
+            if self._cell is not None:
+                self._cell.append(_BREAK)
+            elif self._anchor is None:
+                self._flush_free()      # 格子外：shift+enter 就是換一段
+            return                      # 連結的顯示文字裡不換行
+
+        if tag == "a":
+            if self._links is not None:
+                # 格子裡：顯示文字照常進 self._cell，網址另外收 ——「純紀錄」的欄
+                # 要的是網址，而 Confluence 上貼網址常會被自動換成顯示成頁面標題
+                # 的連結。格子不走 _open_anchor，見 _close_anchor 的說明。
+                for name, value in attrs:
+                    if name == "href" and value:
+                        self._links.append(value)
+                return
+            self._open_anchor(dict(attrs).get("href") or "")
             return
 
-        if tag == "a" and self._links is not None:
-            # 顯示文字照常進 self._cell，網址另外收 —— 「純紀錄」的欄要的是網址，
-            # 而 Confluence 上貼網址常會被自動換成顯示成頁面標題的連結。
-            for name, value in attrs:
-                if name == "href" and value:
-                    self._links.append(value)
+        # Confluence 的內部連結不是 <a>，是 <ac:link>：網址要自己從底下那個
+        # <ri:page> 的屬性拼，顯示文字則在 <ac:plain-text-link-body> 的 CDATA
+        # 裡（見 unknown_decl）。
+        if tag == "ac:link" and self._links is None:
+            self._open_anchor("")
+            return
+
+        if tag == "ri:page" and self._anchor is not None:
+            pairs = dict(attrs)
+            self._anchor["title"] = pairs.get("ri:content-title") or ""
+            self._anchor["space"] = pairs.get("ri:space-key") or ""
             return
 
         if len(self._open) != 1:
@@ -486,8 +584,15 @@ class _TableReader(HTMLParser):
                 self._rows = None
             return
 
-        if tag in _BLOCK_TAGS and self._cell is not None:
-            self._cell.append(_BREAK)
+        if tag in ("a", "ac:link") and self._anchor is not None:
+            self._close_anchor()
+            return
+
+        if tag in _BLOCK_TAGS:
+            if self._cell is not None:
+                self._cell.append(_BREAK)
+            else:
+                self._flush_free()
             return
 
         if len(self._open) != 1:
@@ -504,12 +609,81 @@ class _TableReader(HTMLParser):
             self._row = None
 
     def handle_data(self, data):
+        self._take(data)
+
+    def unknown_decl(self, data):
+        """<![CDATA[…]]> 裡的字。
+
+        Confluence 的內部連結把顯示文字放在這裡（<ac:plain-text-link-body>），
+        而 html.parser 不把 CDATA 當成文字 —— 不接這個的話整個連結會從說明裡
+        憑空消失，報告上只剩前後兩句話，看起來像填表的人漏打了字。
+        """
+        head = "CDATA["
+        if data.startswith(head):
+            self._take(data[len(head):])
+
+    # -- 格子外的那些字 -----------------------------------------------------
+    #
+    # 一個區塊（<p>、<li>、一行…）收成 texts 的**一筆**，不是一塊文字一筆。
+    #
+    # 一塊一筆的話，句子中間只要有一個連結就會被切成三筆 —— 而 text_after()
+    # 把每一筆當成一段，用 \n 接起來，所以「本測項請參考 X 的第三節。」在報告
+    # 上會變成三行，第二、三行還沒有行首的星號。
+
+    def _take(self, data):
+        """一塊字：在格子裡就進格子，不在就進區塊的暫存。"""
         if self._cell is not None:
             self._cell.append(data)
             return
-        text = " ".join(data.split())
+        if self._free is None:
+            self._free = []
+            self._free_at = self.getpos()
+        self._free.append(data)
+
+    def _flush_free(self):
+        """區塊結束：把暫存收成 texts 的一筆。整塊是空白就不收。"""
+        if self._free is None:
+            return
+        if self._anchor is not None:
+            self._close_anchor()        # 連結還沒關就遇到區塊結束
+        text = " ".join("".join(self._free).split())
+        at = self._free_at
+        self._free = None
+        self._free_at = None
         if text:
-            self.texts.append((self.getpos(), text))
+            self.texts.append((at, text))
+
+    def _open_anchor(self, url):
+        """開始收一個連結。顯示文字照常進暫存，</a> 的時候才換成最終的字。
+
+        記 start 而不是另開一個暫存：連結裡面可能還有 <strong> 這種標籤，而
+        那些標籤的文字一樣會經過 _take()。
+        """
+        if self._anchor is not None:
+            return                      # 連結包連結，不是合法的 HTML
+        if self._free is None:
+            self._free = []
+            self._free_at = self.getpos()
+        self._anchor = {"url": url, "title": "", "space": "",
+                        "start": len(self._free)}
+
+    def _close_anchor(self):
+        """把剛剛收到的顯示文字換成 NOTE_LINK_FORMAT 的樣子。
+
+        只有格子**外**的文字走這裡。格子裡不換：那些字會原樣進 prompt（案例的
+        「根本原因」「處理方式」都在裡面），而 prompt 不該出現 Jira 的標記。
+        """
+        anchor = self._anchor
+        self._anchor = None
+        start = anchor["start"]
+        shown = "".join(self._free[start:])
+        del self._free[start:]
+        self._free.append(link_text(shown or anchor["title"],
+                                    anchor["url"] or page_url(anchor)))
+
+    def close(self):
+        HTMLParser.close(self)
+        self._flush_free()              # 最後一塊字沒有收尾的標籤
 
 
 class _Cell(list):

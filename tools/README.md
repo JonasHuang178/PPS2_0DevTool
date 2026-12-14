@@ -252,14 +252,14 @@ python tools/build_single_file.py
 ```
 
 ```
-  collect_rules_from_confluence   1718 行  tools/collect_rules_from_confluence.py
+  collect_rules_from_confluence   1892 行  tools/collect_rules_from_confluence.py
   analyze_log                     3216 行  tools/analyze_log.py
   format_report_note               554 行  tools/format_report_note.py
   run_all                          500 行  tools/run_all.py
   fa_entry                         324 行  tools/fa_entry.py
 
 寫出 : /…/tools/add_note.py
-共   : 6663 行、216003 字元（5 支來源 6312 行）
+共   : 6841 行、221843 字元（5 支來源 6486 行）
 ```
 
 `add_note.py` 就是要上傳的那一個檔案。命令列和 `run_all.py` 一模一樣：
@@ -329,7 +329,7 @@ sys.modules["format_report_note"]
 | | |
 |---|---|
 | 要填的設定 | 單一檔**最上面**那個設定區：`UTILS_PATH`、`PATH_LEVEL_1`、`PATH_LEVEL_2_WHEN_MISSING`、`TITLE_FORMAT`、
-`TITLE_PREFIX_LEVELS`、`TITLE_JOIN`、`REQUIRED_DEPTH`、`MAIN_SECTIONS`、`CONFLUENCE_URL`、`CONFLUENCE_TOKEN`、`ROOT_PAGE`、`SPACE_KEY`、`AI_CONNECTION`、`AI_API_KEY`。空字串＝不覆寫 |
+`TITLE_PREFIX_LEVELS`、`TITLE_JOIN`、`REQUIRED_DEPTH`、`NOTE_LINK_FORMAT`、`MAIN_SECTIONS`、`CONFLUENCE_URL`、`CONFLUENCE_TOKEN`、`ROOT_PAGE`、`SPACE_KEY`、`AI_CONNECTION`、`AI_API_KEY`。空字串＝不覆寫 |
 | 那兩個路徑設定 | 最上面直接寫著**現在的值**（`PATH_LEVEL_1 = "valition"`），不是空字串 —— 那是常要改的東西，寫空的話得翻到五千行下面才知道預設是什麼。值是打包時從來源讀的，不會有第二份會過期的複本 |
 | 其餘幾十個設定 | 在內嵌的原始碼裡，各支的設定區照原樣存在。要改那些就改來源再重新打包 |
 | 產出位置 | 預設和單一檔同一個資料夾（`rules.json`、`report.json`、`note.txt`）。唯讀的話用 `--out-dir` |
@@ -565,6 +565,7 @@ AI 呼叫失敗（AI_ERROR）：缺少 requests 套件，無法呼叫 REST API�
 | 誰寫 | **只有階層最後一層**（`p1`、`p2`、`p3` 這種實際測項的頁面） |
 | 中間層沒寫 | 正常，不報錯 |
 | 幾段 | 幾段都行，每一段在報告裡各自一行 |
+| 超連結 | **留得下來**，換成 Jira 的寫法（見下一節） |
 | 進 prompt 嗎 | **不會** |
 | 進 JSON 嗎 | 會，`"notes": [{"text", "source"}]` |
 | 進最後的報告嗎 | **會**，`[測項說明]` 區塊 |
@@ -596,6 +597,36 @@ log 分析結果（test.log）
 
 要改區段名稱就改設定區的 `SECTION_NOTE`。
 
+#### 說明裡的超連結：換成 Jira 的 `[顯示文字|網址]`
+
+Confluence 上把 `Example` 連到 `http://www.google.com`，報告上會是：
+
+```
+*測項說明*
+* 本測項請參考 [Example|http://www.google.com] 的第三節。
+```
+
+貼進 Jira 的 comment 就是一個點得到的連結。要換成別的寫法（或根本不要換）改
+收集腳本設定區的 `NOTE_LINK_FORMAT`，填 `""` 就只留顯示文字、網址丟掉。
+
+六種寫法各自的結果：
+
+| Confluence 上怎麼寫 | 報告上是什麼 |
+|---|---|
+| 一般的外部連結 | `[Example\|http://www.google.com]` |
+| 相對路徑（站內貼的 `/display/...`） | 補上站台根網址再包起來 |
+| 把網址直接貼上去（顯示文字就是網址） | 裸網址，不包 —— `[網址\|網址]` 只是把同一串字印兩次，而 Jira 本來就會把裸網址變成連結 |
+| 內部頁面連結（`<ac:link>`），**有**寫空間 | `[E27T 規格\|.../display/ENG/E27T+規格]` |
+| 內部頁面連結，**沒有**寫空間 | 只留顯示文字 —— 那種連結指的是「當頁所在的空間」，而這支腳本抓內文沒拿到當頁的空間，用設定區的 `SPACE_KEY` 去湊會在跨空間的頁面上拼出一個看起來正常的死連結 |
+| 同一頁裡的錨點（`#section3`） | 只留顯示文字 —— 離開那一頁就沒有意義 |
+
+⚠️ 顯示文字裡**不要有 `|` 或 `]`**：Jira 的連結會從那個字斷掉。腳本照樣寫出去
+（悄悄改掉人家寫的字更糟），但會留一筆 warn。
+
+⚠️ 這件事**只有測項說明有**。案例表的「根本原因」「處理方式」那些格子裡的連結
+仍然只留顯示文字 —— 那幾欄會原樣進 prompt，而 prompt 不該出現 Jira 的標記。
+只有「JIRA 連結」那一欄取的是網址本身。
+
 > **缺一欄不會報錯，這是最危險的一種壞法。** 少一欄會讓後面的值整排往左移，
 > `輸出` 被當成 `輸出條件`，然後產出一份看起來合理、實際上錯的 prompt。
 > 所以腳本仍然檢查標頭，即使你已經規定過不准缺。
@@ -603,6 +634,7 @@ log 分析結果（test.log）
 `輸出條件` 和 `輸出` 兩格裡可以放多筆，用 `1.` `2.` `3.` 分隔，**照編號配對**。
 `輸出` 的 `0.` 是預設句子（所有條件都不成立時用那句）；`輸出條件` 整格空白時，
 `輸出` 整格就是預設句子。
+
 
 ### 額外資訊那一張表怎麼填（兩個例子）
 
