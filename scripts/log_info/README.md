@@ -65,3 +65,4 @@
 | `v3.18.0` | 2026-12-14 | 新增報告樣式 **Validation**（由 Normal 複製）：Total Info 六列（多 CFW Version / MST Version / Total Passed，沒有 FW Package Version），明細表七欄（Result 換成 CFW / MST）。那五個的值還沒決定，先回空字串。`COLUMNS` 在這個樣式裡多一個「取值的名字」，取值函式登記在 `COLUMN_VALUES` |
 | `v3.19.0` | 2026-12-14 | Validation：CFW Version 接上 Device Info 的 Version-Minor（與 Normal 的 FW Package Version 同一個值與同一條一致性檢查）；MST Version 從 log 的 main 區段找 `Find MST version is '…' from Jira key:`，都找不到顯示 `Not found`，值不一致就報錯 |
 | `v3.20.0` | 2026-12-14 | Validation：CFW / MST 兩欄與 Total Passed 接上值。main 區段的 `Pattern support mode:` 決定哪一欄有東西（沒有的反灰），`Current mode is` 決定停在哪一組（前面的那一組算 PASS）；Total Passed 是 `[CFW]：25/40(62.5%), [MST]：0/0(0%)`，反灰不算分母、空白算分母不算分子 |
+| `v3.20.1` | 2026-12-14 | Validation：整行 `Pattern support mode:` 找不到時兩格留白（原本是兩格反灰）—— 那是「看不出來」，不是「沒有這一項」 |

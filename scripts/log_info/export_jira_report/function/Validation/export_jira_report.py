@@ -628,7 +628,10 @@ def _log_facts(path):
     section = pps_log_utils.parse_file(path, include_lines=True) \
               ["sections"].get(MAIN_SECTION) or {}
 
-    facts = {"mst_version": "", "support": (), "current": ""}
+    # support 與 support_found 是兩件事：`Pattern support mode:` 那一行印了、
+    # 但後面是空的（四種都不支援），和那一行根本沒印，在表上的樣子不一樣。
+    facts = {"mst_version": "", "support": (), "support_found": False,
+             "current": ""}
 
     # include_lines=True 時 `text` 是那一段的行陣列（不是一整串）。
     for line in (section.get("text") or []):
@@ -637,7 +640,8 @@ def _log_facts(path):
             facts["mst_version"] = hit.group("version").strip()
 
         hit = SUPPORT_MODE_RE.search(line)
-        if hit and not facts["support"]:
+        if hit and not facts["support_found"]:
+            facts["support_found"] = True
             facts["support"] = tuple(
                 mode.strip(MODE_TRIM).upper()
                 for mode in hit.group("modes").split(",")
@@ -664,12 +668,19 @@ def _mode_results(entry, facts):
 
     判定的依據：
 
+    * 整行 `Pattern support mode:` 找不到 → 兩格都留白（不反灰）。
     * 整份 log 是 PASS  → 沒反灰的每一格都是 PASS。
     * 否則看 `Current mode is` 停在哪一組：那一組 FAIL，**排在它前面的那幾
       組是 PASS**（執行順序是 CFWB → CFW → MSTB → MST，跑得到後面代表前面
       過了），排在後面的留白。
     * 找不到 `Current mode is` → 兩格都留白。那是「看不出來」，不是通過。
     """
+    # 整行 `Pattern support mode:` 都找不到：兩格都留白，不反灰。反灰的意思
+    # 是「這份 pattern 沒有這一項」，而這裡我們根本不知道它有沒有 —— 那是
+    # 「看不出來」，和跑到一半停下來的那種空白同一類（算分母、不算分子）。
+    if not facts["support_found"]:
+        return dict((key, "") for key, _members in MODE_GROUPS)
+
     state = {}
     for key, members in MODE_GROUPS:
         supported = any(mode in facts["support"] for mode in members)
