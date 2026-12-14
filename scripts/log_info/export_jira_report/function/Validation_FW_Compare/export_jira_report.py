@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Jira Report Function：Normal FW Compare。
+"""Jira Report Function：Validation_FW_Compare。
 
-**同一隻 pattern 跑過很多個 FW 版本**時用的那一份。Normal 的前提剛好相反
-（同一個 FW、很多隻 pattern），所以兩邊的「一樣」與「不一樣」整個對調：
+**同一隻 pattern 跑很多個 CFW 版本**時用的那一份 —— Validation 的欄位
+（CFW / MST 兩組判定）加上 FW Compare 的前提（FW 版本各份不同）：
 
-                    Normal              Normal FW Compare
+                    Validation          Validation_FW_Compare
     必須一樣        FW 版本             pattern 的 binary（branch / SHA）
     各份不同        pattern             FW 版本
     分頁依據        category            pattern 名稱
@@ -17,14 +17,16 @@
                  （欄由 COLUMNS 決定），最後一列是那隻 pattern 的總執行時間
 
 **不檢查 Device Info 的 Version / Minor** —— 那正是這份報告要攤開來比的東
-西。改成檢查 branch / SHA：拿不同版本的 pattern binary 跑出來的結果擺在
-同一張表上比，比出來的差異分不清是 FW 造成的還是 pattern 改過造成的。
+西（CFW Version 那一列列出這次比了哪幾版）。改成檢查 branch / SHA：拿不同
+版本的 pattern binary 跑出來的結果擺在一起比，比出來的差異分不清是 CFW 造
+成的還是 pattern 改過造成的。
 
-一批裡混了好幾隻 pattern 不是錯誤，一隻一個分頁 —— 一次整理「這三隻在這
-五個 FW 上各自如何」是合理的要求，而分頁本來就是為了這種事。
+CFW / MST 那兩欄與 Total Passed 的判法與 Validation 完全相同（見 MODE_GROUPS
+上面那一段）：`Pattern support mode:` 決定哪一欄有東西，`Current mode is`
+決定停在哪一組。
 
-解析不出內容的 log 是錯誤，不是略過 —— 它沒有 FW 版本可以歸、沒有時間可以
-加總，默默跳過的話報告會少一列，而少的是哪一份沒有任何地方說得出來。
+一批裡混了好幾隻 pattern 不是錯誤，一隻一個分頁。解析不出內容的 log 是
+錯誤，不是略過。
 
 ## 三種超連結
 
@@ -48,6 +50,8 @@ GitLab 的連結還需要**專案路徑**：對話框 Export Argument 裡的 `Gi
 import collections
 import datetime
 import re
+
+from script_utils import pps_log_utils
 
 # --- 要連到哪個 GitLab 專案 ------------------------------------------------
 #
@@ -76,11 +80,72 @@ TOTAL_VALUE_BG    = "#ffffff"
 # 左邊那一欄純粹是顯示用的字，想叫什麼都可以；右邊那個名字要在下面的
 # TOTAL_VALUES 裡找得到，找不到會在產報告時就報錯並指名是哪一列 —— 打錯字
 # 的話那一列會變空白，而空白在報告上看起來像「這份 log 沒有這個資訊」。
+# MST 版本：在 log 的 main 區段裡找這一行
+#
+#     Find MST version is 'xxx' from Jira key: 'ABC-123'
+#
+# 找得到就把引號裡那一段填進 Total Info，找不到填 MST_NOT_FOUND。
+#
+# 只在 main 裡找（MST_SECTION）：同一句話如果在收尾又出現一次，取到的仍然
+# 是執行當下那一個。`Jira key` 後面那一段不收 —— 現在沒有地方要顯示它。
+MST_VERSION_RE = re.compile(
+    r"Find\s+MST\s+version\s+is\s+'(?P<version>[^']*)'\s+from\s+Jira\s+key\s*:",
+    re.IGNORECASE)
+MAIN_SECTION  = "main"
+MST_NOT_FOUND = "Not found"
+
+
+# --- CFW / MST 兩欄怎麼判 --------------------------------------------------
+#
+# 同樣在 main 區段裡找兩行：
+#
+#     Pattern support mode: CFWB, CFW, MST      這份 pattern 支援哪幾種模式
+#     Current mode is MSTB                      跑到哪一種模式的時候停下來的
+#
+# 四種模式分成兩組，一組一欄。**MODE_GROUPS 的順序就是執行順序** ——
+# CFWB → CFW → MSTB → MST，後面那一組跑得到，代表前面那一組過了。
+MODE_GROUPS = (
+    ("cfw", ("CFWB", "CFW")),
+    ("mst", ("MSTB", "MST")),
+)
+
+SUPPORT_MODE_RE = re.compile(r"Pattern\s+support\s+mode\s*:\s*(?P<modes>.*)",
+                             re.IGNORECASE)
+CURRENT_MODE_RE = re.compile(r"Current\s+mode\s+is\s+(?P<mode>\S+)",
+                             re.IGNORECASE)
+
+# 模式名稱兩邊可能帶著引號、句點之類的東西，比對前先削掉。
+MODE_TRIM = " '\"`()[].,;:"
+
+# 那一組不在 support mode 裡：整格反灰，而且永遠不會有字。灰色與空白要分得
+# 出來 —— 空白是「支援、但這次沒跑到」，灰色是「這份 pattern 沒有這一項」，
+# 兩者在總計的分母上也是不同的待遇。
+NOT_SUPPORTED_BG = "#d5d8dc"
+
+# Total Passed 那一列的格式。
+#
+#     [CFW]：25/40(62.5%), [MST]：0/0(0%)
+#
+# 分母是「support mode 有這一組」的列數，分子是那之中寫著 PASS 的。空白的
+# （支援、但沒跑到，看不出是 PASS 還 FAIL）算分母不算分子 —— 算進分子等於
+# 把沒跑到的當成通過。
+NAME_JOIN       = "、"
+VERSIONS_FORMAT = "{count}（{versions}）"
+
+TOTAL_PASSED_FORMAT = "[CFW]：{cfw}, [MST]：{mst}"
+TOTAL_PASSED_ITEM   = "{passed}/{total}({rate}%)"
+
+# 勾了 Only failed log 時接在那一列後面。手上只剩 FAIL 的那幾份，算出來的
+# 通過率當然很低 —— 不講的話，讀報告的人會把它當成整輪測試的通過率。
+ONLY_FAILED_NOTE = " (only failed log)"
+
+
 TOTAL_ROWS = (
     ("Tool branch",          "branch"),
     ("Tool SHA",             "sha"),
     ("Pattern",              "patterns"),
-    ("FW Package Version",   "fw_versions"),
+    ("CFW Version",          "cfw_versions"),
+    ("MST Version",          "mst_version"),
     ("Total Execution Time", "execution_time"),
     ("Total Passed",         "total_passed"),
 )
@@ -92,17 +157,18 @@ TOTAL_ROWS = (
 # 標題一份、取值一份的話，中間插一欄只改了其中一邊，整張表會從那一欄開始
 # 錯開一格，而那種錯位在 Jira 上才看得到。取值的名字要在下面的 COLUMN_VALUES
 # 裡找得到，找不到會在產報告時就報錯並指名是哪一欄。
-#
-# 第二欄是 FW 版本不是 pattern 名稱 —— 同一個分頁裡 pattern 都一樣，再放一
-# 次等於整欄重複同一個字。pattern 的版本留著：同一隻 pattern 在不同 FW 上
-# 跑的時候換過版本是常有的事，而那會讓「差異是 FW 造成的」這個結論不成立。
+# 第二欄是 CFW 版本不是 pattern 名稱 —— 同一個分頁裡 pattern 都一樣，再放
+# 一次等於整欄重複同一個字。pattern 的版本留著：同一隻 pattern 在不同 CFW
+# 上跑的時候換過版本是常有的事，而那會讓「差異是 CFW 造成的」這個結論不
+# 成立。
 COLUMNS = (
-    ("#",               "4%",  "center", "number"),
-    ("FW Package Version", "22%", "left",   "fw_version"),
-    ("Pattern Version", "8%",  "center", "pattern_version"),
-    ("Execution Time",  "8%",  "center", "execution_time"),
-    ("Result",          "6%",  "center", "result"),
-    ("Comment",         "52%", "center", "comment"),
+    ("#",               "3%",  "center", "number"),
+    ("CFW Version",     "22%", "left",   "fw_version"),
+    ("Pattern Version", "7%",  "center", "pattern_version"),
+    ("Execution Time",  "7%",  "center", "execution_time"),
+    ("CFW",             "5%",  "center", "cfw"),
+    ("MST",             "5%",  "center", "mst"),
+    ("Comment",         "51%", "center", "comment"),
 )
 
 # 最後一列（每個分頁的總計）要把總時間放在哪一欄。認的是上面那個取值的名字，
@@ -116,23 +182,18 @@ BLANK_BG  = "#ffffff"
 CELL_BORDER = "border-width:0px 1px 1px 0px;"
 
 # 判定的顏色。認不得的判定不上色 —— 上了色等於宣稱我們看得懂它。
+#
+# 這張表目前的 COLUMNS 沒有 Result 那一欄，所以這兩個常數與 _cell_result()
+# 現在用不到。留著是因為「加一欄 Result」只要在 COLUMNS 加一行就好。
 RESULT_COLORS = {"PASS": "#16a085", "FAIL": "#c0392b"}
+
+# 判定字串。log 裡就是這兩個字，寫成常數是為了不要在六個地方各打一次。
+PASSED_VERDICT = "PASS"
+FAILED_VERDICT = "FAIL"
 
 # 沒有判定時顯示的字。解析不出來的 log 在更前面就擋掉了，這裡會遇到的是
 # 「log 完整但判定抓不到」。
 NO_RESULT = "-"
-
-# 判定字串。log 裡就是這兩個字，寫成常數是為了不要在幾個地方各打一次。
-PASSED_VERDICT = "PASS"
-
-# Total Info 幾個欄位的格式。
-NAME_JOIN          = "、"
-FW_VERSIONS_FORMAT = "{count}（{versions}）"
-TOTAL_PASSED_FORMAT = "{passed}/{total}({rate}%)"
-
-# 勾了 Only failed log 時接在 Total Passed 後面。手上只剩 FAIL 的那幾份，
-# 算出來的通過率當然是 0 —— 不講的話，讀報告的人會以為整輪都沒過。
-ONLY_FAILED_NOTE = " (only failed log)"
 
 # --- Jira 查詢 -------------------------------------------------------------
 #
@@ -185,7 +246,10 @@ JIRA_FIELDS = "summary,created,issuetype"
 
 # 分頁容器的 id。固定字串 —— 同一批 log 重跑兩次得到同一份 HTML，比對兩份
 # 報告時才不會每一行都顯示有差異。
-TABS_ID = "Hs4nR9wX"
+#
+# 與 Normal 不同的一組字：同一張 Jira 單裡貼了兩份報告時，兩個分頁容器的
+# id 一樣的話，點了這邊的分頁、那邊也跟著換。
+TABS_ID = "Kp3vB8nL"
 
 
 def build_report(inputs):
@@ -217,9 +281,18 @@ def build_report(inputs):
     links = _JiraLinks(inputs.get("jira"),
                        [entry["info"]["pattern"]["name"] for entry in logs])
 
-    parts = [_total_info(branch, sha, logs, total_seconds, gitlab, repo_path,
-                         links, inputs.get("only_failed")),
-             _tab_info(logs, links)]
+    # 每一份 log 的 MST 版本。在這裡算一次 —— 它要重讀檔案，而 Total Info
+    # 與（之後的）MST 那一欄都會用到。
+    # 每一份 log 要從原文裡挖的東西，在這裡一次算完（以 log 在匯出文件裡的
+    # 路徑當鍵）。Total Info 的 MST Version、明細表的 CFW / MST 兩欄、以及
+    # Total Passed 都讀它 —— 不先算的話，同一份 log 會被重複解析好幾次。
+    facts = {}
+    for entry, path in zip(logs, inputs["log_paths"]):
+        facts[entry["file"]["path"]] = _log_facts(path)
+
+    parts = [_total_info(branch, sha, total_seconds, gitlab, repo_path,
+                         logs, facts, links, inputs.get("only_failed")),
+             _tab_info(logs, links, facts)]
     return _readable("".join(parts))
 
 
@@ -227,10 +300,10 @@ def build_report(inputs):
 # 一致性
 # ---------------------------------------------------------------------------
 
-# Device Info **一欄都不比**：FW 版本各份不同正是這份報告的前提。
+# Device Info **一欄都不比**：CFW 版本各份不同正是這份報告的前提。
 
 # Git Info 只比這兩個。同一隻 pattern 的不同 binary 跑出來的結果擺在一起
-# 比，比出來的差異分不清是 FW 造成的還是 pattern 改過造成的。
+# 比，比出來的差異分不清是 CFW 造成的還是 pattern 改過造成的。
 GIT_KEYS = ("branch", "sha")
 
 LABELS = {
@@ -250,16 +323,21 @@ def _common_identity(logs):
 
 
 def _fw_version_of(entry):
-    """那一份 log 的 FW 版本：`Version-Minor`。
+    """那一份 log 的 CFW 版本：Device Info 的 `Version-Minor`。
 
     兩個都空的時候回空字串而不是一個光禿禿的 `-` —— 那一格的意思是「這份
-    log 沒讀到 FW 版本」，而 `-` 看起來像是版本號的一部分。
+    log 沒讀到版本」，而 `-` 看起來像是版本號的一部分。
     """
     device = entry["info"]["device"]
     version, minor = device["version"], device["minor"]
     if not version and not minor:
         return ""
     return "%s-%s" % (version, minor)
+
+
+def _unique(values):
+    """去掉空值與重複，照自然順序排 —— EDFM10.3 排在 EDFM11.0 前面。"""
+    return sorted(set(value for value in values if value), key=_natural_key)
 
 
 def _require_same(logs, group, keys):
@@ -332,7 +410,7 @@ def _total_sha(info):
 def _total_patterns(info):
     """這一批裡有哪幾隻 pattern，各自連到 Jira 的 Test Case。
 
-    通常只有一隻（這份報告的用途就是「一隻 pattern 跑很多 FW」）；混了好
+    通常只有一隻（這份報告的用途就是「一隻 pattern 跑很多 CFW」）；混了好
     幾隻時全部列出來，因為下面的分頁就是那幾隻。
     """
     names = _unique(entry["info"]["pattern"]["name"] for entry in info["logs"])
@@ -342,8 +420,17 @@ def _total_patterns(info):
                           for name in names)
 
 
-def _total_fw_versions(info):
-    """幾個 FW 版本，後面括號裡列出是哪幾個。
+def _total_execution_time(info):
+    return _escape(_spell_duration(info["total_seconds"]))
+
+
+# --- 還沒決定內容的三列 ----------------------------------------------------
+#
+# 先回空字串：那一列照樣在表上（名稱、位置、底色都已經定了），只是值還沒有。
+# 先不放的話，之後補上來要連版面一起重排，而版面是已經談定的部分。
+
+def _total_cfw_versions(info):
+    """幾個 CFW 版本，後面括號裡列出是哪幾個。
 
     只寫數字的話，讀報告的人還是得自己捲下去把表上的版本抄一遍 —— 而「這
     次比了哪幾版」正是這份報告最上面該講的話。
@@ -351,51 +438,54 @@ def _total_fw_versions(info):
     versions = _unique(_fw_version_of(entry) for entry in info["logs"])
     if not versions:
         return ""
-    return _escape(FW_VERSIONS_FORMAT.format(
+    return _escape(VERSIONS_FORMAT.format(
+        count=len(versions), versions=NAME_JOIN.join(versions)))
+
+
+def _total_mst_version(info):
+    """MST 版本。全部一樣就是那一個，都沒有是 Not found。
+
+    **不一致不報錯**（和 Validation 不同）：這份報告本來就是跨版本在比，換
+    了 CFW 連 MST 也換過是合理的事。兩個以上就照 CFW Version 那一列的格式
+    列出來。
+    """
+    versions = _unique(info["facts"][entry["file"]["path"]]["mst_version"]
+                       for entry in info["logs"])
+    if not versions:
+        return _escape(MST_NOT_FOUND)
+    if len(versions) == 1:
+        return _escape(versions[0])
+    return _escape(VERSIONS_FORMAT.format(
         count=len(versions), versions=NAME_JOIN.join(versions)))
 
 
 def _total_passed(info):
-    """`3/5(60%)`：判定為 PASS 的份數 / 總份數。"""
-    logs = info["logs"]
-    passed = sum(1 for entry in logs
-                 if entry["info"]["log"]["result"] == PASSED_VERDICT)
+    """`[CFW]：25/40(62.5%), [MST]：0/0(0%)`"""
+    tally = _mode_tally(info["logs"], info["facts"])
+    parts = {}
+    for key, (passed, total) in tally.items():
+        parts[key] = TOTAL_PASSED_ITEM.format(passed=passed, total=total,
+                                              rate=_rate(passed, total))
 
-    text = TOTAL_PASSED_FORMAT.format(passed=passed, total=len(logs),
-                                      rate=_rate(passed, len(logs)))
+    text = TOTAL_PASSED_FORMAT.format(**parts)
     if info["only_failed"]:
         text += ONLY_FAILED_NOTE
     return _escape(text)
-
-
-def _rate(passed, total):
-    """百分比：一位小數，尾數的 0 去掉（62.5、50、0）。總數 0 時是 0。"""
-    if not total:
-        return "0"
-    return "%g" % round(passed * 100.0 / total, 1)
-
-
-def _unique(values):
-    """去掉空值與重複，照自然順序排 —— EDFM10.3 排在 EDFM11.0 前面。"""
-    return sorted(set(value for value in values if value), key=_natural_key)
-
-
-def _total_execution_time(info):
-    return _escape(_spell_duration(info["total_seconds"]))
 
 
 TOTAL_VALUES = {
     "branch":         _total_branch,
     "sha":            _total_sha,
     "patterns":       _total_patterns,
-    "fw_versions":    _total_fw_versions,
+    "cfw_versions":   _total_cfw_versions,
+    "mst_version":    _total_mst_version,
     "execution_time": _total_execution_time,
     "total_passed":   _total_passed,
 }
 
 
-def _total_info(branch, sha, logs, total_seconds, gitlab, repo_path,
-                links, only_failed):
+def _total_info(branch, sha, total_seconds, gitlab, repo_path,
+                logs, facts, links, only_failed):
     # 標題是**產生這份報告的日期**，不是 log 的日期：同一批 log 整理兩次會是
     # 兩份報告，而讀報告的人要知道他看的是哪一次整理的。
     today = datetime.datetime.now().strftime("%Y%m%d")
@@ -403,10 +493,11 @@ def _total_info(branch, sha, logs, total_seconds, gitlab, repo_path,
     info = {
         "branch":        branch,
         "sha":           sha,
-        "logs":          logs,
         "total_seconds": total_seconds,
         "gitlab":        gitlab,
         "repo_path":     repo_path,
+        "logs":          logs,
+        "facts":         facts,
         "links":         links,
         "only_failed":   only_failed,
     }
@@ -443,13 +534,14 @@ def _total_info(branch, sha, logs, total_seconds, gitlab, repo_path,
 # Tab Info
 # ---------------------------------------------------------------------------
 
-def _tab_info(logs, links):
-    # **依 pattern 名稱分頁**（Normal 是依 category）：這份報告的一個分頁就
-    # 是「這隻 pattern 在各個 FW 上的結果」，而 category 在這裡整批都一樣。
+def _tab_info(logs, links, facts):
+    # **依 pattern 名稱分頁**（Validation 是依 category）：這份報告的一個分頁
+    # 就是「這隻 pattern 在各個 CFW 版本上的結果」，而 category 在這裡整批
+    # 都一樣。
     #
     # 分頁與組內的列都照名稱排序 —— 順序若取決於哪一份 log 先被掃到，同一批
     # log 換個掃描順序就會換一個排法，而兩份報告擺在一起比的時候，那種差異
-    # 看起來像是內容不同。組內照 FW 版本排，版本一樣的再照檔名，所以同一版
+    # 看起來像是內容不同。組內照 CFW 版本排，版本一樣的再照檔名，所以同一版
     # 跑兩次的兩列會排在一起。
     buckets = {}
     for entry in logs:
@@ -476,7 +568,7 @@ def _tab_info(logs, links):
     for index, (category, entries) in enumerate(groups.items()):
         out.append('<div class="%stab-data-panel" name="tab%d">'
                    % ("active " if index == 0 else "", index))
-        out.append(_tab_table(entries, links))
+        out.append(_tab_table(entries, links, facts))
         out.append('</div>')
 
     out.append('</div></div>')
@@ -493,7 +585,7 @@ def _natural_key(name):
             for part in re.split(r"(\d+)", name)]
 
 
-def _tab_table(entries, links):
+def _tab_table(entries, links, facts):
     out = ['<table border="1" class="jeditorTable" '
            'style="border-width: 1px 1px 1px 1px; width:100%;"><tbody>',
            '<tr>']
@@ -510,7 +602,7 @@ def _tab_table(entries, links):
         total += seconds
 
         cell = {"number": number, "entry": entry, "seconds": seconds,
-                "links": links}
+                "links": links, "facts": facts}
 
         out.append('<tr>')
         for title, width, align, source in COLUMNS:
@@ -519,12 +611,15 @@ def _tab_table(entries, links):
                     "「%s」那一欄要的值 %r 不存在，可以用的有：%s"
                     % (title, source, "、".join(sorted(COLUMN_VALUES))))
 
+            # 取值函式可以回一段 HTML，也可以回 (HTML, 底色) —— 反灰的格子
+            # 要的是底色，而把底色拆成另一張表的話，兩張表遲早會對不起來。
+            body, background = _cell_body(COLUMN_VALUES[source](cell))
+
             # 資料格不粗體。表頭與最後一列的總計才粗 —— 那兩個是「要先看到
             # 的」，而每一格都粗等於沒有任何一格被指出來。
             out.append('<td dir="auto" style="background-color:%s; %s '
                        'text-align:%s; width:%s;">%s</td>'
-                       % (DATA_BG, CELL_BORDER, align, width,
-                          COLUMN_VALUES[source](cell)))
+                       % (background, CELL_BORDER, align, width, body))
         out.append('</tr>')
 
     out.append(_total_row(total))
@@ -542,8 +637,8 @@ def _total_row(total_seconds):
     merged = _percent(COLUMNS[0][1]) + _percent(COLUMNS[1][1])
     blank = ('<td colspan="2" dir="auto" rowspan="1" '
              'style="background-color:%s; border-color:%s; %s '
-             'text-align:left; width:%g%%;">&nbsp;</td>'
-             % (BLANK_BG, BLANK_BG, CELL_BORDER, merged))
+             'text-align:left; width:%s%%;">&nbsp;</td>'
+             % (BLANK_BG, BLANK_BG, CELL_BORDER, _trim_number(merged)))
 
     out = ['<tr>', blank]
     for index, (_title, width, _align, source) in enumerate(COLUMNS):
@@ -556,6 +651,125 @@ def _total_row(total_seconds):
                    % (BLANK_BG, BLANK_BG, CELL_BORDER, width, body))
     out.append('</tr>')
     return "".join(out)
+
+
+def _log_facts(path):
+    """從一份 log 的 main 區段裡挖出這個樣式要的三件事。
+
+    一次讀完三樣（MST 版本、support mode、current mode）而不是各讀一次：
+    這裡每呼叫一次就把整份 log 再解析一次，分三次等於同一份檔案解析三遍。
+
+    匯出文件裡只有解析好的欄位、沒有原文，而這三行目前都不是 parser 認得的
+    欄位（只有驗證這邊用得到）。等格式穩定了要搬進 parser 的話，這個函式就
+    會變成讀 `entry["info"]`。
+    """
+    section = pps_log_utils.parse_file(path, include_lines=True) \
+              ["sections"].get(MAIN_SECTION) or {}
+
+    # support 與 support_found 是兩件事：`Pattern support mode:` 那一行印了、
+    # 但後面是空的（四種都不支援），和那一行根本沒印，在表上的樣子不一樣。
+    facts = {"mst_version": "", "support": (), "support_found": False,
+             "current": ""}
+
+    # include_lines=True 時 `text` 是那一段的行陣列（不是一整串）。
+    for line in (section.get("text") or []):
+        hit = MST_VERSION_RE.search(line)
+        if hit and not facts["mst_version"]:
+            facts["mst_version"] = hit.group("version").strip()
+
+        hit = SUPPORT_MODE_RE.search(line)
+        if hit and not facts["support_found"]:
+            facts["support_found"] = True
+            facts["support"] = tuple(
+                mode.strip(MODE_TRIM).upper()
+                for mode in hit.group("modes").split(",")
+                if mode.strip(MODE_TRIM))
+
+        hit = CURRENT_MODE_RE.search(line)
+        if hit:
+            # 取**最後一個**：模式是一路往下跑的，最後印出來的那一個才是
+            # 停下來的地方。前面那幾個是已經過去的模式。
+            facts["current"] = hit.group("mode").strip(MODE_TRIM).upper()
+
+    return facts
+
+
+def _mode_results(entry, facts):
+    """一份 log 的 CFW / MST 兩格各自是什麼。
+
+    回傳 `{"cfw": 狀態, "mst": 狀態}`，狀態有四種：
+
+        None     這一組不在 support mode 裡 —— 反灰，不列入總計
+        "PASS"   過了
+        "FAIL"   停在這一組
+        ""       支援、但這次沒跑到（看不出是 PASS 還 FAIL）—— 列入分母
+
+    判定的依據：
+
+    * 整行 `Pattern support mode:` 找不到 → 兩格都留白（不反灰）。
+    * 整份 log 是 PASS  → 沒反灰的每一格都是 PASS。
+    * 否則看 `Current mode is` 停在哪一組：那一組 FAIL，**排在它前面的那幾
+      組是 PASS**（執行順序是 CFWB → CFW → MSTB → MST，跑得到後面代表前面
+      過了），排在後面的留白。
+    * 找不到 `Current mode is` → 兩格都留白。那是「看不出來」，不是通過。
+    """
+    # 整行 `Pattern support mode:` 都找不到：兩格都留白，不反灰。反灰的意思
+    # 是「這份 pattern 沒有這一項」，而這裡我們根本不知道它有沒有 —— 那是
+    # 「看不出來」，和跑到一半停下來的那種空白同一類（算分母、不算分子）。
+    if not facts["support_found"]:
+        return dict((key, "") for key, _members in MODE_GROUPS)
+
+    state = {}
+    for key, members in MODE_GROUPS:
+        supported = any(mode in facts["support"] for mode in members)
+        state[key] = "" if supported else None
+
+    if entry["info"]["log"]["result"] == PASSED_VERDICT:
+        for key in state:
+            if state[key] is not None:
+                state[key] = PASSED_VERDICT
+        return state
+
+    stopped = None
+    for index, (_key, members) in enumerate(MODE_GROUPS):
+        if facts["current"] and facts["current"] in members:
+            stopped = index
+
+    if stopped is None:
+        return state            # 兩格留白
+
+    for index, (key, _members) in enumerate(MODE_GROUPS):
+        if state[key] is None:
+            continue            # 反灰的那一組不會有字
+        if index < stopped:
+            state[key] = PASSED_VERDICT
+        elif index == stopped:
+            state[key] = FAILED_VERDICT
+
+    return state
+
+
+def _mode_tally(logs, facts_of):
+    """整份報告的 CFW / MST 各自 (PASS 幾個, 總共幾個)。"""
+    tally = collections.OrderedDict((key, [0, 0]) for key, _ in MODE_GROUPS)
+
+    for entry in logs:
+        state = _mode_results(entry, facts_of[entry["file"]["path"]])
+        for key, _members in MODE_GROUPS:
+            if state[key] is None:
+                continue        # 沒有這一項，分母都不算
+            tally[key][1] += 1
+            if state[key] == PASSED_VERDICT:
+                tally[key][0] += 1
+
+    return tally
+
+
+def _rate(passed, total):
+    """百分比：一位小數，尾數的 0 去掉（62.5、50、0）。總數 0 時是 0。"""
+    if not total:
+        return "0"
+    return _trim_number(round(passed * 100.0 / total, 1))
 
 
 # --- 每一欄的取值 ----------------------------------------------------------
@@ -595,6 +809,23 @@ def _cell_comment(cell):
     return ""
 
 
+def _cell_cfw(cell):
+    return _mode_cell(cell, "cfw")
+
+
+def _cell_mst(cell):
+    return _mode_cell(cell, "mst")
+
+
+def _mode_cell(cell, key):
+    """CFW / MST 那一格：有判定就上色，反灰的回 (空字串, 灰底)。"""
+    state = _mode_results(cell["entry"],
+                          cell["facts"][cell["entry"]["file"]["path"]])[key]
+    if state is None:
+        return "&nbsp;", NOT_SUPPORTED_BG
+    return _result_cell(state) if state else "&nbsp;"
+
+
 COLUMN_VALUES = {
     "number":          _cell_number,
     "fw_version":      _cell_fw_version,
@@ -602,16 +833,30 @@ COLUMN_VALUES = {
     "pattern_version": _cell_pattern_version,
     "execution_time":  _cell_execution_time,
     "result":          _cell_result,
+    "cfw":             _cell_cfw,
+    "mst":             _cell_mst,
     "comment":         _cell_comment,
 }
 
 
+def _cell_body(value):
+    """把取值函式的回傳正規化成 (HTML, 底色)。"""
+    if isinstance(value, tuple):
+        return value[0], value[1]
+    return value, DATA_BG
+
+
 def _percent(width):
-    """把 `"22%"` 這種寬度變成數字。看不懂就當 0 —— 合併格會窄一點，但不會壞。"""
+    """把 `"41%"` 這種寬度變成數字。看不懂就當 0 —— 合併格會窄一點，但不會壞。"""
     try:
         return float(width.strip().rstrip("%"))
     except (AttributeError, ValueError):
         return 0.0
+
+
+def _trim_number(value):
+    """44.0 -> 44，44.5 -> 44.5。寬度寫成 `44.0%` 不會錯，但沒必要那樣難看。"""
+    return ("%g" % value)
 
 
 def _result_cell(result):

@@ -8,16 +8,18 @@ export_jira_report/
 ├── log_info_plan_jira_report.py     入口腳本：算壓縮檔的建議檔名（工具的，使用者不碰）
 ├── log_info_export_jira_report.py   入口腳本：產生報告與壓縮包（工具的，使用者不碰）
 └── function/
-    ├── Normal/             {export_jira_report.py, demo.png}
-    ├── Normal FW Compare/  {export_jira_report.py, demo.png}
-    └── Validation/         {export_jira_report.py, demo.png}
+    ├── Normal/                {export_jira_report.py, demo.png}
+    ├── Normal_FW_Compare/     {export_jira_report.py, demo.png}
+    ├── Validation/            {export_jira_report.py, demo.png}
+    └── Validation_FW_Compare/ {export_jira_report.py, demo.png}
 ```
 
 ## Jira Report Function
 
 現成的三個：`Normal`（同一個 FW、很多隻 pattern，依 category 分頁）、
-`Validation`（Normal 加上 CFW / MST 兩組判定）、`Normal FW Compare`（**同一隻
-pattern 跑很多個 FW 版本**，依 pattern 分頁，每一列是一個 FW 版本）。
+`Validation`（Normal 加上 CFW / MST 兩組判定），以及它們的 **FW Compare**
+版本 `Normal_FW_Compare` 與 `Validation_FW_Compare`（**同一隻 pattern 跑很多個
+FW 版本**，依 pattern 分頁，每一列是一個 FW 版本）。
 
 要做一個新的樣式，**複製一個現成的改**；不想讓它出現在清單上的話，資料夾
 名稱前面加底線。
