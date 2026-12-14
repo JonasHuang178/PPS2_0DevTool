@@ -67,3 +67,4 @@
 | `v3.20.0` | 2026-12-14 | Validation：CFW / MST 兩欄與 Total Passed 接上值。main 區段的 `Pattern support mode:` 決定哪一欄有東西（沒有的反灰），`Current mode is` 決定停在哪一組（前面的那一組算 PASS）；Total Passed 是 `[CFW]：25/40(62.5%), [MST]：0/0(0%)`，反灰不算分母、空白算分母不算分子 |
 | `v3.20.1` | 2026-12-14 | Validation：整行 `Pattern support mode:` 找不到時兩格留白（原本是兩格反灰）—— 那是「看不出來」，不是「沒有這一項」 |
 | `v3.21.0` | 2026-12-14 | 樣式多一個輸入 `inputs["only_failed"]`（畫面上 `Only failed log` 有沒有勾）。Validation 勾了的話 Total Passed 後面接一段 `(only failed log)` —— 那時候的通過率只是手上這幾份的 |
+| `v3.22.0` | 2026-12-14 | 新增報告樣式 **FW Compare**（同一隻 pattern 跑很多個 FW 版本）：不檢查 Device Version / Minor，改成只檢查 branch / SHA；依 pattern 名稱分頁，每一列是一個 FW 版本，Total Info 多 Pattern / FW Package Version（幾版 + 是哪幾版）/ Total Passed |
