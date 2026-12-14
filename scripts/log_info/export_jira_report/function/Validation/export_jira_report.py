@@ -15,9 +15,9 @@ MST Version 從 log 的 main 區段裡那一行取（見 MST_VERSION_RE），所
 樣式會把 log 再解析一次 —— 匯出文件裡只有解析好的欄位，沒有原文，而那一行
 目前不是 parser 認得的欄位。
 
-**Total Passed 與 CFW / MST 兩欄的內容還沒決定**，取值函式先回空字串：欄位
-先佔著位置，值之後再補 —— 先不放的話，補上來要連版面一起重排，而版面是
-已經談定的部分。
+CFW / MST 那兩欄與 Total Passed 都從 main 區段的兩行推出來（見 MODE_GROUPS
+上面那一段）：`Pattern support mode:` 決定哪一欄有東西（沒有的那一欄反灰），
+`Current mode is` 決定停在哪一組。
 
 **兩張表要長什麼樣，都在最上面那兩張表裡**：Total Info 的列是 `TOTAL_ROWS`，
 Tab Info 的欄是 `COLUMNS`。增刪、改名、調順序都改那裡，不必動下面的程式。
@@ -95,8 +95,46 @@ TOTAL_VALUE_BG    = "#ffffff"
 MST_VERSION_RE = re.compile(
     r"Find\s+MST\s+version\s+is\s+'(?P<version>[^']*)'\s+from\s+Jira\s+key\s*:",
     re.IGNORECASE)
-MST_SECTION   = "main"
+MAIN_SECTION  = "main"
 MST_NOT_FOUND = "Not found"
+
+
+# --- CFW / MST 兩欄怎麼判 --------------------------------------------------
+#
+# 同樣在 main 區段裡找兩行：
+#
+#     Pattern support mode: CFWB, CFW, MST      這份 pattern 支援哪幾種模式
+#     Current mode is MSTB                      跑到哪一種模式的時候停下來的
+#
+# 四種模式分成兩組，一組一欄。**MODE_GROUPS 的順序就是執行順序** ——
+# CFWB → CFW → MSTB → MST，後面那一組跑得到，代表前面那一組過了。
+MODE_GROUPS = (
+    ("cfw", ("CFWB", "CFW")),
+    ("mst", ("MSTB", "MST")),
+)
+
+SUPPORT_MODE_RE = re.compile(r"Pattern\s+support\s+mode\s*:\s*(?P<modes>.*)",
+                             re.IGNORECASE)
+CURRENT_MODE_RE = re.compile(r"Current\s+mode\s+is\s+(?P<mode>\S+)",
+                             re.IGNORECASE)
+
+# 模式名稱兩邊可能帶著引號、句點之類的東西，比對前先削掉。
+MODE_TRIM = " '\"`()[].,;:"
+
+# 那一組不在 support mode 裡：整格反灰，而且永遠不會有字。灰色與空白要分得
+# 出來 —— 空白是「支援、但這次沒跑到」，灰色是「這份 pattern 沒有這一項」，
+# 兩者在總計的分母上也是不同的待遇。
+NOT_SUPPORTED_BG = "#d5d8dc"
+
+# Total Passed 那一列的格式。
+#
+#     [CFW]：25/40(62.5%), [MST]：0/0(0%)
+#
+# 分母是「support mode 有這一組」的列數，分子是那之中寫著 PASS 的。空白的
+# （支援、但沒跑到，看不出是 PASS 還 FAIL）算分母不算分子 —— 算進分子等於
+# 把沒跑到的當成通過。
+TOTAL_PASSED_FORMAT = "[CFW]：{cfw}, [MST]：{mst}"
+TOTAL_PASSED_ITEM   = "{passed}/{total}({rate}%)"
 
 
 TOTAL_ROWS = (
@@ -140,6 +178,10 @@ CELL_BORDER = "border-width:0px 1px 1px 0px;"
 # 這張表目前的 COLUMNS 沒有 Result 那一欄，所以這兩個常數與 _cell_result()
 # 現在用不到。留著是因為「加一欄 Result」只要在 COLUMNS 加一行就好。
 RESULT_COLORS = {"PASS": "#16a085", "FAIL": "#c0392b"}
+
+# 判定字串。log 裡就是這兩個字，寫成常數是為了不要在六個地方各打一次。
+PASSED_VERDICT = "PASS"
+FAILED_VERDICT = "FAIL"
 
 # 沒有判定時顯示的字。解析不出來的 log 在更前面就擋掉了，這裡會遇到的是
 # 「log 完整但判定抓不到」。
@@ -233,11 +275,16 @@ def build_report(inputs):
 
     # 每一份 log 的 MST 版本。在這裡算一次 —— 它要重讀檔案，而 Total Info
     # 與（之後的）MST 那一欄都會用到。
-    mst_versions = [_mst_version_of(path) for path in inputs["log_paths"]]
+    # 每一份 log 要從原文裡挖的東西，在這裡一次算完（以 log 在匯出文件裡的
+    # 路徑當鍵）。Total Info 的 MST Version、明細表的 CFW / MST 兩欄、以及
+    # Total Passed 都讀它 —— 不先算的話，同一份 log 會被重複解析好幾次。
+    facts = {}
+    for entry, path in zip(logs, inputs["log_paths"]):
+        facts[entry["file"]["path"]] = _log_facts(path)
 
     parts = [_total_info(branch, sha, fw_version, total_seconds,
-                         gitlab, repo_path, logs, mst_versions),
-             _tab_info(logs, links)]
+                         gitlab, repo_path, logs, facts),
+             _tab_info(logs, links, facts)]
     return _readable("".join(parts))
 
 
@@ -367,7 +414,8 @@ def _total_mst_version(info):
     行，而不是印了不一樣的版本。真的全部都沒有才是 Not found。
     """
     found = collections.OrderedDict()
-    for entry, version in zip(info["logs"], info["mst_versions"]):
+    for entry in info["logs"]:
+        version = info["facts"][entry["file"]["path"]]["mst_version"]
         if version:
             found.setdefault(version, []).append(entry["file"]["path"])
 
@@ -384,7 +432,13 @@ def _total_mst_version(info):
 
 
 def _total_passed(info):
-    return ""
+    """`[CFW]：25/40(62.5%), [MST]：0/0(0%)`"""
+    tally = _mode_tally(info["logs"], info["facts"])
+    parts = {}
+    for key, (passed, total) in tally.items():
+        parts[key] = TOTAL_PASSED_ITEM.format(passed=passed, total=total,
+                                              rate=_rate(passed, total))
+    return _escape(TOTAL_PASSED_FORMAT.format(**parts))
 
 
 TOTAL_VALUES = {
@@ -399,7 +453,7 @@ TOTAL_VALUES = {
 
 
 def _total_info(branch, sha, fw_version, total_seconds, gitlab, repo_path,
-                logs, mst_versions):
+                logs, facts):
     # 標題是**產生這份報告的日期**，不是 log 的日期：同一批 log 整理兩次會是
     # 兩份報告，而讀報告的人要知道他看的是哪一次整理的。
     today = datetime.datetime.now().strftime("%Y%m%d")
@@ -412,7 +466,7 @@ def _total_info(branch, sha, fw_version, total_seconds, gitlab, repo_path,
         "gitlab":        gitlab,
         "repo_path":     repo_path,
         "logs":          logs,
-        "mst_versions":  mst_versions,
+        "facts":         facts,
     }
 
     out = ['<p dir="auto"><b style="font-size:24px; text-align:start">'
@@ -447,7 +501,7 @@ def _total_info(branch, sha, fw_version, total_seconds, gitlab, repo_path,
 # Tab Info
 # ---------------------------------------------------------------------------
 
-def _tab_info(logs, links):
+def _tab_info(logs, links, facts):
     # 依 category 分組。分頁與組內的列都照名稱排序 —— 順序若取決於哪一份 log
     # 先被掃到，同一批 log 換個掃描順序就會換一個排法，而兩份報告擺在一起比
     # 的時候，那種差異看起來像是內容不同。
@@ -476,7 +530,7 @@ def _tab_info(logs, links):
     for index, (category, entries) in enumerate(groups.items()):
         out.append('<div class="%stab-data-panel" name="tab%d">'
                    % ("active " if index == 0 else "", index))
-        out.append(_tab_table(entries, links))
+        out.append(_tab_table(entries, links, facts))
         out.append('</div>')
 
     out.append('</div></div>')
@@ -493,7 +547,7 @@ def _natural_key(name):
             for part in re.split(r"(\d+)", name)]
 
 
-def _tab_table(entries, links):
+def _tab_table(entries, links, facts):
     out = ['<table border="1" class="jeditorTable" '
            'style="border-width: 1px 1px 1px 1px; width:100%;"><tbody>',
            '<tr>']
@@ -510,7 +564,7 @@ def _tab_table(entries, links):
         total += seconds
 
         cell = {"number": number, "entry": entry, "seconds": seconds,
-                "links": links}
+                "links": links, "facts": facts}
 
         out.append('<tr>')
         for title, width, align, source in COLUMNS:
@@ -519,12 +573,15 @@ def _tab_table(entries, links):
                     "「%s」那一欄要的值 %r 不存在，可以用的有：%s"
                     % (title, source, "、".join(sorted(COLUMN_VALUES))))
 
+            # 取值函式可以回一段 HTML，也可以回 (HTML, 底色) —— 反灰的格子
+            # 要的是底色，而把底色拆成另一張表的話，兩張表遲早會對不起來。
+            body, background = _cell_body(COLUMN_VALUES[source](cell))
+
             # 資料格不粗體。表頭與最後一列的總計才粗 —— 那兩個是「要先看到
             # 的」，而每一格都粗等於沒有任何一格被指出來。
             out.append('<td dir="auto" style="background-color:%s; %s '
                        'text-align:%s; width:%s;">%s</td>'
-                       % (DATA_BG, CELL_BORDER, align, width,
-                          COLUMN_VALUES[source](cell)))
+                       % (background, CELL_BORDER, align, width, body))
         out.append('</tr>')
 
     out.append(_total_row(total))
@@ -558,22 +615,112 @@ def _total_row(total_seconds):
     return "".join(out)
 
 
-def _mst_version_of(path):
-    """從一份 log 的 main 區段裡取 MST 版本，沒有就回空字串。
+def _log_facts(path):
+    """從一份 log 的 main 區段裡挖出這個樣式要的三件事。
 
-    這裡會把 log 再解析一次。匯出文件裡只有解析好的欄位，沒有原文 ——
-    而 MST 這一行目前不是 parser 認得的欄位（它只在驗證這邊用得到）。等格式
-    穩定了要搬進 parser 的話，這個函式就會變成讀 `entry["info"]`。
+    一次讀完三樣（MST 版本、support mode、current mode）而不是各讀一次：
+    這裡每呼叫一次就把整份 log 再解析一次，分三次等於同一份檔案解析三遍。
+
+    匯出文件裡只有解析好的欄位、沒有原文，而這三行目前都不是 parser 認得的
+    欄位（只有驗證這邊用得到）。等格式穩定了要搬進 parser 的話，這個函式就
+    會變成讀 `entry["info"]`。
     """
     section = pps_log_utils.parse_file(path, include_lines=True) \
-              ["sections"].get(MST_SECTION) or {}
+              ["sections"].get(MAIN_SECTION) or {}
+
+    facts = {"mst_version": "", "support": (), "current": ""}
 
     # include_lines=True 時 `text` 是那一段的行陣列（不是一整串）。
     for line in (section.get("text") or []):
         hit = MST_VERSION_RE.search(line)
+        if hit and not facts["mst_version"]:
+            facts["mst_version"] = hit.group("version").strip()
+
+        hit = SUPPORT_MODE_RE.search(line)
+        if hit and not facts["support"]:
+            facts["support"] = tuple(
+                mode.strip(MODE_TRIM).upper()
+                for mode in hit.group("modes").split(",")
+                if mode.strip(MODE_TRIM))
+
+        hit = CURRENT_MODE_RE.search(line)
         if hit:
-            return hit.group("version").strip()
-    return ""
+            # 取**最後一個**：模式是一路往下跑的，最後印出來的那一個才是
+            # 停下來的地方。前面那幾個是已經過去的模式。
+            facts["current"] = hit.group("mode").strip(MODE_TRIM).upper()
+
+    return facts
+
+
+def _mode_results(entry, facts):
+    """一份 log 的 CFW / MST 兩格各自是什麼。
+
+    回傳 `{"cfw": 狀態, "mst": 狀態}`，狀態有四種：
+
+        None     這一組不在 support mode 裡 —— 反灰，不列入總計
+        "PASS"   過了
+        "FAIL"   停在這一組
+        ""       支援、但這次沒跑到（看不出是 PASS 還 FAIL）—— 列入分母
+
+    判定的依據：
+
+    * 整份 log 是 PASS  → 沒反灰的每一格都是 PASS。
+    * 否則看 `Current mode is` 停在哪一組：那一組 FAIL，**排在它前面的那幾
+      組是 PASS**（執行順序是 CFWB → CFW → MSTB → MST，跑得到後面代表前面
+      過了），排在後面的留白。
+    * 找不到 `Current mode is` → 兩格都留白。那是「看不出來」，不是通過。
+    """
+    state = {}
+    for key, members in MODE_GROUPS:
+        supported = any(mode in facts["support"] for mode in members)
+        state[key] = "" if supported else None
+
+    if entry["info"]["log"]["result"] == PASSED_VERDICT:
+        for key in state:
+            if state[key] is not None:
+                state[key] = PASSED_VERDICT
+        return state
+
+    stopped = None
+    for index, (_key, members) in enumerate(MODE_GROUPS):
+        if facts["current"] and facts["current"] in members:
+            stopped = index
+
+    if stopped is None:
+        return state            # 兩格留白
+
+    for index, (key, _members) in enumerate(MODE_GROUPS):
+        if state[key] is None:
+            continue            # 反灰的那一組不會有字
+        if index < stopped:
+            state[key] = PASSED_VERDICT
+        elif index == stopped:
+            state[key] = FAILED_VERDICT
+
+    return state
+
+
+def _mode_tally(logs, facts_of):
+    """整份報告的 CFW / MST 各自 (PASS 幾個, 總共幾個)。"""
+    tally = collections.OrderedDict((key, [0, 0]) for key, _ in MODE_GROUPS)
+
+    for entry in logs:
+        state = _mode_results(entry, facts_of[entry["file"]["path"]])
+        for key, _members in MODE_GROUPS:
+            if state[key] is None:
+                continue        # 沒有這一項，分母都不算
+            tally[key][1] += 1
+            if state[key] == PASSED_VERDICT:
+                tally[key][0] += 1
+
+    return tally
+
+
+def _rate(passed, total):
+    """百分比：一位小數，尾數的 0 去掉（62.5、50、0）。總數 0 時是 0。"""
+    if not total:
+        return "0"
+    return _trim_number(round(passed * 100.0 / total, 1))
 
 
 # --- 每一欄的取值 ----------------------------------------------------------
@@ -609,16 +756,21 @@ def _cell_comment(cell):
     return ""
 
 
-# --- 還沒決定內容的兩欄 ----------------------------------------------------
-#
-# 和 Total Info 那三列同理：欄位先佔著位置，值之後再補。
-
 def _cell_cfw(cell):
-    return ""
+    return _mode_cell(cell, "cfw")
 
 
 def _cell_mst(cell):
-    return ""
+    return _mode_cell(cell, "mst")
+
+
+def _mode_cell(cell, key):
+    """CFW / MST 那一格：有判定就上色，反灰的回 (空字串, 灰底)。"""
+    state = _mode_results(cell["entry"],
+                          cell["facts"][cell["entry"]["file"]["path"]])[key]
+    if state is None:
+        return "&nbsp;", NOT_SUPPORTED_BG
+    return _result_cell(state) if state else "&nbsp;"
 
 
 COLUMN_VALUES = {
@@ -631,6 +783,13 @@ COLUMN_VALUES = {
     "mst":            _cell_mst,
     "comment":        _cell_comment,
 }
+
+
+def _cell_body(value):
+    """把取值函式的回傳正規化成 (HTML, 底色)。"""
+    if isinstance(value, tuple):
+        return value[0], value[1]
+    return value, DATA_BG
 
 
 def _percent(width):
