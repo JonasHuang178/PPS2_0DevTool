@@ -7,10 +7,17 @@
     Tab Info     jeditor 分頁，一個 category 一個分頁，每個分頁一張表
                  （欄由 COLUMNS 決定），最後一列是那個 category 的總執行時間
 
-與 Normal 的差別：Total Info 多了 CFW Version / MST Version / Total Passed，
-明細表把 Result 換成 CFW 與 MST。**那五個的內容都還沒決定**，取值函式先回
-空字串 —— 欄位先佔著位置，值之後再補；先不放的話，補上來要連版面一起重排，
-而版面是已經談定的部分。
+與 Normal 的差別：Total Info 把 FW Package Version 換成 **CFW Version**
+（同一個值：Device Info 的 Version-Minor）與 **MST Version**，並多一列
+Total Passed；明細表把 Result 換成 **CFW** 與 **MST** 兩欄。
+
+MST Version 從 log 的 main 區段裡那一行取（見 MST_VERSION_RE），所以這個
+樣式會把 log 再解析一次 —— 匯出文件裡只有解析好的欄位，沒有原文，而那一行
+目前不是 parser 認得的欄位。
+
+**Total Passed 與 CFW / MST 兩欄的內容還沒決定**，取值函式先回空字串：欄位
+先佔著位置，值之後再補 —— 先不放的話，補上來要連版面一起重排，而版面是
+已經談定的部分。
 
 **兩張表要長什麼樣，都在最上面那兩張表裡**：Total Info 的列是 `TOTAL_ROWS`，
 Tab Info 的欄是 `COLUMNS`。增刪、改名、調順序都改那裡，不必動下面的程式。
@@ -48,6 +55,8 @@ import collections
 import datetime
 import re
 
+from script_utils import pps_log_utils
+
 # --- 要連到哪個 GitLab 專案 ------------------------------------------------
 #
 # pattern 原始碼的專案路徑，也就是 GitLab 網址 `https://<伺服器>/` 後面那一段
@@ -75,6 +84,21 @@ TOTAL_VALUE_BG    = "#ffffff"
 # 左邊那一欄純粹是顯示用的字，想叫什麼都可以；右邊那個名字要在下面的
 # TOTAL_VALUES 裡找得到，找不到會在產報告時就報錯並指名是哪一列 —— 打錯字
 # 的話那一列會變空白，而空白在報告上看起來像「這份 log 沒有這個資訊」。
+# MST 版本：在 log 的 main 區段裡找這一行
+#
+#     Find MST version is 'xxx' from Jira key: 'ABC-123'
+#
+# 找得到就把引號裡那一段填進 Total Info，找不到填 MST_NOT_FOUND。
+#
+# 只在 main 裡找（MST_SECTION）：同一句話如果在收尾又出現一次，取到的仍然
+# 是執行當下那一個。`Jira key` 後面那一段不收 —— 現在沒有地方要顯示它。
+MST_VERSION_RE = re.compile(
+    r"Find\s+MST\s+version\s+is\s+'(?P<version>[^']*)'\s+from\s+Jira\s+key\s*:",
+    re.IGNORECASE)
+MST_SECTION   = "main"
+MST_NOT_FOUND = "Not found"
+
+
 TOTAL_ROWS = (
     ("Tool branch",          "branch"),
     ("Tool SHA",             "sha"),
@@ -207,8 +231,12 @@ def build_report(inputs):
     links = _JiraLinks(inputs.get("jira"),
                        [entry["info"]["pattern"]["name"] for entry in logs])
 
+    # 每一份 log 的 MST 版本。在這裡算一次 —— 它要重讀檔案，而 Total Info
+    # 與（之後的）MST 那一欄都會用到。
+    mst_versions = [_mst_version_of(path) for path in inputs["log_paths"]]
+
     parts = [_total_info(branch, sha, fw_version, total_seconds,
-                         gitlab, repo_path),
+                         gitlab, repo_path, logs, mst_versions),
              _tab_info(logs, links)]
     return _readable("".join(parts))
 
@@ -324,11 +352,35 @@ def _total_execution_time(info):
 # 先不放的話，之後補上來要連版面一起重排，而版面是已經談定的部分。
 
 def _total_cfw_version(info):
-    return ""
+    # 就是 Device Info 的 Version-Minor，和 Normal 的 FW Package Version
+    # 同一個值（一致性檢查也同一條）。
+    return _escape(info["fw_version"])
 
 
 def _total_mst_version(info):
-    return ""
+    """每一份 log 的 MST 版本應該相同，取那一個；都沒有的話是 Not found。
+
+    不一致就拋例外，和 branch / SHA 同一條規則 —— 這一列只寫得下一個值，
+    挑其中一個等於對讀報告的人說謊。
+
+    「有些 log 找得到、有些找不到」不算不一致：找不到的那幾份只是沒印那一
+    行，而不是印了不一樣的版本。真的全部都沒有才是 Not found。
+    """
+    found = collections.OrderedDict()
+    for entry, version in zip(info["logs"], info["mst_versions"]):
+        if version:
+            found.setdefault(version, []).append(entry["file"]["path"])
+
+    if not found:
+        return _escape(MST_NOT_FOUND)
+
+    if len(found) > 1:
+        raise ValueError(
+            "每一份 log 的 MST version 應該相同，但出現了不同的值：%s"
+            % "；".join("%s（%s）" % (version, "、".join(paths))
+                        for version, paths in found.items()))
+
+    return _escape(next(iter(found)))
 
 
 def _total_passed(info):
@@ -346,7 +398,8 @@ TOTAL_VALUES = {
 }
 
 
-def _total_info(branch, sha, fw_version, total_seconds, gitlab, repo_path):
+def _total_info(branch, sha, fw_version, total_seconds, gitlab, repo_path,
+                logs, mst_versions):
     # 標題是**產生這份報告的日期**，不是 log 的日期：同一批 log 整理兩次會是
     # 兩份報告，而讀報告的人要知道他看的是哪一次整理的。
     today = datetime.datetime.now().strftime("%Y%m%d")
@@ -358,6 +411,8 @@ def _total_info(branch, sha, fw_version, total_seconds, gitlab, repo_path):
         "total_seconds": total_seconds,
         "gitlab":        gitlab,
         "repo_path":     repo_path,
+        "logs":          logs,
+        "mst_versions":  mst_versions,
     }
 
     out = ['<p dir="auto"><b style="font-size:24px; text-align:start">'
@@ -501,6 +556,24 @@ def _total_row(total_seconds):
                    % (BLANK_BG, BLANK_BG, CELL_BORDER, width, body))
     out.append('</tr>')
     return "".join(out)
+
+
+def _mst_version_of(path):
+    """從一份 log 的 main 區段裡取 MST 版本，沒有就回空字串。
+
+    這裡會把 log 再解析一次。匯出文件裡只有解析好的欄位，沒有原文 ——
+    而 MST 這一行目前不是 parser 認得的欄位（它只在驗證這邊用得到）。等格式
+    穩定了要搬進 parser 的話，這個函式就會變成讀 `entry["info"]`。
+    """
+    section = pps_log_utils.parse_file(path, include_lines=True) \
+              ["sections"].get(MST_SECTION) or {}
+
+    # include_lines=True 時 `text` 是那一段的行陣列（不是一整串）。
+    for line in (section.get("text") or []):
+        hit = MST_VERSION_RE.search(line)
+        if hit:
+            return hit.group("version").strip()
+    return ""
 
 
 # --- 每一欄的取值 ----------------------------------------------------------
