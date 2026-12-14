@@ -420,7 +420,11 @@ STRICT_LOG_JSON_VERSION = False
 # 不是把 doc["info"] 整個倒出來：那邊的分組會隨 pps_log_utils 的規則表增減，
 # 而這支腳本吐出去的 JSON 是給別人接的 —— 列出來的話，上游多一組欄位不會
 # 無聲地改變這裡的輸出形狀。
-FACTS_INFO_GROUPS = ("log", "device", "pattern", "git_pattern")
+#
+# stage 是各段自己的判定（pre / main / post 各一個字串，加上最早失敗的那一段）。
+# 它和 log 那一組不一樣：log 是**整次執行**的判定，stage 是一段一段的。舊版面
+# 產的 JSON 沒有這一組，取不到時就是空的 dict —— 不會因此壞掉。
+FACTS_INFO_GROUPS = ("log", "stage", "device", "pattern", "git_pattern")
 
 # --- 值的來源檢查 ---------------------------------------------------------
 

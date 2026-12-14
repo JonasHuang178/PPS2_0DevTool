@@ -253,13 +253,13 @@ python tools/build_single_file.py
 
 ```
   collect_rules_from_confluence   1718 行  tools/collect_rules_from_confluence.py
-  analyze_log                     3212 行  tools/analyze_log.py
+  analyze_log                     3216 行  tools/analyze_log.py
   format_report_note               554 行  tools/format_report_note.py
   run_all                          500 行  tools/run_all.py
   fa_entry                         324 行  tools/fa_entry.py
 
 寫出 : /…/tools/add_note.py
-共   : 6659 行、215847 字元（5 支來源 6308 行）
+共   : 6663 行、216003 字元（5 支來源 6312 行）
 ```
 
 `add_note.py` 就是要上傳的那一個檔案。命令列和 `run_all.py` 一模一樣：
@@ -1329,7 +1329,7 @@ VERDICT_EVIDENCE = "* 判定依據：{evidence}"
 ```
 ====（72 個 =）              ┐
 PPS 2.0 Pattern Execute Log  │ front_info   沒有 timestamp
-====                         │ APP Release Version、[Device Info]
+====                         │ APP Release Version、[Device Information]
 DeviceName / Capacity / ...  │
                              ┘ ← 在下一行的前一行結束
 ----> Start Test....         ┐ pre          pre-process()
@@ -1795,7 +1795,7 @@ python tools/analyze_log.py --log-json log.json --facts > facts.json
 
 ```json
 {
-  "schema_version": 16,
+  "schema_version": 19,
   "log": "/.../sample_fail.log",
   "line_count": 51,
   "truncated_at": null,
@@ -1805,6 +1805,7 @@ python tools/analyze_log.py --log-json log.json --facts > facts.json
   "result_block_lines": [44, 47],
   "info": {
     "log":         { "result": "FAIL", "execute_time": "00:01:45" },
+    "stage":       { "pre": "PASS", "main": "FAIL", "post": "PASS", "failed": "Main Process" },
     "device":      { "name": "0x5021", "capacity": "512 GB", "minor": "000057", ... },
     "pattern":     { "name": "PPS2_E21T_RDT", "author": "Wendy Lin", "version": "v1.3.9", ... },
     "git_pattern": { "branch": "feature/e21t-retry", "sha": "0011223344556677-dirty", ... }
@@ -1848,6 +1849,15 @@ python tools/analyze_log.py --log-json log.json --facts > facts.json
 `info` 的欄位分組由設定區的 `FACTS_INFO_GROUPS` 決定 —— 列出來而不是把
 `pps_log_utils` 的 `info` 整個倒出來，這樣上游多一組欄位不會無聲地改變這裡的
 輸出形狀。
+
+`log` 和 `stage` 不是同一件事，別看混了：`log` 是**整次執行**的判定（結果區塊
+那一行的 `[Test Pass ]` / `[Test Fail ]`），`stage` 是**一段一段**的判定，三段
+各一個字串，外加 `failed` —— 最早判定 FAIL 的那一段。整段沒跑到時是 `Not Run`
+（pre 失敗的 log 本來就不會有 main，那是正常的執行結果，不是解析失敗），讀不到
+時是空字串。`post` 的 FAIL 會附上掛掉的小區域，寫成 `FAIL (Exit Test)`。
+
+舊版面產的 log JSON 沒有這一組（它是 `schema_version` 19 才有的），那時候
+`stage` 就是一個空的 `{}` —— 只警告，照跑。
 
 #### 想看給人讀的版面：`pps_log.py`
 
@@ -1936,7 +1946,7 @@ diff a.txt b.txt          # 沒有差異
 表示這幾塊變了。想改成擋下來就把設定區的 `STRICT_LOG_JSON_VERSION` 設成 `True`。
 
 ```
-⚠️ log.json 的 schema_version 是 3，這支腳本配的 pps_log_utils 是 16：照跑，但某一段讀不到的話先想這件事。
+⚠️ log.json 的 schema_version 是 16，這支腳本配的 pps_log_utils 是 19：照跑，但某一段讀不到的話先想這件事。
 ```
 
 #### 什麼時候一步跑就好
