@@ -120,6 +120,9 @@ def main():
         "jira": jira,
         "gitlab": gitlab,
         "gitlab_repo_path": req["params"]["gitlab_repo_path"],
+        # 樣式要知道手上這幾份是不是篩過的：只收 FAIL 的時候，任何「通過率」
+        # 都只是這幾份的通過率，而讀報告的人會以為那是整輪的。
+        "only_failed": only_failed,
     }
 
     script_io.progress("產生報告…")

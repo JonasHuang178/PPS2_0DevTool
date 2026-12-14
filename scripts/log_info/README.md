@@ -66,3 +66,4 @@
 | `v3.19.0` | 2026-12-14 | Validation：CFW Version 接上 Device Info 的 Version-Minor（與 Normal 的 FW Package Version 同一個值與同一條一致性檢查）；MST Version 從 log 的 main 區段找 `Find MST version is '…' from Jira key:`，都找不到顯示 `Not found`，值不一致就報錯 |
 | `v3.20.0` | 2026-12-14 | Validation：CFW / MST 兩欄與 Total Passed 接上值。main 區段的 `Pattern support mode:` 決定哪一欄有東西（沒有的反灰），`Current mode is` 決定停在哪一組（前面的那一組算 PASS）；Total Passed 是 `[CFW]：25/40(62.5%), [MST]：0/0(0%)`，反灰不算分母、空白算分母不算分子 |
 | `v3.20.1` | 2026-12-14 | Validation：整行 `Pattern support mode:` 找不到時兩格留白（原本是兩格反灰）—— 那是「看不出來」，不是「沒有這一項」 |
+| `v3.21.0` | 2026-12-14 | 樣式多一個輸入 `inputs["only_failed"]`（畫面上 `Only failed log` 有沒有勾）。Validation 勾了的話 Total Passed 後面接一段 `(only failed log)` —— 那時候的通過率只是手上這幾份的 |

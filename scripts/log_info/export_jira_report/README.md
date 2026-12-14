@@ -38,6 +38,7 @@ def build_report(inputs):
     jira     = inputs["jira"]        # 查 Jira（見下）
     gitlab   = inputs["gitlab"]      # 組 GitLab 連結（見下）
     repo     = inputs["gitlab_repo_path"]   # 畫面上那一格填的專案路徑（見下）
+    only     = inputs["only_failed"]        # 手上這幾份是不是篩過的（見下）
     return "<table>…</table>"
 ```
 
@@ -52,6 +53,15 @@ def build_report(inputs):
 `inputs["export"]` 長什麼樣，最快的方法是按畫面上的 **Export JSON** 匯出一份
 來看 —— 那一份和這裡拿到的是同一個形狀（見
 [`docs/log-info/cli.md`](../../../docs/log-info/cli.md)）。
+
+### `inputs["only_failed"]`
+
+畫面上 `Only failed log` 有沒有勾。勾了的話 `inputs["export"]` 裡**只剩判定
+為 Fail 的那幾份** —— 樣式拿到的是篩過的一批。
+
+**報告裡任何「幾分之幾」「通過率」都要把這件事講出來**，不然讀報告的人會
+把它當成整輪測試的數字。Validation 的做法是在 Total Passed 那一列後面接一
+段 `(only failed log)`。沒有統計數字的樣式（例如 Normal）用不到這個值。
 
 ### `inputs["gitlab_repo_path"]`
 

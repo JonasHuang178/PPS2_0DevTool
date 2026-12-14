@@ -136,6 +136,10 @@ NOT_SUPPORTED_BG = "#d5d8dc"
 TOTAL_PASSED_FORMAT = "[CFW]：{cfw}, [MST]：{mst}"
 TOTAL_PASSED_ITEM   = "{passed}/{total}({rate}%)"
 
+# 勾了 Only failed log 時接在那一列後面。手上只剩 FAIL 的那幾份，算出來的
+# 通過率當然很低 —— 不講的話，讀報告的人會把它當成整輪測試的通過率。
+ONLY_FAILED_NOTE = " (only failed log)"
+
 
 TOTAL_ROWS = (
     ("Tool branch",          "branch"),
@@ -283,7 +287,8 @@ def build_report(inputs):
         facts[entry["file"]["path"]] = _log_facts(path)
 
     parts = [_total_info(branch, sha, fw_version, total_seconds,
-                         gitlab, repo_path, logs, facts),
+                         gitlab, repo_path, logs, facts,
+                         inputs.get("only_failed")),
              _tab_info(logs, links, facts)]
     return _readable("".join(parts))
 
@@ -438,7 +443,11 @@ def _total_passed(info):
     for key, (passed, total) in tally.items():
         parts[key] = TOTAL_PASSED_ITEM.format(passed=passed, total=total,
                                               rate=_rate(passed, total))
-    return _escape(TOTAL_PASSED_FORMAT.format(**parts))
+
+    text = TOTAL_PASSED_FORMAT.format(**parts)
+    if info["only_failed"]:
+        text += ONLY_FAILED_NOTE
+    return _escape(text)
 
 
 TOTAL_VALUES = {
@@ -453,7 +462,7 @@ TOTAL_VALUES = {
 
 
 def _total_info(branch, sha, fw_version, total_seconds, gitlab, repo_path,
-                logs, facts):
+                logs, facts, only_failed):
     # 標題是**產生這份報告的日期**，不是 log 的日期：同一批 log 整理兩次會是
     # 兩份報告，而讀報告的人要知道他看的是哪一次整理的。
     today = datetime.datetime.now().strftime("%Y%m%d")
@@ -467,6 +476,7 @@ def _total_info(branch, sha, fw_version, total_seconds, gitlab, repo_path,
         "repo_path":     repo_path,
         "logs":          logs,
         "facts":         facts,
+        "only_failed":   only_failed,
     }
 
     out = ['<p dir="auto"><b style="font-size:24px; text-align:start">'
