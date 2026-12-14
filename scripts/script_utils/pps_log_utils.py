@@ -82,7 +82,8 @@ __all__ = ["SCHEMA_VERSION", "SECTION_ORDER", "SECTIONS", "FIELD_PATHS",
            "Section", "split_sections", "parse_entry",
            "find_result_block", "parse_test_result", "empty_test_result",
            "empty_info", "parse_fields", "parse_text", "parse_file",
-           "section_gaps", "skipped_sections", "truncated_at", "post_verdict"]
+           "section_gaps", "skipped_sections", "truncated_at", "post_verdict",
+           "stage_fields"]
 
 # 輸出結構的版號。欄位增刪或改名時累加。
 #
@@ -92,7 +93,7 @@ __all__ = ["SCHEMA_VERSION", "SECTION_ORDER", "SECTIONS", "FIELD_PATHS",
 #   1  只有 info（鍵 : 值 的扁平結果）
 #   2  加上 sections（五段切割）與 truncated_at
 #   3  加上 test_result（post 末尾結果區塊的判定與執行時間）
-SCHEMA_VERSION = 16
+SCHEMA_VERSION = 19
 
 
 # ---------------------------------------------------------------------------
@@ -711,6 +712,26 @@ def truncated_at(sections):
 # 判定」有用得多。
 VERDICT_RE = re.compile(r"\[\s*Test\s+(?P<verdict>[A-Za-z]+)\s*\]")
 
+# category 可能帶著共用程式庫的副檔名（`mp_cpp.so`）。那是檔名的一部分，
+# 不是 category 本身 —— 同一個 category 在版本字串裡帶 `.so`、在別處不帶的話，
+# 兩邊就比不起來，而分頁上也會出現 `mp_cpp.so` 這種給機器看的字。
+#
+# 只拿掉結尾那一個，不是把最後一個點之後的東西都砍掉：category 裡本來就可能
+# 有點（`e27t.v2`），砍過頭的症狀是分頁名稱少一截，而那看起來像是 log 的問題。
+LIBRARY_SUFFIX = ".so"
+
+
+def _strip_library_suffix(category):
+    """`mp_cpp.so` → `mp_cpp`；沒有那個結尾就原樣回傳。
+
+    整個值就是 `.so` 時不動它：拿掉之後剩下空字串，而空的 category 在分頁上
+    是「(no category)」—— 那比一個怪名字更難查。
+    """
+    if category.endswith(LIBRARY_SUFFIX) and category != LIBRARY_SUFFIX:
+        return category[:-len(LIBRARY_SUFFIX)]
+    return category
+
+
 # Pattern Name：判定那一行的**下一行**，格式
 #
 #     CATEGORY, PATTERN NAME - PATTERN NAME
@@ -883,7 +904,8 @@ def parse_test_result(sections):
 
         hit = PATTERN_NAME_RE.match(raw)
         if hit:
-            result["pattern_category"] = hit.group("category")
+            result["pattern_category"] = _strip_library_suffix(
+                hit.group("category"))
             name = hit.group("name")
 
             # " - " 兩側應該相同。相同時留一份，不同時原樣留著並記一筆 ——
@@ -1016,6 +1038,9 @@ def git_version_fields(message):
         logger.debug("版本字串兩處的 category 不一致：%r 與 %r",
                      category, hit.group("category2"))
 
+    # 比對用原樣（兩處本來就該一字不差），回傳時才去掉 .so。
+    category = _strip_library_suffix(category)
+
     dirty = bool(hit.group("dirty"))
     sha = hit.group("sha")
 
@@ -1046,8 +1071,61 @@ TAIL_REGION = "post_onwards"
 RESULT_REGION = TAIL_REGION
 
 
+# 第二個衍生區域：front_info 裡 `Device Information` 那一行之後的那一塊。
+#
+# 為什麼要它：device 的七個鍵（`Version`、`Minor`…）都是常見字，而 front_info
+# 的開頭還有工具自己的檔頭。真實的 log 在 `[Device Information]` 之前就出現過一行
+# `Version : <工具的版本>`，而規則取第一個對上的 —— 畫面上那一格於是顯示工具
+# 的版本，看起來像是「有讀到，只是值不對」，比空白更難發現。
+#
+# 綁在區塊上之後，那一行之前出現幾次 `Version` 都不影響。
+DEVICE_REGION = "device_info_block"
+
+# 區塊的入口：**含有這段子字串**的那一行（大小寫不計）。不要求整行長成
+# `[...]`，也不比對括號 —— 認的是那幾個字，`[Device Information]` 與
+# `--- Device Information ---` 都算。
+#
+# 要完整的 `Device Information`，`[Device Info]` **不算**：那是舊版（或別的
+# 程式產生）的檔頭，而它底下那幾行的語意不保證一樣。認錯區塊取到的值會原樣
+# 顯示在畫面上，看起來像是對的。
+DEVICE_HEADER_TEXT = "device information"
+
+# 區塊結束：下一個 `[...]` 標頭（沒有下一個就到 front_info 結尾）。
+BLOCK_HEADER_RE = re.compile(r"^\s*\[[^\]]*\]\s*$")
+
+
+def device_region_lines(lines):
+    """front_info 裡屬於 Device Information 區塊的那幾行。
+
+    找不到那一行就回**空的**，七個欄位一起空白，並留一筆 warn。
+
+    不退回「整段 front_info 再找一次」：那正是這個區塊要解決的問題 —— 檔頭
+    別處的 `Version :` 會被當成機種版本，而畫面上看起來是有值的，沒有人會去
+    懷疑它。欄位空白是看得見的，取到別人的值不是。
+    """
+    start = None
+    for index, line in enumerate(lines):
+        if DEVICE_HEADER_TEXT in line.lower():
+            start = index + 1
+            break
+
+    if start is None:
+        logger.warn("front_info 裡找不到 Device Information，device 七個欄位留空")
+        return []
+
+    block = []
+    for line in lines[start:]:
+        if BLOCK_HEADER_RE.match(line):
+            break           # 下一個區塊開始了
+        block.append(line)
+    return block
+
+
 def region_lines(sections, name):
-    """規則要搜的那幾行。普通區段就是它自己，TAIL_REGION 是衍生區域。"""
+    """規則要搜的那幾行。普通區段就是它自己，另外兩個是衍生區域。"""
+    if name == DEVICE_REGION:
+        return device_region_lines(region_lines(sections, "front_info"))
+
     if name != TAIL_REGION:
         section = sections.get(name)
         if section is None or not section.present or not section.lines:
@@ -1083,13 +1161,14 @@ FIELD_RULES = (
     ("front_info", "pattern", "tool_version",
      prefix_value("APP Release Version")),
 
-    ("front_info", "device", "name",          prefix_value("DeviceName")),
-    ("front_info", "device", "capacity",      prefix_value("Capacity")),
-    ("front_info", "device", "version",       prefix_value("Version")),
-    ("front_info", "device", "model_number",  prefix_value("ModelNumber")),
-    ("front_info", "device", "serial_number", prefix_value("SerialNumber")),
-    ("front_info", "device", "chip_id",       prefix_value("Chip ID")),
-    ("front_info", "device", "minor",         prefix_value("Minor")),
+    # device 的七欄只在 Device Information 區塊裡找（見 DEVICE_REGION）。
+    (DEVICE_REGION, "device", "name",          prefix_value("DeviceName")),
+    (DEVICE_REGION, "device", "capacity",      prefix_value("Capacity")),
+    (DEVICE_REGION, "device", "version",       prefix_value("Version")),
+    (DEVICE_REGION, "device", "model_number",  prefix_value("ModelNumber")),
+    (DEVICE_REGION, "device", "serial_number", prefix_value("SerialNumber")),
+    (DEVICE_REGION, "device", "chip_id",       prefix_value("Chip ID")),
+    (DEVICE_REGION, "device", "minor",         prefix_value("Minor")),
 )
 
 
@@ -1124,13 +1203,17 @@ PATTERN_FIELDS_FROM_TEST_RESULT = (
 #
 #     PPS2_E27T_RDT-PPS2_E27T_RDT - Author : Jonas, Version : v1.1.0(g3f9a1c7d)
 #
-# 前面那一段是 pattern 名稱重複兩次。靠 `- Author` 這個**字面**切開，而不是
+# 前面那一段是 pattern 名稱重複兩次。靠 `Author` 這個**字面**切開，而不是
 # 靠「第幾個連字號」：pattern 名稱裡本來就可能有連字號（PPS2-E27T-RDT），
 # 數連字號會在那種名稱上切錯，而切錯之後 author 看起來仍然像一個正常的值。
 #
+# 名稱與 Author 之間是 `->`，箭頭完整，不收單獨一個 `-`：log 裡就是寫 `->`，
+# 多收一種沒見過的寫法等於多一條沒有樣本蓋到的路。對不上時 Author / Version /
+# SHA **三個一起空**（它們是同一條規則一次取出來的），而不是某一欄抓不到。
+#
 # 括號裡的 SHA 前面同樣有一個 g（和版本字串那一行一致）。
 PATTERN_AUTHOR_RE = re.compile(
-    r"^\s*(?P<prefix>.*?)\s*-\s*Author\s*" + _SEPARATOR_CLASS + r"\s*"
+    r"^\s*(?P<prefix>.*?)\s*->\s*Author\s*" + _SEPARATOR_CLASS + r"\s*"
     r"(?P<author>[^,]+?)\s*,\s*"
     r"Version\s*" + _SEPARATOR_CLASS + r"\s*"
     r"(?P<version>[^()]+?)\s*"
@@ -1206,6 +1289,96 @@ def pattern_fields_from_result(result):
     return fields, found
 
 
+# ---------------------------------------------------------------------------
+# 階段判定 → info["stage"]（只記錄，畫面不顯示）
+# ---------------------------------------------------------------------------
+#
+# 畫面上只有一個 Result（整次執行的判定）。這一組是**給人讀的字串**，記進
+# JSON 供之後的 Export JSON 與 Jira 報告用。
+#
+# 文字在這裡決定而不是在呼叫端：`sections` 裡的 PASS / FAIL 是原樣的機器值，
+# 要比對的程式讀那裡；要印給人看的讀這裡。兩邊各寫一份字串的話，改了一邊沒
+# 改另一邊是靜默的。
+
+# 三個階段 → sections 裡的區段名稱。
+STAGE_FIELDS = (
+    ("pre",  "pre",  "Pre Process"),
+    ("main", "main", "Main Process"),
+    ("post", "post", "Post Process"),
+)
+
+# 整段沒跑到時顯示這個，而不是留空白。
+#
+# 「沒跑到」與「抓不到判定」是兩件不同的事，而留空白會把它們混成同一個樣子：
+# pre 失敗的 log 本來就不會有 main，那是正常的執行結果，不是解析失敗。
+STAGE_NOT_RUN = "Not Run"
+
+# post 判定 FAIL 時，順手指出是哪一個小區域掛的 —— 「post 失敗」這句話本身
+# 不夠用，使用者接下來就是要問「是 Exit Test 還是 Create Server Result」。
+POST_FAIL_LABELS = (
+    ("exit_test",            "Exit Test"),
+    ("create_server_result", "Create Server Result"),
+)
+
+
+def stage_fields(sections):
+    """把各段的階段判定轉成 info["stage"]，回傳 (欄位, 找到的數量)。
+
+    四個鍵都**只記錄到 JSON，畫面上不顯示**：`pre` / `main` / `post` 是給人
+    讀的字串，`failed` 是第一個判定 FAIL 的階段（沒有就是空字串）。
+
+    三種狀態分得開：
+
+      有判定      "PASS" / "FAIL"（post 的 FAIL 會附上掛掉的小區域）
+      整段沒跑到  "Not Run"
+      其餘        空字串 —— log 斷在這一段，或這個版面沒有這個標記
+    """
+    skipped = set(skipped_sections(sections))
+    fields = {}
+    found = 0
+
+    for field, name, _label in STAGE_FIELDS:
+        section = sections.get(name)
+        verdict = section.verdict if section is not None else ""
+
+        if verdict == "FAIL" and name == "post":
+            text = "FAIL (%s)" % _post_fail_detail(section)  # 是哪一個小區域掛的
+        elif verdict:
+            text = verdict
+        elif name in skipped:
+            text = STAGE_NOT_RUN
+        else:
+            text = ""
+
+        fields[field] = text
+        if text:
+            found += 1
+
+    # 第一個 FAIL 的階段。順序走 STAGE_FIELDS，所以拿到的是**最早**失敗的
+    # 那一個 —— 後面的階段可能因為它而連帶失敗。
+    fields["failed"] = ""
+    for field, name, label in STAGE_FIELDS:
+        section = sections.get(name)
+        if section is not None and section.verdict == "FAIL":
+            fields["failed"] = label
+            found += 1
+            break
+
+    return fields, found
+
+
+def _post_fail_detail(post):
+    """post 判定 FAIL 時，回傳掛掉的那一個小區域的顯示名稱。"""
+    regions = getattr(post, "regions", None) or {}
+    for name, label in POST_FAIL_LABELS:
+        region = regions.get(name)
+        if region is not None and region.verdict == "FAIL":
+            return label
+    # 彙總出 FAIL 卻找不到是哪一個：理論上不會發生（FAIL 只能由小區域來），
+    # 但寧可留一個誠實的問號，也不要留一個空括號讓人以為是漏字。
+    return "?"
+
+
 def log_fields_from_result(result):
     """把 test_result 的判定與時長轉成 info["log"]，回傳 (欄位, 找到的數量)。
 
@@ -1237,10 +1410,17 @@ def parse_rule_fields(sections):
     info = {}
     found = 0
 
+    # 同一個區段會被好幾條規則用到（device 那七條都是 DEVICE_REGION）。算一次
+    # 存起來：衍生區域要切一次 front_info，而找不到那一行時那一刀
+    # 還會留一筆 warn —— 不存的話同一句話會在 log 裡出現七次。
+    regions = {}
+
     for section_name, group, field, matcher in FIELD_RULES:
         info.setdefault(group, {}).setdefault(field, "")
 
-        lines = region_lines(sections, section_name)
+        if section_name not in regions:
+            regions[section_name] = region_lines(sections, section_name)
+        lines = regions[section_name]
         if not lines:
             continue
 
@@ -1331,6 +1511,12 @@ def FIELD_PATHS():
     for field in ("author", "version", "sha"):
         seen.add(("pattern", field))
         paths.append(("pattern", field))
+    # Stage 三欄與 failed 由各段的階段判定推導，也不在任何一張表裡。
+    for field, _name, _label in STAGE_FIELDS:
+        seen.add(("stage", field))
+        paths.append(("stage", field))
+    seen.add(("stage", "failed"))
+    paths.append(("stage", "failed"))
     # 兩張表都走：device 已經在 FIELD_RULES，其餘欄位還在 SECTIONS。
     for section_name, group, field, _matcher in FIELD_RULES:
         if (group, field) not in seen:
@@ -1449,6 +1635,10 @@ def parse_text(text, path="", include_lines=False):
     author_fields, author_found = parse_pattern_author(sections, test_result)
     info.setdefault("pattern", {}).update(author_fields)
     found += author_found
+
+    stage, stage_found = stage_fields(sections)
+    info.setdefault("stage", {}).update(stage)
+    found += stage_found
 
     return {
         "schema_version": SCHEMA_VERSION,
