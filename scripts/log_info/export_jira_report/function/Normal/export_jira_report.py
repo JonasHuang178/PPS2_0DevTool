@@ -10,10 +10,13 @@
 **兩張表要長什麼樣，都在最上面那兩張表裡**：Total Info 的列是 `TOTAL_ROWS`，
 Tab Info 的欄是 `COLUMNS`。增刪、改名、調順序都改那裡，不必動下面的程式。
 
-**一次匯出的 log 必須來自同一個韌體與同一份 binary**：Device Info 的
-Version / Minor 與 Git Info 的 branch / SHA 全部一樣。不一樣就拋出例外
-（工具會跳錯誤訊息框）—— Total Info 那張表只寫得下一組值，挑其中一組等於
-對讀報告的人說謊。
+**一次匯出的 log 必須來自同一個韌體**：Device Info 的 Version / Minor 全部
+一樣，不一樣就拋出例外（工具會跳錯誤訊息框）—— Total Info 的 FW Package
+Version 只寫得下一個值，挑其中一個等於對讀報告的人說謊。
+
+**branch / SHA 不比**：一批 log 本來就可能是幾次建置分別跑出來的。不一樣
+的時候 Total Info 那兩列會把它們全部列出來（`2（dev、main）`），用列出來
+代替擋下來 —— 讀報告的人需要知道這件事，但不該因此產不出報告。
 
 category 不列入比對：那正是用來分頁的欄位，各份不同才有分頁可言。
 
@@ -101,6 +104,9 @@ CELL_BORDER = "border-width:0px 1px 1px 0px;"
 # 判定的顏色。認不得的判定不上色 —— 上了色等於宣稱我們看得懂它。
 RESULT_COLORS = {"PASS": "#16a085", "FAIL": "#c0392b"}
 
+# branch / SHA 有好幾個的時候，中間的分隔。
+NAME_JOIN = "、"
+
 # 沒有判定時顯示的字。解析不出來的 log 在更前面就擋掉了，這裡會遇到的是
 # 「log 完整但判定抓不到」。
 NO_RESULT = "-"
@@ -171,7 +177,7 @@ def build_report(inputs):
         raise ValueError("這幾份 log 解析不出內容，無法整理進報告：%s"
                          % "、".join(unparsed))
 
-    branch, sha, fw_version = _common_identity(logs)
+    fw_version = _common_identity(logs)
 
     total_seconds = sum(_seconds_of(entry) for entry in logs)
 
@@ -188,8 +194,7 @@ def build_report(inputs):
     links = _JiraLinks(inputs.get("jira"),
                        [entry["info"]["pattern"]["name"] for entry in logs])
 
-    parts = [_total_info(branch, sha, fw_version, total_seconds,
-                         gitlab, repo_path),
+    parts = [_total_info(fw_version, total_seconds, gitlab, repo_path, logs),
              _tab_info(logs, links)]
     return _readable("".join(parts))
 
@@ -202,8 +207,8 @@ def build_report(inputs):
 # Number 與 Chip ID 不比：同一批測試換過硬碟是正常的，比了只會擋下正常的匯出。
 DEVICE_KEYS = ("version", "minor")
 
-# Git Info 只比這兩個 —— category 是拿來分頁的，各份不同才有分頁可言。
-GIT_KEYS = ("branch", "sha")
+# Git Info **一欄都不比**：同一批 log 可能是幾次建置分別跑出來的，branch 與
+# SHA 不一樣是正常的事。不一樣的時候 Total Info 那兩列會把它們全部列出來。
 
 LABELS = {
     "name": "Device Name", "capacity": "Capacity", "version": "Version",
@@ -214,14 +219,15 @@ LABELS = {
 
 
 def _common_identity(logs):
-    """回傳 (branch, sha, FW Package Version)，順便驗全部一樣。"""
-    _require_same(logs, "git_pattern", GIT_KEYS)
+    """回傳 FW Package Version，順便驗每一份 log 都是同一個機種版本。
+
+    **只比 Device 的 Version / Minor**：Total Info 上那一列只寫得下一個值，
+    而「這批 log 是同一個韌體跑出來的」正是這份報告的前提。
+    """
     _require_same(logs, "device", DEVICE_KEYS)
 
-    first = logs[0]["info"]
-    return (first["git_pattern"]["branch"],
-            first["git_pattern"]["sha"],
-            "%s-%s" % (first["device"]["version"], first["device"]["minor"]))
+    first = logs[0]["info"]["device"]
+    return "%s-%s" % (first["version"], first["minor"])
 
 
 def _require_same(logs, group, keys):
@@ -279,16 +285,42 @@ def _readable(html):
 # 多一列。值要從哪裡來是程式的事，所以這裡是函式；要顯示哪幾列、叫什麼名字
 # 是版面的事，所以那是上面那張表。
 
+# 一個值就直接寫，好幾個就列成 `2（a、b）`（和 MST Version 同一種寫法）。
+MULTI_FORMAT = "{count}（{items}）"
+
+
+def _multi(values, link_of=None):
+    """一個值回那個值，好幾個回 `2（a、b）`。link_of 給的話每一個都包成連結。"""
+    if not values:
+        return ""
+    items = [_link(value, link_of(value)) if link_of else _escape(value)
+             for value in values]
+    if len(items) == 1:
+        return items[0]
+    return MULTI_FORMAT.format(count=len(items), items=NAME_JOIN.join(items))
+
+
+def _unique(values):
+    """去掉空值與重複，照自然順序排。"""
+    return sorted(set(value for value in values if value), key=_natural_key)
+
+
 def _total_branch(info):
     gitlab = info["gitlab"]
-    url = gitlab.tree(info["repo_path"], info["branch"]) if gitlab else ""
-    return _link(info["branch"], url)
+    branches = _unique(entry["info"]["git_pattern"]["branch"]
+                       for entry in info["logs"])
+    return _multi(branches,
+                  lambda value: gitlab.tree(info["repo_path"], value)
+                  if gitlab else "")
 
 
 def _total_sha(info):
     gitlab = info["gitlab"]
-    url = gitlab.commit(info["repo_path"], info["sha"]) if gitlab else ""
-    return _link(info["sha"], url)
+    shas = _unique(entry["info"]["git_pattern"]["sha"]
+                   for entry in info["logs"])
+    return _multi(shas,
+                  lambda value: gitlab.commit(info["repo_path"], value)
+                  if gitlab else "")
 
 
 def _total_fw_version(info):
@@ -307,18 +339,17 @@ TOTAL_VALUES = {
 }
 
 
-def _total_info(branch, sha, fw_version, total_seconds, gitlab, repo_path):
+def _total_info(fw_version, total_seconds, gitlab, repo_path, logs):
     # 標題是**產生這份報告的日期**，不是 log 的日期：同一批 log 整理兩次會是
     # 兩份報告，而讀報告的人要知道他看的是哪一次整理的。
     today = datetime.datetime.now().strftime("%Y%m%d")
 
     info = {
-        "branch":        branch,
-        "sha":           sha,
         "fw_version":    fw_version,
         "total_seconds": total_seconds,
         "gitlab":        gitlab,
         "repo_path":     repo_path,
+        "logs":          logs,
     }
 
     out = ['<p dir="auto"><b style="font-size:24px; text-align:start">'

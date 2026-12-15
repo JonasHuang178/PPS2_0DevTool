@@ -200,8 +200,6 @@ def build_report(inputs):
         raise ValueError("這幾份 log 解析不出內容，無法整理進報告：%s"
                          % "、".join(unparsed))
 
-    branch, sha = _common_identity(logs)
-
     total_seconds = sum(_seconds_of(entry) for entry in logs)
 
     gitlab = inputs.get("gitlab")
@@ -217,7 +215,7 @@ def build_report(inputs):
     links = _JiraLinks(inputs.get("jira"),
                        [entry["info"]["pattern"]["name"] for entry in logs])
 
-    parts = [_total_info(branch, sha, logs, total_seconds, gitlab, repo_path,
+    parts = [_total_info(logs, total_seconds, gitlab, repo_path,
                          links, inputs.get("only_failed")),
              _tab_info(logs, links)]
     return _readable("".join(parts))
@@ -226,34 +224,23 @@ def build_report(inputs):
 # ---------------------------------------------------------------------------
 # 一致性
 # ---------------------------------------------------------------------------
-
-# Device Info **一欄都不比**：FW 版本各份不同正是這份報告的前提。
-
-# Git Info 只比這兩個。同一隻 pattern 的不同 binary 跑出來的結果擺在一起
-# 比，比出來的差異分不清是 FW 造成的還是 pattern 改過造成的。
-GIT_KEYS = ("branch", "sha")
-
-LABELS = {
-    "name": "Device Name", "capacity": "Capacity", "version": "Version",
-    "minor": "Minor", "model_number": "Model Number",
-    "serial_number": "Serial Number", "chip_id": "Chip ID",
-    "branch": "Branch", "sha": "SHA",
-}
-
-
-def _common_identity(logs):
-    """回傳 (branch, sha)，順便驗全部一樣。"""
-    _require_same(logs, "git_pattern", GIT_KEYS)
-
-    first = logs[0]["info"]
-    return first["git_pattern"]["branch"], first["git_pattern"]["sha"]
+#
+# **一條都不卡。** 這份報告的三個軸都允許不同：FW 版本（那正是要比的東西）、
+# pattern（一隻一個分頁）、以及 pattern binary 的 branch / SHA（一批 log
+# 本來就可能是幾次建置分別跑出來的）。
+#
+# 唯一擋下來的是「有 log 解析不出內容」（在 build_report 裡），因為那一份
+# 沒有版本可以歸、沒有時間可以加總。
+#
+# 不一樣的東西用**列出來**代替擋下來：Total Info 的 Tool branch / Tool SHA
+# 有幾個就列幾個，讀報告的人看得見這批不是同一份 binary 跑的。
 
 
 def _fw_version_of(entry):
-    """那一份 log 的 FW 版本：`Version-Minor`。
+    """那一份 log 的 FW 版本：Device Info 的 `Version-Minor`。
 
     兩個都空的時候回空字串而不是一個光禿禿的 `-` —— 那一格的意思是「這份
-    log 沒讀到 FW 版本」，而 `-` 看起來像是版本號的一部分。
+    log 沒讀到版本」，而 `-` 看起來像是版本號的一部分。
     """
     device = entry["info"]["device"]
     version, minor = device["version"], device["minor"]
@@ -262,27 +249,9 @@ def _fw_version_of(entry):
     return "%s-%s" % (version, minor)
 
 
-def _require_same(logs, group, keys):
-    """同一個欄位在每一份 log 裡都要是同一個值，否則拋出例外。
-
-    訊息裡列出每一個值各自是哪幾份 log —— 只說「不一致」的話，使用者手上
-    二十份 log，得自己一份一份開來比。
-    """
-    for key in keys:
-        seen = collections.OrderedDict()
-        for entry in logs:
-            value = entry["info"][group][key]
-            seen.setdefault(value, []).append(entry["file"]["path"])
-
-        if len(seen) <= 1:
-            continue
-
-        detail = "；".join(
-            "%s（%s）" % (value or "（空）", "、".join(paths))
-            for value, paths in seen.items())
-        raise ValueError("每一份 log 的 %s 應該相同，但出現了不同的值：%s"
-                         % (LABELS.get(key, key), detail))
-
+def _unique(values):
+    """去掉空值與重複，照自然順序排 —— EDFM10.3 排在 EDFM11.0 前面。"""
+    return sorted(set(value for value in values if value), key=_natural_key)
 
 
 # 這幾個標籤前面換行。產出的 HTML 要讓人在工具的結果視窗裡看得懂（一整段
@@ -317,16 +286,37 @@ def _readable(html):
 # 多一列。值要從哪裡來是程式的事，所以這裡是函式；要顯示哪幾列、叫什麼名字
 # 是版面的事，所以那是上面那張表。
 
+# 一個值就直接寫，好幾個就列成 `2（a、b）`（和 MST Version 同一種寫法）。
+MULTI_FORMAT = "{count}（{items}）"
+
+
+def _multi(values, link_of=None):
+    """一個值回那個值，好幾個回 `2（a、b）`。link_of 給的話每一個都包成連結。"""
+    if not values:
+        return ""
+    items = [_link(value, link_of(value)) if link_of else _escape(value)
+             for value in values]
+    if len(items) == 1:
+        return items[0]
+    return MULTI_FORMAT.format(count=len(items), items=NAME_JOIN.join(items))
+
+
 def _total_branch(info):
     gitlab = info["gitlab"]
-    url = gitlab.tree(info["repo_path"], info["branch"]) if gitlab else ""
-    return _link(info["branch"], url)
+    branches = _unique(entry["info"]["git_pattern"]["branch"]
+                       for entry in info["logs"])
+    return _multi(branches,
+                  lambda value: gitlab.tree(info["repo_path"], value)
+                  if gitlab else "")
 
 
 def _total_sha(info):
     gitlab = info["gitlab"]
-    url = gitlab.commit(info["repo_path"], info["sha"]) if gitlab else ""
-    return _link(info["sha"], url)
+    shas = _unique(entry["info"]["git_pattern"]["sha"]
+                   for entry in info["logs"])
+    return _multi(shas,
+                  lambda value: gitlab.commit(info["repo_path"], value)
+                  if gitlab else "")
 
 
 def _total_patterns(info):
@@ -394,15 +384,13 @@ TOTAL_VALUES = {
 }
 
 
-def _total_info(branch, sha, logs, total_seconds, gitlab, repo_path,
+def _total_info(logs, total_seconds, gitlab, repo_path,
                 links, only_failed):
     # 標題是**產生這份報告的日期**，不是 log 的日期：同一批 log 整理兩次會是
     # 兩份報告，而讀報告的人要知道他看的是哪一次整理的。
     today = datetime.datetime.now().strftime("%Y%m%d")
 
     info = {
-        "branch":        branch,
-        "sha":           sha,
         "logs":          logs,
         "total_seconds": total_seconds,
         "gitlab":        gitlab,
