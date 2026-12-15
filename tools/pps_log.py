@@ -147,6 +147,8 @@ def _print_test_result(result):
     if result["pattern_name_line"]:
         print("    Pattern  : %s" % (result["pattern_name"] or "（拆不出來）"))
         print("    Category : %s" % (result["pattern_category"] or "（拆不出來）"))
+        print("    Sub-cat  : %s" % (result["pattern_sub_category"]
+                                     or "（沒有這一段）"))
         print("    （原文）  : %s" % result["pattern_name_line"])
     else:
         print("    Pattern  : （判定那一行後面沒有下一行）")

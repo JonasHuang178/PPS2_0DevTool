@@ -93,7 +93,7 @@ __all__ = ["SCHEMA_VERSION", "SECTION_ORDER", "SECTIONS", "FIELD_PATHS",
 #   1  只有 info（鍵 : 值 的扁平結果）
 #   2  加上 sections（五段切割）與 truncated_at
 #   3  加上 test_result（post 末尾結果區塊的判定與執行時間）
-SCHEMA_VERSION = 19
+SCHEMA_VERSION = 20
 
 
 # ---------------------------------------------------------------------------
@@ -734,15 +734,27 @@ def _strip_library_suffix(category):
 
 # Pattern Name：判定那一行的**下一行**，格式
 #
-#     CATEGORY, PATTERN NAME - PATTERN NAME
+#     <category>, <sub-category> - <pattern name>
+#     E27T, PPS2_E27T_RDT - PPS2_E27T_RDT
 #
-# 逗號前是 category，後面是 pattern 名稱（用 " - " 隔成兩段，應該相同）。
+# 逗號前是 category，逗號後用 " - " 切成 sub-category 與 pattern 名稱。
+#
+# 兩段**不一定相同** —— 看起來常常一樣，但它們是兩個不同的東西（一個是這隻
+# pattern 歸在哪一組，一個是它自己的名字），當成「重複兩次」來處理的話，哪天
+# 真的不一樣就會取錯。
 #
 # 靠「判定的下一行」定位而不是靠這一行自己的形狀：這一行沒有鍵、沒有固定的
 # 字，只有一個逗號和一個連字號 —— 拿那種形狀去整段掃，掃到別的東西的機會
 # 太高。位置反而是確定的。
 PATTERN_NAME_RE = re.compile(
     r"^\s*(?P<category>[^,]+?)\s*,\s*(?P<name>.+?)\s*$")
+
+# sub-category 與 pattern 名稱之間的分隔。前後各一個空白，和單純的連字號
+# 分得開 —— 名稱裡本來就可能有連字號（`PPS2-E27T-RDT`）。
+#
+# 只切第一個：切不完的部分留在 pattern 名稱裡。名稱含有 " - " 比 sub-category
+# 含有它更可能，而切錯的那一半看起來仍然像一個正常的值。
+PATTERN_NAME_SEPARATOR = " - "
 
 # 時間：Time : 開始 -> 結束
 # 冒號半形與全形都收，和其他欄位規則一致 —— log 由 Windows 上的工具產生，
@@ -784,9 +796,10 @@ def empty_test_result():
         "duration_seconds": None,
         "duration":         "",
         # 判定那一行的下一行。畫面上不顯示，只記錄。
-        "pattern_category": "",
-        "pattern_name":     "",
-        "pattern_name_line": "",   # 整行原文
+        "pattern_category":     "",
+        "pattern_sub_category": "",
+        "pattern_name":         "",
+        "pattern_name_line":    "",   # 整行原文
     }
 
 
@@ -906,18 +919,20 @@ def parse_test_result(sections):
         if hit:
             result["pattern_category"] = _strip_library_suffix(
                 hit.group("category"))
-            name = hit.group("name")
+            rest = hit.group("name")
 
-            # " - " 兩側應該相同。相同時留一份，不同時原樣留著並記一筆 ——
-            # 規則說應該一樣，不一樣就是格式變了，猜哪一邊才對沒有依據。
-            halves = [half.strip() for half in name.split(" - ")]
-            if len(halves) == 2 and halves[0] == halves[1]:
-                result["pattern_name"] = halves[0]
+            # 逗號後面是 `<sub-category> - <pattern name>`。
+            halves = rest.split(PATTERN_NAME_SEPARATOR, 1)
+            if len(halves) == 2:
+                result["pattern_sub_category"] = halves[0].strip()
+                result["pattern_name"] = halves[1].strip()
             else:
-                result["pattern_name"] = name
-                if len(halves) == 2:
-                    logger.debug("Pattern Name 兩段不同：%r 與 %r",
-                                 halves[0], halves[1])
+                # 沒有那個分隔。整段當成 pattern 名稱，sub-category 留空 ——
+                # 這兩個值的用途不同（一個拿來分組、一個拿來查 Jira），把同
+                # 一個字串同時填進兩邊，之後分不出哪一個是真的讀到的。
+                result["pattern_name"] = rest.strip()
+                logger.debug("Pattern Name 沒有 %r，整段當成名稱：%r",
+                             PATTERN_NAME_SEPARATOR, rest)
         else:
             # 整行原文已經留著了。對不上就不硬拆 —— 拆錯的結果看起來像
             # 一個正常的名稱，而那沒有症狀。
@@ -1193,9 +1208,10 @@ LOG_FIELDS_FROM_TEST_RESULT = (
 
 # 同一個區塊裡的 Pattern Name，進 info["pattern"]。畫面上不顯示，只記錄。
 PATTERN_FIELDS_FROM_TEST_RESULT = (
-    ("name",      "pattern_name"),
-    ("category",  "pattern_category"),
-    ("name_line", "pattern_name_line"),
+    ("name",         "pattern_name"),
+    ("category",     "pattern_category"),
+    ("sub_category", "pattern_sub_category"),
+    ("name_line",    "pattern_name_line"),
 )
 
 
@@ -1203,7 +1219,7 @@ PATTERN_FIELDS_FROM_TEST_RESULT = (
 #
 #     PPS2_E27T_RDT-PPS2_E27T_RDT - Author : Jonas, Version : v1.1.0(g3f9a1c7d)
 #
-# 前面那一段是 pattern 名稱重複兩次。靠 `Author` 這個**字面**切開，而不是
+# 前面那一段是 `<sub-category>-<pattern name>`。靠 `Author` 這個**字面**切開，而不是
 # 靠「第幾個連字號」：pattern 名稱裡本來就可能有連字號（PPS2-E27T-RDT），
 # 數連字號會在那種名稱上切錯，而切錯之後 author 看起來仍然像一個正常的值。
 #

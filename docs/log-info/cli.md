@@ -125,7 +125,8 @@ echo '{"request_version":"2.0.0","action":"parse_log","source_path":"",
     "info": {
       "pattern":            {"author": "…", "version": "…", "sha": "…",
                              "name": "…", "category": "…",
-                             "name_line": "…", "tool_version": "…"},
+                             "sub_category": "…", "name_line": "…",
+                             "tool_version": "…"},
       "log":                {"execute_time": "…", "result": "…"},
       "device":             {"name": "…", "capacity": "…", "version": "…",
                              "minor": "…", "model_number": "…",
@@ -166,6 +167,7 @@ log 上出現。
 | 17 | `info` 加上 `stage` 群組（各段的階段判定與 `failed`，只記錄不顯示） |
 | 18 | category 結尾的 `.so` 去掉（`mp_cpp.so` → `mp_cpp`）。影響 `git_pattern.category` 與 `pattern.category` |
 | 19 | `info.device` 的七個欄位只在**含有 `Device Information` 的那一行之後**找（原本是整段 `front_info`）—— 檔頭在那一行之前還有 `Version :` 時會取錯。找不到那一行時七欄留空，並留一筆 warn |
+| 20 | 判定下一行的格式改讀成 `<category>, <sub-category> - <pattern name>`：`info.pattern` 多一個 `sub_category`，而 `name` 現在是 `" - "` **之後**那一段（原本把兩段當成同一個名稱重複兩次，相同就留一份）|
 
 **找到 0 個欄位是 `PASS` 而不是 `FAIL`** —— 那代表「這份 log 不是這個版面」，
 而腳本分不出它與「這份 log 壞了」的差別。回 FAIL 會讓使用者在前者看到一個
@@ -782,22 +784,28 @@ E27T, PPS2_E27T_RDT - PPS2_E27T_RDT
 Time : 2026/12/03 17:34:07 -> 2026/12/03 18:30:00
 ```
 
+那一行的格式是 `<category>, <sub-category> - <pattern name>`：
+
 | `info.pattern` 的鍵 | 內容 |
 |---|---|
 | `category` | 逗號前那一段（`E27T`） |
-| `name` | 逗號後的 pattern 名稱（`PPS2_E27T_RDT`） |
+| `sub_category` | 逗號後、`" - "` 之前（`PPS2_E27T_RDT`） |
+| `name` | `" - "` 之後的 pattern 名稱（`PPS2_E27T_RDT`） |
 | `name_line` | **整行原文**，一字不動 |
 
-三個都**只記錄，畫面上不顯示**。
+四個都**只記錄，畫面上不顯示**。
 
 靠「判定的下一行」定位，而不是靠這一行自己的形狀：這一行沒有鍵、沒有固定的
 字，只有一個逗號和一個連字號 —— 拿那種形狀去整段掃，掃到別的東西的機會太高。
 位置反而是確定的。
 
-`" - "` 兩側應該相同。相同時 `name` 放一份；不同時原樣留著並記一筆 debug ——
-規則說應該一樣，不一樣就是格式變了，而猜哪一邊才對沒有依據。
+`" - "`（前後各一個空白）**只切第一個**，切不完的留在 `name` 裡：名稱含有
+` - ` 比 sub-category 含有它更可能。兩段看起來常常一樣，但它們是兩個不同的
+東西，所以分開存 —— 當成「同一個名稱重複兩次」來處理的話，哪天真的不一樣
+就會取錯。沒有那個分隔時整段當成 `name`，`sub_category` 留空並記一筆 debug。
 
-格式整個對不上時 `category` 與 `name` 留空，但 **`name_line` 一定有原文**：
+格式整個對不上時 `category`、`sub_category` 與 `name` 留空，但
+**`name_line` 一定有原文**：
 對不上就不硬拆，拆錯的結果看起來像一個正常的名稱，而那沒有症狀。原文留著，
 格式改了才查得出來改成什麼。
 
@@ -813,7 +821,7 @@ PPS2_E27T_RDT-PPS2_E27T_RDT -> Author ： Jonas, Version ： v1.1.0(g3f9a1c7d)
 | `version` | `Version :` 到左括號之前（`v1.1.0`） | ✅ Version |
 | `sha` | 括號裡 `g` 後面的十六進位（`3f9a1c7d`） | ❌ 只記錄 |
 
-開頭那一段是 pattern 名稱重複兩次。**靠 `Author` 這個字面切開，不是靠「第幾
+開頭那一段是 `<sub-category>-<pattern name>`。**靠 `Author` 這個字面切開，不是靠「第幾
 個連字號」**：pattern 名稱裡本來就可能有連字號（`PPS2-E27T-RDT`），數連字號會
 在那種名稱上切錯，而切錯之後 `author` 看起來仍然像一個正常的值。
 
@@ -968,7 +976,8 @@ Time : 2026/12/03 17:34:07 -> 2026/12/03 18:30:00
 | `duration_seconds` | `end - start`，秒（浮點數）。要排序或比大小用這個 |
 | `duration` | 同一個值的 `HH:MM:SS` 字串，給人看。不進位成天（跑超過一天顯示 `26:03:04`） |
 | `pattern_category` | 判定下一行逗號前那一段（`E21T`） |
-| `pattern_name` | 同一行逗號後的 pattern 名稱 |
+| `pattern_sub_category` | 逗號後 `" - "` 之前那一段 |
+| `pattern_name` | 逗號後 `" - "` 之後那一段 |
 | `pattern_name_line` | **那一行的原文**，一字不動。格式整個對不上時上面兩個留空，這個仍然有值 —— 格式改了才查得出來改成什麼 |
 
 #### `info.log`（Log Info 群組）
@@ -1004,13 +1013,27 @@ Time : 2026/12/03 17:34:07 -> 2026/12/03 18:30:00
 
 #### `info.pattern`（Pattern Info 群組）
 
+判定那一行的下一行是三個值：
+
+```
+E27T, PPS2_E27T_RDT - PPS2_E27T_RDT
+ ↑           ↑              ↑
+category  sub_category    name
+```
+
+`" - "`（前後各一個空白）只切第一個，切不完的留在 `name` 裡 —— 名稱含有
+` - ` 比 sub-category 含有它更可能。沒有那個分隔時整段當成 `name`，
+`sub_category` 留空。
+
+
 | 鍵 | 畫面 | 用途 |
 |---|---|---|
 | `author` | ✅ Author | pattern 的作者 |
 | `version` | ✅ Version | pattern 的版號 |
 | `sha` | ❌ 只記錄 | **pattern 本身的** commit。與 `git_pattern.sha`（binary 的）是兩個不同的值 |
-| `name` | ❌ 只記錄 | pattern 名稱 |
-| `category` | ❌ 只記錄 | 判定下一行的 category。與 `git_pattern.category` 應該相同，不一致就是有東西對不上 |
+| `name` | ❌ 只記錄 | pattern 名稱（判定下一行 `" - "` **之後**那一段）|
+| `category` | ❌ 只記錄 | 判定下一行逗號前那一段。與 `git_pattern.category` 應該相同，不一致就是有東西對不上 |
+| `sub_category` | ❌ 只記錄 | 判定下一行 `" - "` **之前**那一段 |
 | `name_line` | ❌ 只記錄 | 判定下一行的原文 |
 | `tool_version` | ❌ 只記錄 | 產生這份 log 的**工具**版號（`front_info` 的 `APP Release Version`）。不是 pattern 的版號 —— 那是上面的 `version` |
 
