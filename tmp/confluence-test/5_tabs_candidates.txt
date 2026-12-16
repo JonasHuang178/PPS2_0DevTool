@@ -1,0 +1,95 @@
+以下 A~E 是「分頁」在不同 app 底下的 wiki markup 寫法。
+一次試一個：Confluence 編輯頁面 → Insert（+）→ Markup → Confluence wiki → 貼上 → Insert。
+哪一個變成真的分頁，就把那個字母告訴我（其餘的會原樣顯示成一堆大括號）。
+
+======================================================================
+
+---------- A：tabs / tab（title） ----------
+
+{tabs}
+{tab:title=mp_cpp}
+|| # || Pattern || Version || Execution Time || Result || Comment ||
+| 1 | PPS2_E27T_RDT | v1.4.2 | 0000:01:45 | PASS | |
+| 2 | PPS2_E21T_RDT | v1.3.9 | 0000:01:45 | FAIL | |
+| | | | *0000:03:30* | | |
+{tab}
+{tab:title=nand_cpp}
+|| # || Pattern || Version || Execution Time || Result || Comment ||
+| 1 | PPS2_E24T_MP | v2.0.1 | 0000:00:53 | FAIL | |
+| 2 | PPS2_E24T_RDT | v1.3.9 | 0000:01:45 | FAIL | |
+| | | | *0000:02:38* | | |
+{tab}
+{tabs}
+
+
+---------- B：tabs / tab（label） ----------
+
+{tabs}
+{tab:label=mp_cpp}
+|| # || Pattern || Version || Execution Time || Result || Comment ||
+| 1 | PPS2_E27T_RDT | v1.4.2 | 0000:01:45 | PASS | |
+| 2 | PPS2_E21T_RDT | v1.3.9 | 0000:01:45 | FAIL | |
+| | | | *0000:03:30* | | |
+{tab}
+{tab:label=nand_cpp}
+|| # || Pattern || Version || Execution Time || Result || Comment ||
+| 1 | PPS2_E24T_MP | v2.0.1 | 0000:00:53 | FAIL | |
+| 2 | PPS2_E24T_RDT | v1.3.9 | 0000:01:45 | FAIL | |
+| | | | *0000:02:38* | | |
+{tab}
+{tabs}
+
+
+---------- C：deck / card（Content Formatting） ----------
+
+{deck:id=pps2}
+{card:label=mp_cpp}
+|| # || Pattern || Version || Execution Time || Result || Comment ||
+| 1 | PPS2_E27T_RDT | v1.4.2 | 0000:01:45 | PASS | |
+| 2 | PPS2_E21T_RDT | v1.3.9 | 0000:01:45 | FAIL | |
+| | | | *0000:03:30* | | |
+{card}
+{card:label=nand_cpp}
+|| # || Pattern || Version || Execution Time || Result || Comment ||
+| 1 | PPS2_E24T_MP | v2.0.1 | 0000:00:53 | FAIL | |
+| 2 | PPS2_E24T_RDT | v1.3.9 | 0000:01:45 | FAIL | |
+| | | | *0000:02:38* | | |
+{card}
+{deck}
+
+
+---------- D：localtabgroup / localtab（DC 版 Content Formatting） ----------
+
+{localtabgroup}
+{localtab:title=mp_cpp}
+|| # || Pattern || Version || Execution Time || Result || Comment ||
+| 1 | PPS2_E27T_RDT | v1.4.2 | 0000:01:45 | PASS | |
+| 2 | PPS2_E21T_RDT | v1.3.9 | 0000:01:45 | FAIL | |
+| | | | *0000:03:30* | | |
+{localtab}
+{localtab:title=nand_cpp}
+|| # || Pattern || Version || Execution Time || Result || Comment ||
+| 1 | PPS2_E24T_MP | v2.0.1 | 0000:00:53 | FAIL | |
+| 2 | PPS2_E24T_RDT | v1.3.9 | 0000:01:45 | FAIL | |
+| | | | *0000:02:38* | | |
+{localtab}
+{localtabgroup}
+
+
+---------- E：tabsgroup / tabpage ----------
+
+{tabsgroup}
+{tabpage:title=mp_cpp}
+|| # || Pattern || Version || Execution Time || Result || Comment ||
+| 1 | PPS2_E27T_RDT | v1.4.2 | 0000:01:45 | PASS | |
+| 2 | PPS2_E21T_RDT | v1.3.9 | 0000:01:45 | FAIL | |
+| | | | *0000:03:30* | | |
+{tabpage}
+{tabpage:title=nand_cpp}
+|| # || Pattern || Version || Execution Time || Result || Comment ||
+| 1 | PPS2_E24T_MP | v2.0.1 | 0000:00:53 | FAIL | |
+| 2 | PPS2_E24T_RDT | v1.3.9 | 0000:01:45 | FAIL | |
+| | | | *0000:02:38* | | |
+{tabpage}
+{tabsgroup}
+

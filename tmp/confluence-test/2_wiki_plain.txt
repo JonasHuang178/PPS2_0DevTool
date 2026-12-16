@@ -1,0 +1,19 @@
+h2. 20261215
+
+|| Tool branch | release/2.0 |
+|| Tool SHA | 3f9a1c7d5e2b48a6 |
+|| FW Package Version | EDFMB0.1-000102 |
+|| Total Execution Time | 6 Minutes 8 Seconds |
+
+h3. mp_cpp
+|| # || Pattern || Version || Execution Time || Result || Comment ||
+| 1 | PPS2_E27T_RDT | v1.4.2 | 0000:01:45 | PASS | |
+| 2 | PPS2_E21T_RDT | v1.3.9 | 0000:01:45 | FAIL | |
+| | | | *0000:03:30* | | |
+
+h3. nand_cpp
+|| # || Pattern || Version || Execution Time || Result || Comment ||
+| 1 | PPS2_E24T_MP | v2.0.1 | 0000:00:53 | FAIL | |
+| 2 | PPS2_E24T_RDT | v1.3.9 | 0000:01:45 | FAIL | |
+| | | | *0000:02:38* | | |
+
