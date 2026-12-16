@@ -165,6 +165,7 @@ void PPS2_0DevTool::UI_SetupSignal()
         widgets.sourceView                = ui->liSourceListView;
         widgets.exportJsonButton          = ui->liExportJsonButton;
         widgets.exportJiraReportButton    = ui->liExportJiraReportButton;
+        widgets.exportConfluenceReportButton = ui->liExportConfluenceReportButton;
         widgets.patternAuthorEdit         = ui->liPatternAuthorLineEdit;
         widgets.patternVersionEdit        = ui->liPatternVersionLineEdit;
         widgets.logExecuteTimeEdit        = ui->liLogExecuteTimeLineEdit;

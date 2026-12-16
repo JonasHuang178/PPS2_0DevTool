@@ -2,6 +2,7 @@
 #define LOGINFO_H
 
 #include "PythonRunner.h"
+#include "ReportDialog.h"
 
 #include <QList>
 #include <QModelIndex>
@@ -29,6 +30,7 @@ struct LogInfoWidgets
     QListView   *sourceView;
     QPushButton *exportJsonButton;
     QPushButton *exportJiraReportButton;
+    QPushButton *exportConfluenceReportButton;
 
     // Pattern Info
     QLineEdit *patternAuthorEdit;
@@ -57,6 +59,7 @@ struct LogInfoWidgets
         : sourceView(Q_NULLPTR)
         , exportJsonButton(Q_NULLPTR)
         , exportJiraReportButton(Q_NULLPTR)
+        , exportConfluenceReportButton(Q_NULLPTR)
         , patternAuthorEdit(Q_NULLPTR)
         , patternVersionEdit(Q_NULLPTR)
         , logExecuteTimeEdit(Q_NULLPTR)
@@ -111,10 +114,15 @@ private slots:
     // 顯示哪一份，與匯出是兩件事。
     void onExportJsonClicked();
 
-    // 按下 Export Jira Report：開啟報告對話框，把清單上全部的 log 交給它。
+    // 按下 Export Jira Report / Export Confluence Report：開啟報告對話框，
+    // 把清單上全部的 log 交給它。兩顆鈕開的是同一個對話框，只是目的地不同。
     void onExportJiraReportClicked();
+    void onExportConfluenceReportClicked();
 
 private:
+    // 兩顆 Export … Report 鈕共用的那一段：開一個報告對話框。
+    void openReportDialog(const ReportDialog::Kind &kind);
+
     // 清單中的一筆。顯示 name，保存 path ——
     // 完整路徑前綴完全相同又很長，顯示出來只會撐爆清單寬度。
     struct FileEntry

@@ -74,3 +74,4 @@
 | `v3.24.0` | 2026-12-15 | 四個樣式都**不再檢查 branch / SHA**（一批 log 可能是幾次建置分別跑出來的）：Normal / Validation 只剩 Device Version / Minor 的檢查，兩個 `_FW_Compare` 一條都不卡。不一樣的 branch / SHA 改成在 Total Info 那兩列全部列出來（`2（dev、main）`，每一個各自連 GitLab）|
 | `v3.25.0` | 2026-12-15 | 判定下一行改讀成 `<category>, <sub-category> - <pattern name>`（`SCHEMA_VERSION` 20）：`info.pattern` 多一個 `sub_category`，`name` 改成 `" - "` 之後那一段 |
 | `v3.26.0` | 2026-12-16 | 新增 **Export Confluence Report**：`export_confluence_report/` 與樣式 `Normal`（貼進 Confluence 的 HTML 巨集，分頁用 CSS 的 radio + label 自己做，不用 JavaScript）。共用的部分從 `jira_report.py` 改名 `report_common.py`，規劃腳本移到 `log_info_plan_report.py`（action `plan_jira_report` → `plan_report`）|
+| `v3.27.0` | 2026-12-16 | 畫面上多一顆 **Export Confluence Report**。對話框兩種共用（`JiraReportDialog` 改名 `ReportDialog`，隨目的地而異的字串收進 `Kind`）|

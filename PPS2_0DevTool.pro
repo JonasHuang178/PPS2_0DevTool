@@ -17,7 +17,7 @@ SOURCES += \
     common.cpp \
     PythonRunner.cpp \
     ProcessingDialog.cpp \
-    JiraReportDialog.cpp \
+    ReportDialog.cpp \
     LogInfo.cpp \
     SingleBuilding.cpp \
     AIAnalysisGitLabMR.cpp
@@ -31,7 +31,7 @@ HEADERS += \
     version.h \
     PythonRunner.h \
     ProcessingDialog.h \
-    JiraReportDialog.h \
+    ReportDialog.h \
     LogInfo.h \
     SingleBuilding.h \
     AIAnalysisGitLabMR.h

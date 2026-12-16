@@ -29,7 +29,23 @@
 **畫面上看得到的欄位，以及只記錄不顯示的那些**（階段判定、`tool_version`、
 `build_date`、pattern 的 SHA）—— 那些當初就是為了記下來才抓的。
 
-## Export Jira Report
+## Export Jira Report / Export Confluence Report
+
+兩顆鈕開的是**同一個對話框**，只有目的地不同：
+
+| | Jira | Confluence |
+|---|---|---|
+| 樣式資料夾 | `export_jira_report/function/` | `export_confluence_report/function/` |
+| 樣式裡的入口檔 | `export_jira_report.py` | `export_confluence_report.py` |
+| 產出貼到哪裡 | Jira 描述欄的原始碼模式 | 頁面裡的 **HTML 巨集** |
+| 結果視窗上那顆（還沒實作）| `Update to Jira` | `Update to Confluence` |
+
+Confluence 那邊要貼進 HTML 巨集，是因為編輯器把貼上的 HTML 當成純文字；
+分頁也是報告自己用 CSS 做的，不靠 Confluence 的 tabs 巨集（那種巨集沒辦法
+用貼上的方式產生，而且不是每個部署都裝了那個 app）。
+
+以下用 Jira 那一邊說明，Confluence 完全相同。
+
 
 按下去開啟一個對話框：左欄選報告樣式，右欄顯示那個樣式的示意圖，底下的 Export Argument 裡是兩個匯出選項與
 一格 Gitlab Repo Path。

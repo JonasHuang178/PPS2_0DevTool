@@ -1,4 +1,4 @@
-#include "JiraReportDialog.h"
+#include "ReportDialog.h"
 
 #include "debug.h"
 #include "pps2_0devtool.h"
@@ -39,26 +39,19 @@ const int kDialogHeight = 600;
 // 而使用者在兩次開啟之間記得的是「清單在左邊那一條」。
 const int kListWidth = 175;
 
-// Jira Report Function 的所在位置。相對於執行檔目錄 —— 和腳本路徑同一個
-// 基準（見 PythonRunner::resolveScriptPath），因為它們是同一包東西。
-const char *kFunctionRoot = "scripts/log_info/export_jira_report/function";
-
-// 兩支入口腳本。
+// 規劃那一支兩邊共用：算壓縮檔的建議檔名、檢查機種版本，和報告送到哪裡
+// 無關。其餘隨目的地而異的字串在 Kind 裡（見 ReportDialog.h）。
 const char *kPlanScript = "scripts/log_info/log_info_plan_report.py";
-const char *kExportScript =
-        "scripts/log_info/export_jira_report/log_info_export_jira_report.py";
 
-// 一個樣式資料夾必須有的那一支。
-const char *kFunctionScript = "export_jira_report.py";
-const char *kDemoImage      = "demo.png";
+const char *kDemoImage = "demo.png";
 
 // Gitlab Repo Path 那一格。
 //
-// 標籤是固定的，那一格也一直在 —— 這個對話框產的就是 Jira 報告，而報告裡
-// 的 branch / SHA 要連到哪個 repo，log 裡沒有記，只能由人給。
+// 標籤是固定的，那一格也一直在 —— 報告裡的 branch / SHA 要連到哪個 repo，
+// log 裡沒有記，只能由人給。
 const char *kRepoPathLabel = "Gitlab Repo Path：";
 
-// 那一格的預設值從樣式的 export_jira_report.py 讀：最上面那一行
+// 那一格的預設值從樣式的入口檔讀：最上面那一行
 //
 //     GITLAB_REPO_PATH = "群組/專案"
 //
@@ -91,11 +84,39 @@ const int kUsableRole = Qt::UserRole + 2;
 
 } // namespace
 
-JiraReportDialog::JiraReportDialog(PPS2_0DevTool *shell,
-                                   const QStringList &logPaths,
-                                   QWidget *parent)
+ReportDialog::Kind ReportDialog::jiraKind()
+{
+    Kind kind;
+    kind.title          = QString("Export Jira Report");
+    kind.functionRoot   = QString("scripts/log_info/export_jira_report/function");
+    kind.exportScript   = QString("scripts/log_info/export_jira_report/"
+                                  "log_info_export_jira_report.py");
+    kind.action         = QString("export_jira_report");
+    kind.functionScript = QString("export_jira_report.py");
+    kind.resultButton   = QString("Update to Jira");
+    return kind;
+}
+
+ReportDialog::Kind ReportDialog::confluenceKind()
+{
+    Kind kind;
+    kind.title          = QString("Export Confluence Report");
+    kind.functionRoot   = QString("scripts/log_info/export_confluence_report/"
+                                  "function");
+    kind.exportScript   = QString("scripts/log_info/export_confluence_report/"
+                                  "log_info_export_confluence_report.py");
+    kind.action         = QString("export_confluence_report");
+    kind.functionScript = QString("export_confluence_report.py");
+    kind.resultButton   = QString("Update to Confluence");
+    return kind;
+}
+
+ReportDialog::ReportDialog(PPS2_0DevTool *shell, const Kind &kind,
+                           const QStringList &logPaths,
+                           QWidget *parent)
     : QDialog(parent)
     , m_shell(shell)
+    , m_kind(kind)
     , m_logPaths(logPaths)
     , m_functionList(new QListWidget(this))
     , m_demoArea(new QScrollArea(this))
@@ -105,7 +126,7 @@ JiraReportDialog::JiraReportDialog(PPS2_0DevTool *shell,
     , m_onlyFailedLog(new QCheckBox(QString("Only failed log"), this))
     , m_exportButton(new QPushButton(QString("Export"), this))
 {
-    setWindowTitle(QString("Export Jira Report"));
+    setWindowTitle(m_kind.title);
 
     // 標題列的 "?" 拿掉。那是 Qt 給對話框的預設按鈕，按下去會進入 What's
     // This 模式而本程式沒有任何元件提供說明文字 —— 按了之後游標變成問號、
@@ -167,16 +188,16 @@ JiraReportDialog::JiraReportDialog(PPS2_0DevTool *shell,
 // 左欄：Jira Report Function
 // ---------------------------------------------------------------------------
 
-void JiraReportDialog::loadFunctions()
+void ReportDialog::loadFunctions()
 {
-    const QString root = PythonRunner::resolveScriptPath(QString(kFunctionRoot));
+    const QString root = PythonRunner::resolveScriptPath(m_kind.functionRoot);
 
     QDir dir(root);
     if (!dir.exists()) {
         // 整個資料夾不見了（部署時漏掉）。這裡不跳訊息框 —— 對話框才剛
         // 打開，一個空清單加上停用的 Export 已經說明了狀況，而訊息框會讓
         // 使用者必須先關掉它才看得到視窗。紀錄留在 log 裡給查的人。
-        QTWarn(QString("Jira Report Function 目錄不存在：%1").arg(root));
+        QTWarn(QString("%1 的樣式目錄不存在：%2").arg(m_kind.title, root));
         return;
     }
 
@@ -194,7 +215,7 @@ void JiraReportDialog::loadFunctions()
 
         const QString functionDir = dir.absoluteFilePath(name);
         const bool usable =
-                QFileInfo(QDir(functionDir).filePath(QString(kFunctionScript)))
+                QFileInfo(QDir(functionDir).filePath(m_kind.functionScript))
                 .isFile();
 
         QListWidgetItem *const item = new QListWidgetItem(name, m_functionList);
@@ -207,7 +228,7 @@ void JiraReportDialog::loadFunctions()
             // 列出來但標明不能用。整個跳過的話，使用者會以為工具沒看到他的
             // 資料夾，而真正的原因（少了 export_jira_report.py）他不會想到。
             item->setToolTip(QString("%1\n缺少 %2，無法匯出")
-                             .arg(functionDir, QString(kFunctionScript)));
+                             .arg(functionDir, m_kind.functionScript));
             item->setForeground(Qt::gray);
         }
     }
@@ -218,12 +239,13 @@ void JiraReportDialog::loadFunctions()
         m_functionList->setCurrentRow(0);
 }
 
-void JiraReportDialog::onFunctionChanged()
+void ReportDialog::onFunctionChanged()
 {
     // 先把剛剛那一格收起來。使用者填到一半去看別的樣式的示意圖是常有的事，
     // 回來發現要重打的話，下次他就不敢點了。
     if (!m_currentFunction.isEmpty())
-        s_arguments.insert(m_currentFunction, m_repoPathEdit->text());
+        s_arguments.insert(m_kind.title + m_currentFunction,
+                           m_repoPathEdit->text());
 
     m_currentFunction = selectedFunctionName();
 
@@ -232,7 +254,7 @@ void JiraReportDialog::onFunctionChanged()
     updateExportState();
 }
 
-QString JiraReportDialog::selectedFunctionDir() const
+QString ReportDialog::selectedFunctionDir() const
 {
     const QListWidgetItem *const item = m_functionList->currentItem();
     if (!item || !item->data(kUsableRole).toBool())
@@ -240,13 +262,13 @@ QString JiraReportDialog::selectedFunctionDir() const
     return item->data(kDirRole).toString();
 }
 
-QString JiraReportDialog::selectedFunctionName() const
+QString ReportDialog::selectedFunctionName() const
 {
     const QListWidgetItem *const item = m_functionList->currentItem();
     return item ? item->text() : QString();
 }
 
-void JiraReportDialog::showEvent(QShowEvent *event)
+void ReportDialog::showEvent(QShowEvent *event)
 {
     QDialog::showEvent(event);
 
@@ -254,7 +276,7 @@ void JiraReportDialog::showEvent(QShowEvent *event)
     applyDemoScaling();
 }
 
-void JiraReportDialog::showDemoImage(const QString &functionDir)
+void ReportDialog::showDemoImage(const QString &functionDir)
 {
     m_demoPixmap = QPixmap();
     m_demoLabel->setPixmap(QPixmap());
@@ -278,9 +300,10 @@ void JiraReportDialog::showDemoImage(const QString &functionDir)
     applyDemoScaling();
 }
 
-QString JiraReportDialog::repoPathDefault(const QString &functionDir)
+QString ReportDialog::repoPathDefault(const Kind &kind,
+                                      const QString &functionDir)
 {
-    QFile file(QDir(functionDir).filePath(QString(kFunctionScript)));
+    QFile file(QDir(functionDir).filePath(kind.functionScript));
     if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
         return QString();
 
@@ -302,7 +325,7 @@ QString JiraReportDialog::repoPathDefault(const QString &functionDir)
     return value;
 }
 
-void JiraReportDialog::showRepoPath(const QString &functionDir)
+void ReportDialog::showRepoPath(const QString &functionDir)
 {
     if (functionDir.isEmpty()) {
         m_repoPathEdit->clear();
@@ -311,12 +334,13 @@ void JiraReportDialog::showRepoPath(const QString &functionDir)
 
     // 使用者改過的值優先；還沒改過的話用樣式自己寫的預設值。「改過」包含
     // 清空：把預設值刪掉是一個決定，切出去再切回來不該把它變回來。
-    m_repoPathEdit->setText(s_arguments.contains(m_currentFunction)
-                            ? s_arguments.value(m_currentFunction)
-                            : repoPathDefault(functionDir));
+    const QString key = m_kind.title + m_currentFunction;
+    m_repoPathEdit->setText(s_arguments.contains(key)
+                            ? s_arguments.value(key)
+                            : repoPathDefault(m_kind, functionDir));
 }
 
-void JiraReportDialog::applyDemoScaling()
+void ReportDialog::applyDemoScaling()
 {
     if (m_demoPixmap.isNull())
         return;
@@ -336,7 +360,7 @@ void JiraReportDialog::applyDemoScaling()
 // 選項
 // ---------------------------------------------------------------------------
 
-void JiraReportDialog::updateSevenZipState()
+void ReportDialog::updateSevenZipState()
 {
     QString reason;
     if (m_sevenZipPath.isEmpty())
@@ -359,7 +383,7 @@ void JiraReportDialog::updateSevenZipState()
     QTWarn(QString("Save as .7z 停用：%1").arg(reason));
 }
 
-void JiraReportDialog::updateExportState()
+void ReportDialog::updateExportState()
 {
     m_exportButton->setEnabled(!selectedFunctionDir().isEmpty()
                                && !m_logPaths.isEmpty());
@@ -369,7 +393,7 @@ void JiraReportDialog::updateExportState()
 // 匯出
 // ---------------------------------------------------------------------------
 
-void JiraReportDialog::onExportClicked()
+void ReportDialog::onExportClicked()
 {
     const QString functionDir = selectedFunctionDir();
     if (functionDir.isEmpty())
@@ -429,9 +453,9 @@ void JiraReportDialog::onExportClicked()
     });
 }
 
-void JiraReportDialog::runExport(const QString &archivePath)
+void ReportDialog::runExport(const QString &archivePath)
 {
-    QTDebug(QString("[Log Info] 產生 Jira 報告：%1，%2 份 log，%3")
+    QTDebug(QString("[Log Info] %1：%2，%3 份 log，%4").arg(m_kind.title)
             .arg(selectedFunctionName())
             .arg(m_logPaths.size())
             .arg(archivePath.isEmpty() ? QString("不打包") : archivePath));
@@ -459,15 +483,16 @@ void JiraReportDialog::runExport(const QString &archivePath)
     timer->start();
 
     m_shell->runFunctionScript(
-                QString("Log Info"), QString(kExportScript),
-                QString("export_jira_report"), params,
+                QString("Log Info"), m_kind.exportScript,
+                m_kind.action, params,
                 [this, timer](const PythonRunner::PythonRunnerResult &result) {
         const qint64 elapsedMs = timer->elapsed();
         delete timer;
 
         if (!result.success) {
             m_shell->showUI_ErrorMessageBox(
-                        QString("產生 Jira 報告失敗：%1").arg(failureReason(result)));
+                        QString("%1 失敗：%2").arg(m_kind.title,
+                                                   failureReason(result)));
             return;
         }
 
@@ -478,9 +503,9 @@ void JiraReportDialog::runExport(const QString &archivePath)
         // 剛剛在存檔對話框裡選的，他知道在哪。這個視窗要做的事只有一件 ——
         // 把中間那段 HTML 複製走。
         m_shell->showResultDialog(
-                    QString("Export Jira Report"),
+                    m_kind.title,
                     result.data.value(QString("html")).toString(),
-                    elapsedMs, QString(), QString("Update to Jira"));
+                    elapsedMs, QString(), m_kind.resultButton);
     });
 
     // runFunctionScript() 回 false 的情況（腳本不存在、Python 起不來、正在忙）
@@ -489,7 +514,7 @@ void JiraReportDialog::runExport(const QString &archivePath)
     // 改成成員變數的話要多管「上一次的還在跑嗎」，而外殼本來就不允許同時跑兩支。
 }
 
-QString JiraReportDialog::failureReason(
+QString ReportDialog::failureReason(
         const PythonRunner::PythonRunnerResult &result)
 {
     if (!result.message.isEmpty())

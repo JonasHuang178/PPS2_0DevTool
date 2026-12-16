@@ -1,6 +1,6 @@
 #include "LogInfo.h"
 
-#include "JiraReportDialog.h"
+#include "ReportDialog.h"
 #include "debug.h"
 #include "pps2_0devtool.h"
 
@@ -82,6 +82,10 @@ void LogInfo::attachWidgets(const LogInfoWidgets &widgets)
     if (m_widgets.exportJiraReportButton)
         connect(m_widgets.exportJiraReportButton, SIGNAL(clicked()),
                 this, SLOT(onExportJiraReportClicked()));
+
+    if (m_widgets.exportConfluenceReportButton)
+        connect(m_widgets.exportConfluenceReportButton, SIGNAL(clicked()),
+                this, SLOT(onExportConfluenceReportClicked()));
 
     clearInfoFields();
     updateButtonStates();
@@ -310,7 +314,17 @@ void LogInfo::onExportJiraReportClicked()
     // 而且不會跟著主視窗一起置前。
     // 清單在對話框開啟的當下定下來 —— 對話框是強制回應的，開著的時候主視窗
     // 動不了，清單不會在它背後變。
-    JiraReportDialog dialog(m_shell, logPaths(), m_shell);
+    openReportDialog(ReportDialog::jiraKind());
+}
+
+void LogInfo::onExportConfluenceReportClicked()
+{
+    openReportDialog(ReportDialog::confluenceKind());
+}
+
+void LogInfo::openReportDialog(const ReportDialog::Kind &kind)
+{
+    ReportDialog dialog(m_shell, kind, logPaths(), m_shell);
     dialog.exec();
 }
 
@@ -332,6 +346,8 @@ void LogInfo::updateButtonStates()
         m_widgets.exportJsonButton->setEnabled(hasLogs);
     if (m_widgets.exportJiraReportButton)
         m_widgets.exportJiraReportButton->setEnabled(hasLogs);
+    if (m_widgets.exportConfluenceReportButton)
+        m_widgets.exportConfluenceReportButton->setEnabled(hasLogs);
 }
 
 QList<LogInfo::FileEntry> LogInfo::parseFiles(const QJsonObject &data)

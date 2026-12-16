@@ -1,5 +1,5 @@
-#ifndef JIRAREPORTDIALOG_H
-#define JIRAREPORTDIALOG_H
+#ifndef REPORTDIALOG_H
+#define REPORTDIALOG_H
 
 #include "PythonRunner.h"
 
@@ -19,9 +19,11 @@ QT_END_NAMESPACE
 
 class PPS2_0DevTool;
 
-// Export Jira Report 的對話框。
+// Export Jira Report / Export Confluence Report 的對話框。
 //
-// 屬於 Log Info 功能（由它的 Export Jira Report 鈕開啟），但自成一個類別而
+// 兩個目的地共用這一個類別，差別由 Kind 帶進來（見下）。
+//
+// 屬於 Log Info 功能（由它那兩顆 Export … Report 鈕開啟），但自成一個類別而
 // 不是塞進 LogInfo：那個類別已經在管清單、解析、欄位與匯出，再加一整個視窗
 // 的版面會讓「哪一段在管哪一塊畫面」變得要讀完整個檔案才知道。
 //
@@ -32,15 +34,32 @@ class PPS2_0DevTool;
 // 左欄是 **Jira Report Function**：scripts/log_info/export_jira_report/
 // function/ 底下一個資料夾一個報告樣式。掃資料夾在 Qt 這一側（那是「畫面上
 // 要列出什麼」），產生報告在 Python 那一側（那是業務邏輯）。
-class JiraReportDialog : public QDialog
+class ReportDialog : public QDialog
 {
     Q_OBJECT
 
 public:
     // logPaths 是清單上全部的 log，順序與畫面相同。對話框開啟的當下就定下來
     // —— 開著的時候背後的清單不會變（主視窗被這個強制回應的對話框擋住）。
-    explicit JiraReportDialog(PPS2_0DevTool *shell, const QStringList &logPaths,
-                              QWidget *parent = Q_NULLPTR);
+    // 一種報告的目的地。Jira 與 Confluence 的對話框**完全一樣** —— 一樣的
+    // 清單、一樣的示意圖、一樣的選項、一樣的結果視窗，只差這幾個字串。複製
+    // 一份對話框的話，之後每一個改動都要記得改兩個地方。
+    struct Kind
+    {
+        QString title;           // 視窗標題
+        QString functionRoot;    // 樣式資料夾的所在（相對於執行檔目錄）
+        QString exportScript;    // 真正開工的那一支腳本
+        QString action;          // 那一支腳本的 action
+        QString functionScript;  // 樣式資料夾裡必須有的那一支
+        QString resultButton;    // 結果視窗上那顆停用中的按鈕
+    };
+
+    static Kind jiraKind();
+    static Kind confluenceKind();
+
+    explicit ReportDialog(PPS2_0DevTool *shell, const Kind &kind,
+                          const QStringList &logPaths,
+                          QWidget *parent = Q_NULLPTR);
 
 protected:
     // 第一次顯示時才知道右欄真正多寬 —— 建構的當下版面還沒跑過，
@@ -77,8 +96,8 @@ private:
     // 就是他改過的值）。
     void showRepoPath(const QString &functionDir);
 
-    // 樣式 export_jira_report.py 裡的 GITLAB_REPO_PATH，沒寫或讀不出來回空字串。
-    static QString repoPathDefault(const QString &functionDir);
+    // 樣式入口檔裡的 GITLAB_REPO_PATH，沒寫或讀不出來回空字串。
+    static QString repoPathDefault(const Kind &kind, const QString &functionDir);
 
     // 把原圖依現在的面板寬度縮好放上去。載入與顯示各呼叫一次。
     void applyDemoScaling();
@@ -90,6 +109,7 @@ private:
     static QString failureReason(const PythonRunner::PythonRunnerResult &result);
 
     PPS2_0DevTool *m_shell;
+    Kind           m_kind;
     QStringList    m_logPaths;
 
     // 設定檔裡的 7z 執行檔路徑。空字串 = 沒設定。
@@ -122,4 +142,4 @@ private:
     QPushButton *m_exportButton;
 };
 
-#endif // JIRAREPORTDIALOG_H
+#endif // REPORTDIALOG_H
