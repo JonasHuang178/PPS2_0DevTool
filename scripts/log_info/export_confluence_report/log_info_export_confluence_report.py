@@ -160,6 +160,10 @@ def main():
         detail=("壓縮檔：%s" % archive_path) if archive_path else "",
         data={
             "html":         html,
+            # 同一份內容的另一種包裝：直接送進 Confluence 頁面用的 storage
+            # format（HTML 巨集 + CDATA）。畫面上要的是 html，之後的自動上傳
+            # 要的是這一個 —— 兩個都從同一份產出包出來，不會對不上。
+            "storage":      report_common.confluence_storage(html),
             "log_count":    document["log_count"],
             "dropped":      dropped,
             "archive_path": archive_path,

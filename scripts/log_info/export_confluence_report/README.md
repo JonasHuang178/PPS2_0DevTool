@@ -41,7 +41,25 @@ id 的話，點這邊的分頁、那邊也會跟著換。
 | action | `export_confluence_report` |
 | 設定鍵 | `SevenZip_Exe_Path`、`Jira_*`、`Gitlab_Server_URL`（全部選填）|
 | 參數 | `function_dir`（必填）、`log_paths`、`only_failed`、`archive_path`、`gitlab_repo_path` |
-| 回傳 | `html` / `log_count` / `dropped` / `archive_path` / `packed` / `version` / `minor` |
+| 回傳 | `html` / **`storage`** / `log_count` / `dropped` / `archive_path` / `packed` / `version` / `minor` |
 
 壓縮檔的建議檔名與機種版本一致性檢查，和 Jira 那邊共用
 [`../log_info_plan_report.py`](../log_info_plan_report.py)（action `plan_report`）。
+
+## `storage`：給自動上傳用的那一份
+
+`html` 是給人複製、貼進 HTML 巨集的；`storage` 是同一份內容包成 Confluence
+頁面的 **storage format**，之後直接送 REST API 用：
+
+```xml
+<ac:structured-macro ac:name="html" ac:schema-version="1">
+  <ac:plain-text-body><![CDATA[ …那一整塊 HTML… ]]></ac:plain-text-body>
+</ac:structured-macro>
+```
+
+這個形狀是從實際頁面確認來的（手動插入 HTML 巨集、貼上報告，再用 REST API
+把頁面讀回來），不是猜的 —— 巨集名稱各家 app 不同，猜錯的話上傳會成功，但
+頁面上會出現一個「找不到巨集」的紅框。
+
+兩份從同一份產出包出來（見 `report_common.confluence_storage()`），所以不會
+有「畫面上看到的和上傳上去的不一樣」這種事。

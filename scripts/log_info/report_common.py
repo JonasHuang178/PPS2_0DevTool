@@ -64,7 +64,8 @@ __all__ = ["FUNCTION_DIR_NAME", "DEMO_IMAGE_NAME", "FUNCTION_SCRIPT_NAME",
            "ENTRY_POINT", "FunctionError", "ArchiveError",
            "run_function", "suggest_archive_name", "build_archive",
            "ARCHIVE_JSON_NAME", "JiraService", "GitLabService",
-           "services_from_config", "CONFIG_KEYS"]
+           "services_from_config", "CONFIG_KEYS",
+           "confluence_storage", "CONFLUENCE_HTML_MACRO"]
 
 FUNCTION_DIR_NAME    = "function"
 
@@ -268,6 +269,50 @@ def run_function(kind, function_dir, inputs):
                             % (kind.label, name, ENTRY_POINT))
 
     return body
+
+
+# ---------------------------------------------------------------------------
+# Confluence 的 storage format
+# ---------------------------------------------------------------------------
+#
+# Confluence 的頁面內容不是 HTML，是一種叫 **storage format** 的 XHTML。要把
+# 一整塊自己的 HTML 放進頁面，方法是包進 HTML 巨集：
+#
+#     <ac:structured-macro ac:name="html" ac:schema-version="1">
+#       <ac:plain-text-body><![CDATA[ …整塊 HTML… ]]></ac:plain-text-body>
+#     </ac:structured-macro>
+#
+# 這個形狀是從實際的頁面確認來的（手動插入 HTML 巨集、貼上報告、再用 REST
+# API 把頁面的 storage format 讀回來），不是猜的 —— 巨集名稱各家 app 不同，
+# 猜錯的話上傳會成功，但頁面上會出現一個「找不到巨集」的紅框。
+#
+# 不帶 ac:macro-id：那是 Confluence 自己產的識別碼，送上去時可以不給。
+
+CONFLUENCE_HTML_MACRO = "html"
+
+_CDATA_OPEN  = "<![CDATA["
+_CDATA_CLOSE = "]]>"
+
+
+def confluence_storage(html, macro_name=CONFLUENCE_HTML_MACRO):
+    """把一整塊 HTML 包成可以直接送進 Confluence 頁面的 storage format。"""
+    return ('<ac:structured-macro ac:name="%s" ac:schema-version="1">'
+            '<ac:plain-text-body>%s%s%s</ac:plain-text-body>'
+            '</ac:structured-macro>'
+            % (macro_name, _CDATA_OPEN, _escape_cdata(html), _CDATA_CLOSE))
+
+
+def _escape_cdata(text):
+    """CDATA 區段不能含有 `]]>`，而它是唯一的結束標記。
+
+    遇到的時候把那三個字切開，分成兩段 CDATA：`]]` 留在前一段，`>` 進下一段。
+    CDATA 裡沒有跳脫字元可用，這是唯一的做法。
+
+    報告的內容現在不會出現這三個字，但它來自 log，而 log 是別的程式產生的
+    —— 哪天出現一次，整個頁面會從那一格開始壞掉，而那種壞法沒有錯誤訊息。
+    """
+    return text.replace(_CDATA_CLOSE,
+                        "]]%s%s>" % (_CDATA_CLOSE, _CDATA_OPEN))
 
 
 # ---------------------------------------------------------------------------

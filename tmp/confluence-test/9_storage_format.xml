@@ -1,0 +1,70 @@
+<ac:structured-macro ac:name="html" ac:schema-version="1"><ac:plain-text-body><![CDATA[<div id="pps2r1"><style>
+#pps2r1 .tabs { margin-top: 14px; }
+#pps2r1 .tabs > input { position: absolute; opacity: 0; width: 0; height: 0; }
+#pps2r1 .tabs > label { display: inline-block; padding: 6px 14px; margin-right: 2px;
+    border: 1px solid #c7ccd1; border-bottom: none; background: #f4f5f7; cursor: pointer; }
+#pps2r1 .tabs > input:checked + label { background: #ffffff; font-weight: bold; }
+#pps2r1 .tabs > .panel { display: none; border: 1px solid #c7ccd1; padding: 8px; }
+#pps2r1 .tabs > input:nth-of-type(1):checked ~ .p0 { display: block; }
+</style>
+<p dir="auto"><b style="font-size:24px; text-align:start"><a id="20261216" name="20261216"></a>20261216</b></p>
+<table border="1" class="jeditorTable" style="width:100%; table-layout:fixed;">
+<tbody>
+<tr>
+<td dir="auto" style="background-color:#ecf0f1; width:15%;"><b><span style="font-size:11pt;">Tool branch</span></b></td>
+<td dir="auto" style="background-color:#ffffff; width:85%;"><span style="font-size:11pt;"><a href="https://gl.example.com/g/p/-/tree/release/2.0">release/2.0</a></span></td>
+</tr>
+<tr>
+<td dir="auto" style="background-color:#ecf0f1; width:15%;"><b><span style="font-size:11pt;">Tool SHA</span></b></td>
+<td dir="auto" style="background-color:#ffffff; width:85%;"><span style="font-size:11pt;"><a href="https://gl.example.com/g/p/-/commit/3f9a1c7d5e2b48a6">3f9a1c7d5e2b48a6</a></span></td>
+</tr>
+<tr>
+<td dir="auto" style="background-color:#ecf0f1; width:15%;"><b><span style="font-size:11pt;">FW Package Version</span></b></td>
+<td dir="auto" style="background-color:#ffffff; width:85%;"><span style="font-size:11pt;">EDFMB0.1-000102</span></td>
+</tr>
+<tr>
+<td dir="auto" style="background-color:#ecf0f1; width:15%;"><b><span style="font-size:11pt;">Total Execution Time</span></b></td>
+<td dir="auto" style="background-color:#ffffff; width:85%;"><span style="font-size:11pt;">3 Minutes 30 Seconds</span></td>
+</tr>
+</tbody>
+</table>
+<div class="tabs"><input type="radio" name="pps2r1-tabs" id="pps2r1-t0" checked><label for="pps2r1-t0">E27T</label>
+<div class="panel p0">
+<table border="1" class="jeditorTable" style="border-width: 1px 1px 1px 1px; width:100%;">
+<tbody>
+<tr>
+<td dir="auto" style="background-color:#f1c40d; border-width:0px 1px 1px 0px; text-align:center; width:4%;"><b>#</b></td>
+<td dir="auto" style="background-color:#f1c40d; border-width:0px 1px 1px 0px; text-align:center; width:42%;"><b>Pattern</b></td>
+<td dir="auto" style="background-color:#f1c40d; border-width:0px 1px 1px 0px; text-align:center; width:6%;"><b>Version</b></td>
+<td dir="auto" style="background-color:#f1c40d; border-width:0px 1px 1px 0px; text-align:center; width:7%;"><b>Execution Time</b></td>
+<td dir="auto" style="background-color:#f1c40d; border-width:0px 1px 1px 0px; text-align:center; width:5%;"><b>Result</b></td>
+<td dir="auto" style="background-color:#f1c40d; border-width:0px 1px 1px 0px; text-align:center; width:36%;"><b>Comment</b></td>
+</tr>
+<tr>
+<td dir="auto" style="background-color:#ffffff; border-width:0px 1px 1px 0px; text-align:center; width:4%;">1</td>
+<td dir="auto" style="background-color:#ffffff; border-width:0px 1px 1px 0px; text-align:left; width:42%;">PPS2_E27T_RDT</td>
+<td dir="auto" style="background-color:#ffffff; border-width:0px 1px 1px 0px; text-align:center; width:6%;">v1.4.2</td>
+<td dir="auto" style="background-color:#ffffff; border-width:0px 1px 1px 0px; text-align:center; width:7%;">0000:01:45</td>
+<td dir="auto" style="background-color:#ffffff; border-width:0px 1px 1px 0px; text-align:center; width:5%;"><b><span style="color:#16a085;">PASS</span></b></td>
+<td dir="auto" style="background-color:#ffffff; border-width:0px 1px 1px 0px; text-align:center; width:36%;"></td>
+</tr>
+<tr>
+<td dir="auto" style="background-color:#ffffff; border-width:0px 1px 1px 0px; text-align:center; width:4%;">2</td>
+<td dir="auto" style="background-color:#ffffff; border-width:0px 1px 1px 0px; text-align:left; width:42%;">PPS2_E27T_RDT</td>
+<td dir="auto" style="background-color:#ffffff; border-width:0px 1px 1px 0px; text-align:center; width:6%;">v1.4.2</td>
+<td dir="auto" style="background-color:#ffffff; border-width:0px 1px 1px 0px; text-align:center; width:7%;">0000:01:45</td>
+<td dir="auto" style="background-color:#ffffff; border-width:0px 1px 1px 0px; text-align:center; width:5%;"><b><span style="color:#16a085;">PASS</span></b></td>
+<td dir="auto" style="background-color:#ffffff; border-width:0px 1px 1px 0px; text-align:center; width:36%;"></td>
+</tr>
+<tr>
+<td colspan="2" dir="auto" rowspan="1" style="background-color:#ffffff; border-color:#ffffff; border-width:0px 1px 1px 0px; text-align:left; width:46%;">&nbsp;</td>
+<td dir="auto" style="background-color:#ffffff; border-color:#ffffff; border-width:0px 1px 1px 0px; text-align:left; width:6%;">&nbsp;</td>
+<td dir="auto" style="background-color:#ffffff; border-color:#ffffff; border-width:0px 1px 1px 0px; text-align:left; width:7%;"><b>0000:03:30</b></td>
+<td dir="auto" style="background-color:#ffffff; border-color:#ffffff; border-width:0px 1px 1px 0px; text-align:left; width:5%;">&nbsp;</td>
+<td dir="auto" style="background-color:#ffffff; border-color:#ffffff; border-width:0px 1px 1px 0px; text-align:left; width:36%;">&nbsp;</td>
+</tr>
+</tbody>
+</table>
+</div>
+</div>
+</div>]]></ac:plain-text-body></ac:structured-macro>
