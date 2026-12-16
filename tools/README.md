@@ -255,13 +255,13 @@ python tools/build_single_file.py
 
 ```
   collect_rules_from_confluence   1892 行  tools/collect_rules_from_confluence.py
-  analyze_log                     3216 行  tools/analyze_log.py
-  format_report_note               554 行  tools/format_report_note.py
+  analyze_log                     3221 行  tools/analyze_log.py
+  format_report_note               562 行  tools/format_report_note.py
   run_all                          500 行  tools/run_all.py
   fa_entry                         324 行  tools/fa_entry.py
 
 寫出 : /…/tools/add_note.py
-共   : 6841 行、221843 字元（5 支來源 6486 行）
+共   : 6854 行、222358 字元（5 支來源 6499 行）
 ```
 
 `add_note.py` 就是要上傳的那一個檔案。命令列和 `run_all.py` 一模一樣：
@@ -1264,13 +1264,13 @@ python tools/format_report_note.py report.json -o note.txt
 *測項說明*
 * 本測項是一個測試 device 是否正常運作的基本功能測試。
 
-*額外資訊*
-* p1 的測試模式為 `debug mode`
-* 韌體版本是 1.4.2
-
 *額外分析*
 * 處理方式：先確認是不是量測誤差，再回報給 p1 的負責人。
 * 根本原因：p1 這一支的測項條件比通則嚴，實際值差一個 LSB 就算失敗。
+
+*額外資訊*
+* 測試模式: p1 的測試模式為 `debug mode`
+* 韌體版本: 韌體版本是 1.4.2
 ```
 
 星號是 Confluence 與 Jira 的粗體標記，貼進票裡會直接變成粗體小標。
@@ -1283,11 +1283,11 @@ python tools/format_report_note.py report.json -o note.txt
 | 要改的 | 樣板 |
 |---|---|
 | 最上面那一行 | `OPENING = "[Append Note]"` |
-| 三個小標 | `NOTE_LEAD = "*測項說明*"`、`EXTRACT_LEAD = "*額外資訊*"`、`VERDICT_LEAD = "*額外分析*"` |
+| 三個小標（由上而下） | `NOTE_LEAD = "*測項說明*"`、`VERDICT_LEAD = "*額外分析*"`、`EXTRACT_LEAD = "*額外資訊*"` |
 | 說明的內文 | `NOTE_SENTENCE = "* {note}"`（原文照用，行首帶項目符號） |
 | 說明有好幾段時第二段起 | `NOTE_SENTENCE_CONT = "{note}"`，不帶星號 |
-| 額外資訊每一條 | `EXTRACT_ITEM = "* {text}"`，想編號就 `"{index}. {text}"` |
-| 一條裡換行之後那幾行 | `EXTRACT_ITEM_CONT = "{text}"`，不帶星號 |
+| 額外資訊每一條 | `EXTRACT_ITEM = "* {item}: {text}"` —— `{item}` 是項目名稱，`{text}` 是「輸出」那一格的句子；不想帶項目名稱就設回 `"* {text}"` |
+| 一條裡換行之後那幾行 | `EXTRACT_ITEM_CONT = "{text}"`，不帶星號也不帶項目名稱 |
 | 程式碼框的圍欄 | `CODE_FENCE_OPEN = "{code}"`、`CODE_FENCE_CLOSE = "{code}"` |
 | 案例那幾行 | `VERDICT_ACTION = "* 處理方式：{action}"`、`VERDICT_CAUSE`、`VERDICT_NAME`、`VERDICT_EVIDENCE` |
 | 案例那幾行的順序 | `VERDICT_LINE_ORDER = ("name", "action", "cause", "evidence")` |
@@ -1299,15 +1299,15 @@ python tools/format_report_note.py report.json -o note.txt
 三個小標與每一條的 `*` 都是 Confluence 與 Jira 的標記：`*字*` 是粗體，行首的
 `* ` 是項目符號，所以貼進票裡會直接變成粗體小標加條列。
 
-**星號只在每一條的第一行。** 一條額外資訊自己帶換行時（Confluence 的「輸出」
-那一格寫了 `<換行>`），續行照 `EXTRACT_ITEM_CONT` 組，預設不帶星號 —— 一條就是
-一個項目，換行是那個項目裡的換行，不是下一個項目：
+**星號與項目名稱只在每一條的第一行。** 一條額外資訊自己帶換行時（Confluence 的
+「輸出」那一格寫了 `<換行>`），續行照 `EXTRACT_ITEM_CONT` 組，預設兩個都不帶 ——
+一條就是一個項目，換行是那個項目裡的換行，不是下一個項目：
 
 ```
 *額外資訊*
-* Hello World
+* 測試訊息: Hello World
 This is Test
-* 韌體版本是 1.4.2
+* 韌體版本: 韌體版本是 1.4.2
 ```
 
 想讓續行也變成獨立的項目就填 `"* {text}"`，想縮排就填 `"  {text}"`（Jira 的縮
@@ -1320,12 +1320,12 @@ This is Test
 
 ```
 *額外資訊*
-* 失敗時的暫存器傾印：
+* 暫存器傾印: 失敗時的暫存器傾印：
 {code}
   R0 : 0x00000000   R1 : 0xDEADBEEF
   R2 : 0x00000010   R3 : 0x00000000
 {code}
-* 目前的 Test Mode: Debug
+* 測試模式: 目前的 Test Mode: Debug
 ```
 
 圍欄字串在 `analyze_log.py` 和 `format_report_note.py` **各有一份，要一樣**：前
@@ -1661,16 +1661,16 @@ log 分析結果（sample_fail.log）
 [判定案例] 1 筆
   1. NO-CASES 找不到案例清單
      根本原因：找不到案例清單，無法判定
-     處理方式：請人工檢視這份 log，並到 Confluence 上那一頁補上案例
+     處理方式：請人工檢視這份 log
      判定依據：
 ```
 
 `format_report_note.py` 出來的 Append Note 也看得到（它預設只印根本原因與處理
-方式，所以那兩欄都把這件事講完整）：
+方式，所以「是什麼事」寫在根本原因那一欄）：
 
 ```
 *額外分析*
-* 處理方式：請人工檢視這份 log，並到 Confluence 上那一頁補上案例
+* 處理方式：請人工檢視這份 log
 * 根本原因：找不到案例清單，無法判定
 ```
 

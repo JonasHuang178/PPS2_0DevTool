@@ -626,14 +626,19 @@ UNKNOWN_CASE = {
 # （PROMPT_TEMPLATE_EXTRACTS_ONLY），verdict 這一筆由程式填。兩份清單都空的時候
 # 連 AI 都不呼叫。
 #
-# root_cause 與 action 兩欄都要把這件事講完整，因為 format_report_note.py
-# 預設只印這兩行（case_name 與 evidence 預設關著）—— 只寫在 case_name 裡的話，
-# 貼進票裡的那一段會變成兩行空話。
+# **「是什麼事」要寫在 root_cause 裡**，因為 format_report_note.py 預設只印
+# root_cause 與 action 這兩行（case_name 與 evidence 預設關著）—— 只寫在
+# case_name 裡的話，貼進票裡的那一段會變成兩行空話。
+#
+# action 刻意只寫「請人工檢視這份 log」，不叫人去補 Confluence：看票的人和維護
+# 那幾頁的人常常不是同一個，而那一句對看票的人來說不是他能做的事。「要去補那
+# 一頁」是維護的人要知道的事，而他看的是 NO_CASES_WHY 那一行警告（跑的時候印在
+# stderr 上，話講得比這裡細）—— 不必再占掉貼進票裡的那兩行。
 NO_CASES_CASE_ID = "NO-CASES"
 NO_CASES_CASE = {
     "case_name": "找不到案例清單",
     "root_cause": "找不到案例清單，無法判定",
-    "action": "請人工檢視這份 log，並到 Confluence 上那一頁補上案例",
+    "action": "請人工檢視這份 log",
 }
 
 MISSING_RULE_ON = ('如果某一條額外資訊在 log 裡一次都沒命中，仍要輸出一筆：item 是該條的項目名稱，'
