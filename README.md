@@ -134,7 +134,7 @@ PPS2_0DevTool/
 │   │   ├── log_info_parse.py                    解析一份 log
 │   │   ├── log_info_export.py                   清單上的 log 全部匯出成一份 JSON
 │   │   ├── export_document.py                   匯出文件的形狀（三支匯出腳本共用）
-│   │   ├── jira_report.py                       報告樣式的載入與執行、.7z 打包
+│   │   ├── report_common.py                     報告樣式的載入與執行、.7z 打包（Jira / Confluence 共用）
 │   │   └── export_jira_report/                  Jira 報告
 │   │       ├── README.md                        怎麼寫一個報告樣式
 │   │       ├── log_info_plan_jira_report.py     算壓縮檔的建議檔名

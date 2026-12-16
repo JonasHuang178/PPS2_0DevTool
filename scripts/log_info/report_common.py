@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Log Info —— Jira Report Function 的載入、執行與打包。
+"""Log Info —— 報告機制的共用部分（Jira 與 Confluence 共用）。
 
-**Jira Report Function** 是這個功能的擴充機制：一個資料夾就是一個報告樣式。
+**Report Function** 是這個功能的擴充機制：一個資料夾就是一個報告樣式。
 
     scripts/log_info/export_jira_report/
     ├── log_info_plan_jira_report.py     入口腳本（工具的，使用者不碰）
@@ -9,28 +9,37 @@
     └── function/
         └── Normal/           {export_jira_report.py, demo.png}
 
+    scripts/log_info/export_confluence_report/
+    └── …                                同一個形狀，入口檔名不同
+
 資料夾名稱就是畫面上顯示的名稱 —— 沒有另一份註冊表要維護。多一份註冊表就
 多一個「資料夾加了但沒出現」的失敗方式，而那種失敗沒有任何錯誤訊息。
 
-`export_jira_report.py` 只需要實作一個函式：
+樣式只需要實作一個函式：
 
     def build_report(inputs):
         return "<table>…</table>"
 
 `inputs` 的鍵：
 
-    export      匯出文件（和 Export JSON 產出的那一份同形狀）
-    log_paths   log 的完整路徑清單，順序與 export["logs"] 相同
-    jira        查 Jira 用的小物件（JiraService）
-    gitlab      組 GitLab 連結用的小物件（GitLabService）
+    export            匯出文件（和 Export JSON 產出的那一份同形狀）
+    log_paths         log 的完整路徑清單，順序與 export["logs"] 相同
+    jira              查 Jira 用的小物件（JiraService）
+    gitlab            組 GitLab 連結用的小物件（GitLabService）
+    gitlab_repo_path  畫面上那一格填的專案路徑
+    only_failed       畫面上 Only failed log 有沒有勾
 
-回傳一段字串 —— 使用者會把它貼進 Jira 的描述欄。叫 `build_report` 而不是
-`build_table`：已經預計要有產生 Confluence page 的樣式，而那不是一張表。
+回傳一段字串 —— 使用者會把它貼到目的地去。叫 `build_report` 而不是
+`build_table`：Confluence 那邊貼的不只是一張表。
+
+**兩種目的地共用這裡**。差別只有兩個，由 ReportKind 帶著走：樣式資料夾裡的
+入口檔名，以及訊息裡怎麼稱呼它。「載入樣式、把 log 與 JSON 打成一包、提供查
+Jira / 組 GitLab 連結的服務」這幾件事和目的地無關。
 
 擴充腳本只回答一個問題，**不自己開連線、不碰憑證** —— 和 AI Analysis 的
-device hook 同一條規則。它拿到的是已經解析好的資料，不必自己讀 log；要查
-Jira 就用 `inputs["jira"]`，伺服器位址與權杖由工具從設定檔取好綁進去，
-擴充腳本只出一句 JQL。
+device hook 同一條規則。它拿到的是已經解析好的資料；要查 Jira 就用
+`inputs["jira"]`，伺服器位址與權杖由工具從設定檔取好綁進去，擴充腳本只出
+一句 JQL。
 
 為什麼不乾脆讓擴充腳本自己 import jira_utils：那樣每一個樣式都要自己處理
 「設定檔的鍵叫什麼、沒設定怎麼辦、SSL 要不要驗」，而那幾件事每個樣式都該
@@ -51,13 +60,34 @@ from log_info import export_document
 from script_utils import logger
 
 __all__ = ["FUNCTION_DIR_NAME", "DEMO_IMAGE_NAME", "FUNCTION_SCRIPT_NAME",
+           "ReportKind", "JIRA", "CONFLUENCE",
            "ENTRY_POINT", "FunctionError", "ArchiveError",
            "run_function", "suggest_archive_name", "build_archive",
            "ARCHIVE_JSON_NAME", "JiraService", "GitLabService",
            "services_from_config", "CONFIG_KEYS"]
 
 FUNCTION_DIR_NAME    = "function"
-FUNCTION_SCRIPT_NAME = "export_jira_report.py"
+
+
+class ReportKind(object):
+    """一種報告的目的地。只有兩個差別：入口檔名，以及訊息裡怎麼稱呼它。
+
+    做成一個物件而不是兩個模組各自複製一份 run_function()：那一支的規則
+    （每次重新載入、回傳值要檢查、錯誤訊息要指名是哪一個樣式）兩邊一模一樣，
+    複製之後只會改到其中一邊。
+    """
+
+    def __init__(self, label, script_name):
+        self.label = label
+        self.script_name = script_name
+
+
+JIRA       = ReportKind("Jira Report Function", "export_jira_report.py")
+CONFLUENCE = ReportKind("Confluence Report Function",
+                        "export_confluence_report.py")
+
+# 舊名字，留著不要讓既有的呼叫端壞掉。
+FUNCTION_SCRIPT_NAME = JIRA.script_name
 DEMO_IMAGE_NAME      = "demo.png"
 ENTRY_POINT          = "build_report"
 
@@ -189,55 +219,55 @@ def services_from_config(config):
 # export_jira_report.py
 # ---------------------------------------------------------------------------
 
-def run_function(function_dir, inputs):
-    """載入 `function_dir/export_jira_report.py` 並呼叫 `build_report(inputs)`。
+def run_function(kind, function_dir, inputs):
+    """載入 `function_dir/<kind 的入口檔>` 並呼叫 `build_report(inputs)`。
 
-    每次都重新載入，不留快取：使用者在工具開著的時候改 export_jira_report.py 是常態，
-    而快取會讓他以為自己的修改沒有效果。
+    每次都重新載入，不留快取：使用者在工具開著的時候改那一支是常態，而快取
+    會讓他以為自己的修改沒有效果。
     """
     name   = os.path.basename(os.path.normpath(function_dir))
-    script = os.path.join(function_dir, FUNCTION_SCRIPT_NAME)
+    script = os.path.join(function_dir, kind.script_name)
 
     if not os.path.isfile(script):
-        raise FunctionError("Jira Report Function「%s」缺少 %s"
-                            % (name, FUNCTION_SCRIPT_NAME))
+        raise FunctionError("%s「%s」缺少 %s"
+                            % (kind.label, name, kind.script_name))
 
-    # 模組名稱帶上資料夾名稱，否則兩個 export_jira_report.py 會在 sys.modules 裡撞名，
-    # 第二次載入的其實是第一次那一份。
-    module_name = "jira_report_function_%s" % re.sub(r"\W", "_", name)
+    # 模組名稱帶上種類與資料夾名稱，否則兩個同名的入口檔會在 sys.modules 裡
+    # 撞名，第二次載入的其實是第一次那一份。
+    module_name = "report_function_%s_%s" % (
+        re.sub(r"\W", "_", kind.script_name), re.sub(r"\W", "_", name))
 
     try:
         spec   = importlib.util.spec_from_file_location(module_name, script)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
     except Exception as exc:
-        raise FunctionError("Jira Report Function「%s」的 %s 匯入失敗：%s"
-                            % (name, FUNCTION_SCRIPT_NAME, exc))
+        raise FunctionError("%s「%s」的 %s 匯入失敗：%s"
+                            % (kind.label, name, kind.script_name, exc))
 
     entry = getattr(module, ENTRY_POINT, None)
     if not callable(entry):
-        raise FunctionError("Jira Report Function「%s」的 %s 沒有 %s()"
-                            % (name, FUNCTION_SCRIPT_NAME, ENTRY_POINT))
+        raise FunctionError("%s「%s」的 %s 沒有 %s()"
+                            % (kind.label, name, kind.script_name, ENTRY_POINT))
 
-    logger.info("執行 Jira Report Function「%s」", name)
+    logger.info("執行 %s「%s」", kind.label, name)
 
     try:
-        html = entry(inputs)
+        body = entry(inputs)
     except Exception as exc:
-        raise FunctionError("Jira Report Function「%s」執行失敗：%s"
-                            % (name, exc))
+        raise FunctionError("%s「%s」執行失敗：%s" % (kind.label, name, exc))
 
     # 回傳的東西要檢查。沒檢查的話 None 會變成畫面上的 "None"，而使用者會
-    # 把那四個字貼進 Jira 才發現。
-    if not isinstance(html, str):
-        raise FunctionError("Jira Report Function「%s」的 %s() 回傳 %s，"
-                            "應該回傳字串"
-                            % (name, ENTRY_POINT, type(html).__name__))
-    if not html.strip():
-        raise FunctionError("Jira Report Function「%s」的 %s() 回傳空內容"
-                            % (name, ENTRY_POINT))
+    # 把那四個字貼出去才發現。
+    if not isinstance(body, str):
+        raise FunctionError("%s「%s」的 %s() 回傳 %s，應該回傳字串"
+                            % (kind.label, name, ENTRY_POINT,
+                               type(body).__name__))
+    if not body.strip():
+        raise FunctionError("%s「%s」的 %s() 回傳空內容"
+                            % (kind.label, name, ENTRY_POINT))
 
-    return html
+    return body
 
 
 # ---------------------------------------------------------------------------
@@ -296,7 +326,7 @@ def build_archive(archive_path, document, seven_zip):
 
     # 包裡的相對路徑用 export 文件裡那一份，而不是在這裡重算 —— 兩邊各算一次
     # 就會有「JSON 裡寫 run2/a.log、包裡卻在最上層」的那一天。
-    staging = tempfile.mkdtemp(prefix="pps_jira_report_")
+    staging = tempfile.mkdtemp(prefix="pps_report_")
     copied  = 0
     try:
         for entry in document["logs"]:

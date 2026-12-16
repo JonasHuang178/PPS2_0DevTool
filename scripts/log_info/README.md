@@ -9,7 +9,8 @@
 | `log_info_parse.py` | 解析一份 log，取出四組資訊 |
 | `log_info_export.py` | 把給定的那幾份 log 全部解析，寫成一份 JSON |
 | `export_document.py` | 匯出文件的形狀（`build_document()`、篩選、機種識別）—— 三支匯出腳本共用 |
-| `jira_report.py` | Jira Report Function 的載入與執行、`.7z` 打包 |
+| `report_common.py` | 報告樣式的載入與執行、`.7z` 打包、Jira / GitLab 服務（Jira 與 Confluence 共用）|
+| `log_info_plan_report.py` | 匯出報告前的規劃：壓縮檔建議檔名、機種版本一致性檢查（兩邊共用）|
 | `export_jira_report/` | Jira 報告：兩支入口腳本與使用者的報告樣式（見[該目錄的 README](export_jira_report/README.md)） |
 
 **log 的版面與解析不在這個目錄裡**，在
@@ -72,3 +73,4 @@
 | `v3.23.1` | 2026-12-14 | Validation 的 MST Version 出現好幾個不再報錯，改成全部列出來（`2（a、b）`），與 Validation_FW_Compare 一致 |
 | `v3.24.0` | 2026-12-15 | 四個樣式都**不再檢查 branch / SHA**（一批 log 可能是幾次建置分別跑出來的）：Normal / Validation 只剩 Device Version / Minor 的檢查，兩個 `_FW_Compare` 一條都不卡。不一樣的 branch / SHA 改成在 Total Info 那兩列全部列出來（`2（dev、main）`，每一個各自連 GitLab）|
 | `v3.25.0` | 2026-12-15 | 判定下一行改讀成 `<category>, <sub-category> - <pattern name>`（`SCHEMA_VERSION` 20）：`info.pattern` 多一個 `sub_category`，`name` 改成 `" - "` 之後那一段 |
+| `v3.26.0` | 2026-12-16 | 新增 **Export Confluence Report**：`export_confluence_report/` 與樣式 `Normal`（貼進 Confluence 的 HTML 巨集，分頁用 CSS 的 radio + label 自己做，不用 JavaScript）。共用的部分從 `jira_report.py` 改名 `report_common.py`，規劃腳本移到 `log_info_plan_report.py`（action `plan_jira_report` → `plan_report`）|

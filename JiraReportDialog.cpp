@@ -44,8 +44,7 @@ const int kListWidth = 175;
 const char *kFunctionRoot = "scripts/log_info/export_jira_report/function";
 
 // 兩支入口腳本。
-const char *kPlanScript =
-        "scripts/log_info/export_jira_report/log_info_plan_jira_report.py";
+const char *kPlanScript = "scripts/log_info/log_info_plan_report.py";
 const char *kExportScript =
         "scripts/log_info/export_jira_report/log_info_export_jira_report.py";
 
@@ -404,7 +403,7 @@ void JiraReportDialog::onExportClicked()
 
     m_shell->runFunctionScript(
                 QString("Log Info"), QString(kPlanScript),
-                QString("plan_jira_report"), params,
+                QString("plan_report"), params,
                 [this](const PythonRunner::PythonRunnerResult &result) {
         if (!result.success) {
             m_shell->showUI_ErrorMessageBox(

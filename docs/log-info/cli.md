@@ -329,13 +329,14 @@ echo '{"request_version":"2.0.0","action":"export_json",
 [`scripts/log_info/export_jira_report/README.md`](../../scripts/log_info/export_jira_report/README.md)。
 
 ```
-scripts/log_info/export_jira_report/log_info_plan_jira_report.py
+scripts/log_info/log_info_plan_report.py                        （Confluence 也用這一支）
 scripts/log_info/export_jira_report/log_info_export_jira_report.py
+scripts/log_info/export_confluence_report/log_info_export_confluence_report.py
 ```
 
-| | `log_info_plan_jira_report.py` | `log_info_export_jira_report.py` |
+| | `log_info_plan_report.py` | `log_info_export_jira_report.py` |
 |---|---|---|
-| action | `plan_jira_report` | `export_jira_report` |
+| action | `plan_report` | `export_jira_report` |
 | 設定鍵 | 無 | `SevenZip_Exe_Path`（選填，只有打包時用得到） |
 | 參數 | `function_name`（必填）、`log_paths`、`only_failed` | `function_dir`（必填）、`log_paths`、`only_failed`、`archive_path`（空 = 不打包）、`gitlab_repo_path`（畫面上那一格填的 `群組/專案`，原樣交給樣式） |
 | 回傳 | `suggested_name` / `log_count` / `dropped` / `version` / `minor` | `html` / `log_count` / `dropped` / `archive_path` / `packed` / `version` / `minor` |

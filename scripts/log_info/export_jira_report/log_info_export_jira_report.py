@@ -26,7 +26,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(
 import script_io
 import log_info
 from log_info import export_document
-from log_info import jira_report
+from log_info import report_common
 from script_utils import logger
 
 REQUEST_VERSION = "2.0.0"
@@ -90,7 +90,7 @@ def main():
     script_io.progress("解析 log…")
 
     try:
-        document, version, minor, dropped = jira_report.prepare(
+        document, version, minor, dropped = report_common.prepare(
             log_paths, source_path, only_failed)
     except export_document.DeviceMismatch as exc:
         # 和規劃那一支同一個檢查。重複檢查而不是信任前一支：沒勾 .7z 的時候
@@ -109,8 +109,8 @@ def main():
     # document["logs"] 相同 —— 擴充腳本想自己開檔時，index 對得上。
     #
     # 兩個服務物件由這裡建好再交出去：伺服器位址與權杖留在工具這一側，擴充
-    # 腳本只出一句 JQL（見 jira_report 的模組說明）。
-    jira, gitlab = jira_report.services_from_config(req["config"])
+    # 腳本只出一句 JQL（見 report_common 的模組說明）。
+    jira, gitlab = report_common.services_from_config(req["config"])
 
     inputs = {
         "export": document,
@@ -128,8 +128,8 @@ def main():
     script_io.progress("產生報告…")
 
     try:
-        html = jira_report.run_function(function_dir, inputs)
-    except jira_report.FunctionError as exc:
+        html = report_common.run_function(report_common.JIRA, function_dir, inputs)
+    except report_common.FunctionError as exc:
         # 使用者自己的腳本出的錯。訊息裡已經指名是哪一個 function，這裡不再
         # 包一層「匯出失敗」—— 那只會把真正的原因推到第二行。
         script_io.reply_fail(str(exc), code="JIRA_FUNCTION_FAILED")
@@ -138,8 +138,8 @@ def main():
     if archive_path:
         script_io.progress("打包 .7z…")
         try:
-            packed = jira_report.build_archive(archive_path, document, seven_zip)
-        except jira_report.ArchiveError as exc:
+            packed = report_common.build_archive(archive_path, document, seven_zip)
+        except report_common.ArchiveError as exc:
             # HTML 已經產出來了，但這裡仍然回 FAIL：使用者勾了 .7z，他要的是
             # 「報告 + 壓縮包」。回 PASS 只給報告的話，他要到找不到那個檔案
             # 才會發現，而那時候他已經把報告貼出去了。
