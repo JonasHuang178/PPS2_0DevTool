@@ -151,6 +151,8 @@ log      : /…/mylog.log
 | 第三層 | **Category** | `E27T` |
 | 第四層 | **Pattern Name** | `PPS2_E27T_RDT` |
 
+第三、四層來自判定那一行的**下一行**，格式是 `<category>, <sub-category> - <pattern name>`。中間那個 sub-category 記進 `info.pattern.sub_category`，但**不是**路徑的任何一層 —— 它和 pattern 名稱看起來常常一樣，可是那是兩個不同的東西（一個是歸在哪一組、一個是它自己的名字）。第四層取的是 ` - ` **後面**那一段。
+
 所以同一支工具對不同的 log 會去收不同的規則 —— 規則跟著測項走，不跟著工具走。
 二、三、四層各取解析結果 `info` 底下的哪一個欄位，寫在設定區的 `PATH_FIELDS`
 （第一層不在這張表裡 —— 它是固定字串）：
@@ -1827,7 +1829,7 @@ python tools/analyze_log.py --log-json log.json --facts > facts.json
 
 ```json
 {
-  "schema_version": 19,
+  "schema_version": 20,
   "log": "/.../sample_fail.log",
   "line_count": 51,
   "truncated_at": null,
@@ -1839,7 +1841,8 @@ python tools/analyze_log.py --log-json log.json --facts > facts.json
     "log":         { "result": "FAIL", "execute_time": "00:01:45" },
     "stage":       { "pre": "PASS", "main": "FAIL", "post": "PASS", "failed": "Main Process" },
     "device":      { "name": "0x5021", "capacity": "512 GB", "minor": "000057", ... },
-    "pattern":     { "name": "PPS2_E21T_RDT", "author": "Wendy Lin", "version": "v1.3.9", ... },
+    "pattern":     { "name": "PPS2_E21T_RDT", "sub_category": "PPS2_E21T_RDT",
+                     "author": "Wendy Lin", "version": "v1.3.9", ... },
     "git_pattern": { "branch": "feature/e21t-retry", "sha": "0011223344556677-dirty", ... }
   },
   "sections": {
@@ -1978,7 +1981,7 @@ diff a.txt b.txt          # 沒有差異
 表示這幾塊變了。想改成擋下來就把設定區的 `STRICT_LOG_JSON_VERSION` 設成 `True`。
 
 ```
-⚠️ log.json 的 schema_version 是 16，這支腳本配的 pps_log_utils 是 19：照跑，但某一段讀不到的話先想這件事。
+⚠️ log.json 的 schema_version 是 16，這支腳本配的 pps_log_utils 是 20：照跑，但某一段讀不到的話先想這件事。
 ```
 
 #### 什麼時候一步跑就好
