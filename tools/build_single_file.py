@@ -133,6 +133,9 @@ SETTINGS = (
     ("AI_CONNECTION", "analyze_log",
      "AI 連線字串，格式 provider:endpoint:shareCode"),
     ("AI_API_KEY", "analyze_log", "AI 的 API key"),
+    ("AI_FAIL_REPORT", "analyze_log",
+     "AI 那一通打不通（逾時、連不上）時要不要照樣產出報告。True＝照樣產出，"
+     "判定那一筆寫「AI 分析失敗」、回傳 0；False＝回傳 1，什麼都不產出", True),
 )
 
 # 三個引號的 r 字串當容器：內嵌的程式碼在產出檔裡**看得見原文**，不是 base64。

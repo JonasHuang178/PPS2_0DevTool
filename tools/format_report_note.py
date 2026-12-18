@@ -73,13 +73,14 @@ RULES_BASENAME = True          # True 只印檔名，False 印完整路徑
 # 整次測試的判定 —— log 自己講的那一個（post 結果區塊裡的 [Test Pass ] /
 # [Test Fail ]），不是案例判定。
 #
-# 預設不印：現有的貼用文字沒有這一行，開著會改掉已經在用的版面。想要就填，
-# 例如
+# **預設不印** —— 貼進票裡的那一段不要這一行（整次過不過在那個系統上看得到，
+# 票上再寫一次是雜訊）。想要就填，例如
 #
 #     RESULT_SENTENCE = "*測試結果* {verdict}（執行 {duration}）"
 #
 # 可用的佔位字串：{verdict}（PASS／FAIL）、{duration}（HH:MM:SS）、
-# {start_time}、{end_time}。
+# {start_time}、{end_time}。填了的話它排在最上面那一群（OPENING 之後、測項說明
+# 之前）。
 #
 # 報告 JSON 裡沒有 test_result（舊版的報告產的）或那份 log 沒有結果區塊時，
 # 這一行**整個不出現** —— 印一個空的「測試結果」比不印更糟，空白會被讀成

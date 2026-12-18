@@ -146,8 +146,11 @@ phase_cases.post）—— 那表示 Confluence 上那一頁還沒寫。這一支
     的判定、執行時間、device／pattern 那十幾格欄位）。那些照樣有用。
 
 所以規則的內容**少到什麼程度都不會讓這一支失敗**。會失敗的是收不到規則（路徑
-走不到、JSON 讀不開）、log 本身讀不了或切不出階段、以及 AI 那一通呼叫失敗
-（逾時、連不上、回來的形狀重問完還是不對）。
+走不到、JSON 讀不開）、以及 log 本身讀不了或切不出階段。
+
+AI 那一通呼叫失敗（逾時、連不上、回來的形狀重問完還是不對）**也不會讓它失敗** ——
+報告照出，判定那一筆寫 AI_FAILED_CASE，回傳 0（見設定區的 AI_FAIL_REPORT）。理由
+一樣：log 自己講的那些事實不經過 AI。
 
 
 輸入的規則 JSON
@@ -485,7 +488,11 @@ COND_DEFAULT = "0"      # 所有條件都不成立 → 用「輸出」那一句
 COND_MISSING = "X"      # 沒命中，且沒有針對沒命中的條件 → 用「未找到：項目名稱」
 
 # 沒命中時的句子樣板。<項目名稱> 會被換成該條規則的項目名稱。
-MISSING_TEMPLATE = "未找到：<項目名稱>"
+#
+# 預設不帶 <項目名稱>：貼用文字那一邊的 EXTRACT_ITEM 已經把項目名稱印在每一行
+# 前面了（"* {item}: {text}"），這裡再放一次會變成「* 測試模式: 未找到：測試模
+# 式」。要讓這句單獨被引用也看得懂，就填回 "未找到：<項目名稱>"。
+MISSING_TEMPLATE = "未找到"
 
 # 樣板裡被換成取到的值的那個佔位字串。
 VALUE_PLACEHOLDER = "<取到的內容>"
@@ -638,6 +645,30 @@ NO_CASES_CASE_ID = "NO-CASES"
 NO_CASES_CASE = {
     "case_name": "找不到案例清單",
     "root_cause": "找不到案例清單，無法判定",
+    "action": "請人工檢視這份 log",
+}
+
+# AI 那一通打不通（逾時、連不上、回來的形狀重問完還是不對）時，要不要照樣產出
+# 報告。
+#
+#   True （預設）  照樣產出，判定那一筆寫 AI_FAILED_CASE，**回傳 0** —— 所以
+#                  run_all.py 會往下跑完，note.txt 照樣寫得出來
+#   False          回傳 1，什麼都不產出（舊行為）
+#
+# 為什麼預設照樣產出：log 裡有一整串**不用問 AI 就知道**的事 —— 整次過不過、跑
+# 了多久、失敗在哪一段、device 那 7 格、pattern 是誰的哪一版。AI 只負責擷取額外
+# 資訊與判案例這兩件事。那一通掛了就把前面那些一起丟掉並不划算，而使用者要的常
+# 常正是那些。
+#
+# 代價講明白：**回 0 之後，從回傳值上看不出 AI 掛過**。看得出來的地方有三個 ——
+# note.txt 上那一筆判定、stderr 上那行 ERROR、以及報告 JSON 裡的 case_id。靠回
+# 傳值判成敗的流程要留意這一點，不能接受就設成 False。
+AI_FAIL_REPORT = True
+
+AI_FAILED_CASE_ID = "AI-FAILED"
+AI_FAILED_CASE = {
+    "case_name": "AI 分析失敗",
+    "root_cause": "AI 服務沒有回應，這次沒有判定案例，也沒有擷取額外資訊",
     "action": "請人工檢視這份 log",
 }
 
@@ -889,6 +920,10 @@ SUMMARY_EXTRACT_BLOCK_NONE = ""
 # 到它 —— 自動判斷選錯段落時，那句話是唯一看得出成因的地方。
 SUMMARY_SECTION = "{name}（第 {first}–{last} 行，{why}）"
 
+# 切不出段落時那一行印什麼（log 裡一個階段標記都找不到）。不印空白 —— 空白會被
+# 讀成「沒有這個欄位」，而實際上是這份 log 的版面對不上。
+SUMMARY_SECTION_NONE = "（沒有切段）"
+
 # 「測試結果」那一行印什麼 —— log 自己講的整次判定（post 之後那個結果區塊）。
 #
 # 這一行放在「判定段落」上面是故意的：讀報告的人第一個想知道的是「這次過不
@@ -900,6 +935,10 @@ SUMMARY_TEST_RESULT_NONE = "（log 裡沒有結果區塊，看不到整次的判
 
 # 有判定但算不出時長（時間那一行的格式和 pps_log_utils.TIME_FORMAT 對不上）。
 SUMMARY_TEST_RESULT_NO_TIME = "{verdict}（執行時間算不出來）"
+
+# 有結果區塊、但判定那幾個字是空的時候，{verdict} 用這句。極少見（log 的結果區塊
+# 在那裡，但 PASS／FAIL 那幾個字讀不出來），不印空白是同一個理由。
+SUMMARY_TEST_RESULT_NO_VERDICT = "（找不到）"
 
 # Confluence 上「測項說明」那一段。一份就印一份，沒有就整個區塊不出現 ——
 # 空標題比沒標題更讓人以為漏了東西。
@@ -2668,7 +2707,7 @@ def render_notes():
 def render_section():
     """summary 裡「判定段落」那一行。"""
     if not SECTION:
-        return "（沒有切段）"
+        return SUMMARY_SECTION_NONE
 
     first, last = SECTION_RANGE
     return _fill(SUMMARY_SECTION, "SUMMARY_SECTION",
@@ -2681,7 +2720,8 @@ def render_test_result():
     if not result.get("present"):
         return SUMMARY_TEST_RESULT_NONE
 
-    verdict = result.get("verdict_text") or result.get("verdict") or "（找不到）"
+    verdict = (result.get("verdict_text") or result.get("verdict")
+               or SUMMARY_TEST_RESULT_NO_VERDICT)
 
     # 算不出時長就換一句樣板，不要印一個空的括號 —— 空括號看起來像資料漏了，
     # 而實際上是 log 裡那一行的時間格式變了（原文仍在 report.json 裡）。
@@ -2714,6 +2754,34 @@ def no_cases_verdict():
         # 編一行 log 進去的話，看報告的人會以為真的判過了。
         "evidence": "",
     }]
+
+
+def ai_failed_verdict():
+    """AI 那一通打不通時，報告上那一筆判定。
+
+    形狀和 no_cases_verdict() 一樣（也就是和 AI 回來、parse 過、_fill_case()
+    填完的那一筆一樣），所以 render_summary() 與 build_report_json() 都不必知
+    道這條路存在。
+    """
+    return [{
+        "case_id": AI_FAILED_CASE_ID,
+        "case_name": AI_FAILED_CASE["case_name"],
+        "root_cause": AI_FAILED_CASE["root_cause"],
+        "action": AI_FAILED_CASE["action"],
+        # 判定依據留空：根本沒判過，編一行 log 進去會讓人以為判過了。
+        "evidence": "",
+    }]
+
+
+def ai_failed_data():
+    """AI 那一通打不通時，拿來組報告的那一份 data。
+
+    extracts 給空的 —— 那些規則**根本沒被問**。額外資訊那一區因此印
+    「（沒有抓到額外資訊）」（EXTRACT_RULES 不是空的，所以不會整區消失）。
+    那句話和「有問、這次沒命中」長得一樣，分得開的地方是判定那一筆寫著
+    AI 分析失敗 —— 兩行是一起讀的。
+    """
+    return {"extracts": [], "verdict": ai_failed_verdict()}
 
 
 def no_cases_data():
@@ -3177,6 +3245,7 @@ def main():
             logger.info("--dry-run：prompt 印在 stdout，沒有呼叫 AI。")
             return 0
 
+        ai_failed = False
         try:
             data = ai_utils.ask(
                 url, prompt,
@@ -3190,9 +3259,18 @@ def main():
             )
         except ai_utils.AiError as exc:
             logger.error("AI 呼叫失敗（%s）：%s" % (getattr(exc, "code", "AI"), exc))
-            return 1
+            if not AI_FAIL_REPORT:
+                return 1
+            # 報告照出，判定那一筆寫 AI 分析失敗。log 自己講的那些事實（判定段
+            # 落、整次的判定、執行時間、device／pattern 那十幾格）不經過 AI，
+            # 全部還在。
+            logger.warn("照樣產出報告 —— 判定那一筆寫「%s」，額外資訊這次沒有問"
+                        "到。（設定區的 AI_FAIL_REPORT）"
+                        % AI_FAILED_CASE["case_name"])
+            data = ai_failed_data()
+            ai_failed = True
 
-        if NO_CASES_WHY:
+        if NO_CASES_WHY and not ai_failed:
             # 這一次送的是只做「第一件事」的那份 prompt，AI 回的 verdict 是空
             # 陣列（_check_verdict_count() 擋著，不是空的就重問），判定這一筆
             # 由程式接上去。

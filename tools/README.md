@@ -255,13 +255,13 @@ python tools/build_single_file.py
 
 ```
   collect_rules_from_confluence   1892 行  tools/collect_rules_from_confluence.py
-  analyze_log                     3221 行  tools/analyze_log.py
-  format_report_note               562 行  tools/format_report_note.py
+  analyze_log                     3299 行  tools/analyze_log.py
+  format_report_note               563 行  tools/format_report_note.py
   run_all                          500 行  tools/run_all.py
   fa_entry                         324 行  tools/fa_entry.py
 
 寫出 : /…/tools/add_note.py
-共   : 6854 行、222358 字元（5 支來源 6499 行）
+共   : 6937 行、224950 字元（5 支來源 6578 行）
 ```
 
 `add_note.py` 就是要上傳的那一個檔案。命令列和 `run_all.py` 一模一樣：
@@ -331,7 +331,7 @@ sys.modules["format_report_note"]
 | | |
 |---|---|
 | 要填的設定 | 單一檔**最上面**那個設定區：`UTILS_PATH`、`PATH_LEVEL_1`、`PATH_LEVEL_2_WHEN_MISSING`、`TITLE_FORMAT`、
-`TITLE_PREFIX_LEVELS`、`TITLE_JOIN`、`REQUIRED_DEPTH`、`NOTE_LINK_FORMAT`、`MAIN_SECTIONS`、`CONFLUENCE_URL`、`CONFLUENCE_TOKEN`、`ROOT_PAGE`、`SPACE_KEY`、`AI_CONNECTION`、`AI_API_KEY`。空字串＝不覆寫 |
+`TITLE_PREFIX_LEVELS`、`TITLE_JOIN`、`REQUIRED_DEPTH`、`NOTE_LINK_FORMAT`、`MAIN_SECTIONS`、`CONFLUENCE_URL`、`CONFLUENCE_TOKEN`、`ROOT_PAGE`、`SPACE_KEY`、`AI_CONNECTION`、`AI_API_KEY`、`AI_FAIL_REPORT`。空字串＝不覆寫 |
 | 那兩個路徑設定 | 最上面直接寫著**現在的值**（`PATH_LEVEL_1 = "validation"`），不是空字串 —— 那是常要改的東西，寫空的話得翻到五千行下面才知道預設是什麼。值是打包時從來源讀的，不會有第二份會過期的複本 |
 | 其餘幾十個設定 | 在內嵌的原始碼裡，各支的設定區照原樣存在。要改那些就改來源再重新打包 |
 | 產出位置 | 預設和單一檔同一個資料夾（`rules.json`、`report.json`、`note.txt`）。唯讀的話用 `--out-dir` |
@@ -703,9 +703,10 @@ log 裡那一行：
 起帶進句子。
 
 **為什麼「沒命中」要自己寫一條 `1.`。** 一次都沒命中而且沒有任何條件在講這件事
-的時候，程式用的是內建樣板 `未找到：<項目名稱>`，印出來是 `* 未找到：測試模式`。
-想要自己的措辭（`找不到 Test Mode`）就得寫一條條件說「這一條一次都沒命中」，
-AI 判到它成立就回那個編號。
+的時候，程式用的是內建樣板 `MISSING_TEMPLATE`（預設 `未找到`），印出來是
+`* 測試模式: 未找到` —— 項目名稱那一段是 `EXTRACT_ITEM` 加的，所以這句樣板不必
+自己再放一次 `<項目名稱>`。想要自己的措辭（`找不到 Test Mode`）就得寫一條條件說
+「這一條一次都沒命中」，AI 判到它成立就回那個編號。
 
 > `0.` 是**預設句子**（所有條件都不成立時那一句），一定要有。自動編號清單從 1
 > 開始、表達不出 0，所以 `0.` 要手打。
@@ -1285,6 +1286,7 @@ python tools/format_report_note.py report.json -o note.txt
 | 要改的 | 樣板 |
 |---|---|
 | 最上面那一行 | `OPENING = "[Append Note]"` |
+| 整次測試的判定 | `RESULT_SENTENCE = ""` —— **預設不印**。要讓 log 自己講的那個判定（post 結果區塊的 `[Test Pass ]`／`[Test Fail ]`）也進到票裡就填，例如 `"*測試結果* {verdict}（執行 {duration}）"`；log 裡沒有結果區塊時那一行**整個不出現** |
 | 三個小標（由上而下） | `NOTE_LEAD = "*測項說明*"`、`VERDICT_LEAD = "*額外分析*"`、`EXTRACT_LEAD = "*額外資訊*"` |
 | 說明的內文 | `NOTE_SENTENCE = "* {note}"`（原文照用，行首帶項目符號） |
 | 說明有好幾段時第二段起 | `NOTE_SENTENCE_CONT = "{note}"`，不帶星號 |
@@ -1692,7 +1694,7 @@ log 分析結果（sample_fail.log）
 [額外資訊] 3 筆
   1. 此測試模式為 `debug mode`
   2. 此次連接的裝置為 `COM5`
-  3. 未找到：套件版本
+  3. 未找到
 
 [判定案例] 1 筆
   1. NO-CASES 找不到案例清單
@@ -1759,6 +1761,45 @@ prompt 換成只做「第二件事」的那一份（`PROMPT_TEMPLATE_CASES_ONLY`
 | `phase_cases.pre` 不是陣列 | 失敗 |
 | `extracts` 或 `cases` 不是陣列 | 失敗 |
 | 讀不到檔案、JSON 解不開 | 失敗 |
+
+#### AI 那一通打不通的時候：照樣產出報告，回傳 0
+
+逾時、連不上、回來的形狀重問完還是不對 —— 這些**也不算失敗**。設定區的
+`AI_FAIL_REPORT`（預設 `True`）決定：
+
+```
+[ PY ERROR ] AI 呼叫失敗（AI_ERROR）：無法連線至 AI 服務：Read timed out. (read timeout=120)
+[ PY WARN  ] 照樣產出報告 —— 判定那一筆寫「AI 分析失敗」，額外資訊這次沒有問到。（設定區的 AI_FAIL_REPORT）
+```
+
+報告和 `note.txt` 照出，判定那一筆由程式填 `AI_FAILED_CASE`：
+
+```
+[Append Note]
+*測項說明*
+* 本測項測 device 是否正常運作。
+
+*額外分析*
+* 處理方式：請人工檢視這份 log
+* 根本原因：AI 服務沒有回應，這次沒有判定案例，也沒有擷取額外資訊
+
+*額外資訊*
+* （沒有抓到額外資訊）
+```
+
+**為什麼值得這樣做**：log 裡有一整串不用問 AI 就知道的事 —— 整次過不過、跑了多
+久、失敗在哪一段、device 那 7 格、pattern 是誰的哪一版。AI 只負責擷取額外資訊與
+判案例這兩件事，那一通掛了就把前面那些一起丟掉並不划算，而使用者要的常常正是
+那些。`AI_FAIL_REPORT = False` 會回到舊行為：回傳 1，什麼都不產出。
+
+⚠️ **回 0 之後，從回傳值上看不出 AI 掛過。** 看得出來的地方有三個：`note.txt`
+上那一筆判定、stderr 上那行 ERROR、以及報告 JSON 的 `verdict[0].case_id` 是
+`AI-FAILED`。靠回傳值判成敗的流程要留意這一點。
+
+⚠️ 額外資訊那一區印的是「（沒有抓到額外資訊）」，和「有問、這次沒命中」**長得一
+樣** —— 分得開的地方是判定那一筆寫著「AI 分析失敗」，兩行是一起讀的。想讓它整區
+消失的話，那需要在報告 JSON 裡多一個狀態（現在只分得出「有幾條規則」，分不出
+「問了沒有」）。
 
 #### 切不出階段的時候
 
