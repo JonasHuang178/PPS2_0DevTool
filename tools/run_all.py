@@ -86,7 +86,7 @@ from script_utils import pps_log_utils     # noqa: E402
 #
 # 先寫死一個產品。要改成跟著 log 走的話，log 裡有 ModelNumber（SSD-E27T-1TB）
 # 和 Category（E27T）可以用 —— 把它加進下面的 PATH_FIELDS、層號填 1 就好。
-PATH_LEVEL_1 = "valition"
+PATH_LEVEL_1 = "validation"
 
 # 第二層是 log 裡的 APP Release Version。log 裡沒有那一行（或那一行是空的）時
 # 用這個字串 —— 還沒出版的 pattern 就是跑在那條分支上。

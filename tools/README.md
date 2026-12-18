@@ -70,7 +70,7 @@ debug console 對齊：
 ```
 [2026-12-10 10:14:00.566] [ PY INFO  ] === 1/4 讀 log ===
 [2026-12-10 10:14:00.568] [ PY INFO  ] 解析     : 51 行，五段完整，找到 21 個欄位
-[2026-12-10 10:14:00.594] [ PY WARN  ] 路徑 v1.0 / valition 走不下去：「v1.0」底下沒有「valition」
+[2026-12-10 10:14:00.594] [ PY WARN  ] 路徑 v1.0 / validation 走不下去：「v1.0」底下沒有「validation」
 [2026-12-10 10:14:00.596] [ PY ERROR ] 第 2 步（收規則）失敗，回傳值 2 —— 停在這裡
 ```
 
@@ -121,11 +121,11 @@ log      : /…/mylog.log
   第 2 層 APP Release Version : v1.0
   第 3 層 Category            : E27T
   第 4 層 Pattern Name        : PPS2_E27T_RDT
-路徑     : valition / v1.0 / E27T / PPS2_E27T_RDT
+路徑     : validation / v1.0 / E27T / PPS2_E27T_RDT
 寫出     : /…/tools/log.json
 
 === 2/4 收規則 ===
-（collect_rules_from_confluence.py "valition, v1.0, E27T, PPS2_E27T_RDT" 的輸出）
+（collect_rules_from_confluence.py "validation, v1.0, E27T, PPS2_E27T_RDT" 的輸出）
 
 === 3/4 分析 log ===
 （analyze_log.py --log-json log.json 的輸出）
@@ -146,7 +146,7 @@ log      : /…/mylog.log
 
 | 層 | 從哪裡來 | 範例 |
 |---|---|---|
-| 第一層 | **固定**，設定區最上面的 `PATH_LEVEL_1` —— 產品那一頁 | `valition` |
+| 第一層 | **固定**，設定區最上面的 `PATH_LEVEL_1` —— 產品那一頁 | `validation` |
 | 第二層 | log 裡的 **APP Release Version** | `v1.0` |
 | 第三層 | **Category** | `E27T` |
 | 第四層 | **Pattern Name** | `PPS2_E27T_RDT` |
@@ -332,7 +332,7 @@ sys.modules["format_report_note"]
 |---|---|
 | 要填的設定 | 單一檔**最上面**那個設定區：`UTILS_PATH`、`PATH_LEVEL_1`、`PATH_LEVEL_2_WHEN_MISSING`、`TITLE_FORMAT`、
 `TITLE_PREFIX_LEVELS`、`TITLE_JOIN`、`REQUIRED_DEPTH`、`NOTE_LINK_FORMAT`、`MAIN_SECTIONS`、`CONFLUENCE_URL`、`CONFLUENCE_TOKEN`、`ROOT_PAGE`、`SPACE_KEY`、`AI_CONNECTION`、`AI_API_KEY`。空字串＝不覆寫 |
-| 那兩個路徑設定 | 最上面直接寫著**現在的值**（`PATH_LEVEL_1 = "valition"`），不是空字串 —— 那是常要改的東西，寫空的話得翻到五千行下面才知道預設是什麼。值是打包時從來源讀的，不會有第二份會過期的複本 |
+| 那兩個路徑設定 | 最上面直接寫著**現在的值**（`PATH_LEVEL_1 = "validation"`），不是空字串 —— 那是常要改的東西，寫空的話得翻到五千行下面才知道預設是什麼。值是打包時從來源讀的，不會有第二份會過期的複本 |
 | 其餘幾十個設定 | 在內嵌的原始碼裡，各支的設定區照原樣存在。要改那些就改來源再重新打包 |
 | 產出位置 | 預設和單一檔同一個資料夾（`rules.json`、`report.json`、`note.txt`）。唯讀的話用 `--out-dir` |
 | 旁邊要有什麼 | `script_utils/`（或填 `UTILS_PATH`） |
@@ -975,8 +975,8 @@ Confluence 的頁面標題在**整個空間**裡不能重複 —— 不是兄弟
 
 | 設定 | 四層的標題 | 最長 |
 |---|---|---|
-| `"path"`（預設） | `valition`、`valition / develop`、`valition / develop / E27T`、`valition / develop / E27T / PPS2_E27T_RDT` | 41 字 |
-| `"name"` | `valition`、`develop`、`E27T`、`PPS2_E27T_RDT` | 13 字 |
+| `"path"`（預設） | `validation`、`validation / develop`、`validation / develop / E27T`、`validation / develop / E27T / PPS2_E27T_RDT` | 41 字 |
+| `"name"` | `validation`、`develop`、`E27T`、`PPS2_E27T_RDT` | 13 字 |
 
 前綴和名字之間用 `TITLE_JOIN` 串（預設 `" / "`）。舊的寫法 `"{path}"`、`"{name}"`
 還認得（等於 `path`／`name`）；其餘的值在**送出第一個請求之前**就失敗 —— 標題
@@ -992,9 +992,9 @@ Confluence 的頁面標題在**整個空間**裡不能重複 —— 不是兄弟
 | 設定 | 第四層的標題 | 長度 |
 |---|---|---|
 | `{4: (2, 3)}`（預設） | `develop / E27T / PPS2_E27T_RDT` | 30 字 |
-| `{4: (1, 2)}` | `valition / develop / PPS2_E27T_RDT` | 34 字 |
+| `{4: (1, 2)}` | `validation / develop / PPS2_E27T_RDT` | 34 字 |
 | `{4: (2,)}` | `develop / PPS2_E27T_RDT` | 23 字 |
-| `{}` | `valition / develop / E27T / PPS2_E27T_RDT` | 41 字 |
+| `{}` | `validation / develop / E27T / PPS2_E27T_RDT` | 41 字 |
 
 第一層放進來沒有作用（它沒有前綴可帶），第二層列 `(1,)` 也等於整條路徑。
 
@@ -1046,7 +1046,7 @@ python tools/collect_rules_from_confluence.py "v1.0, ssd, feat, p1"
 走不到的時候會把它**找的那個標題**印出來，和那是第幾層：
 
 ```
-路徑 valition / nope / E27T / x 走不下去：「valition」底下沒有「valition / nope」（第 2 層 nope）。那一層有：valition / develop、valition / 1.2.3
+路徑 validation / nope / E27T / x 走不下去：「validation」底下沒有「validation / nope」（第 2 層 nope）。那一層有：validation / develop、validation / 1.2.3
 ```
 
 階段頁（`Pre-process` / `Post-process`）和路徑上那幾頁住在同一個空間，一樣會撞
@@ -1055,8 +1055,8 @@ python tools/collect_rules_from_confluence.py "v1.0, ssd, feat, p1"
 一定要以**這一層自己的名字**收尾。
 
 > **複製一棵樹來開新產品，要先確認你的 Confluence 能不能改標題的「中間那一段」。**
-> 原生的複製對話框只給前綴（Start titles with），`valition / develop` 複製出來
-> 會變成 `B - valition / develop`，不是 `B / develop`。整條取代（search／replace）
+> 原生的複製對話框只給前綴（Start titles with），`validation / develop` 複製出來
+> 會變成 `B - validation / develop`，不是 `B / develop`。整條取代（search／replace）
 > 在 Cloud 的 `pagehierarchy/copy` API 上有，Data Center 上那支是未公開 API
 > （有人回 404、有人說可用），第三方的 Copy Page Tree 有這個選項。先在你們的
 > 站台上試一頁，再決定要不要靠複製。
@@ -2069,7 +2069,7 @@ python tools/analyze_log.py --log-json log.json
 **前兩層**（產品、版本）走不到的時候，整個判失敗、不產生 JSON、不分析：
 
 ```
-判定失敗：路徑「valition / 不存在 / E27T / PPS2_E27T_RDT」走不到，不產生 JSON（STRICT_PATHS=True）。
+判定失敗：路徑「validation / 不存在 / E27T / PPS2_E27T_RDT」走不到，不產生 JSON（STRICT_PATHS=True）。
 規則沒收到（收集腳本回 2），不分析 —— 少收一頁的規則拿去跑分析只會得到安靜的錯答案。
 ```
 

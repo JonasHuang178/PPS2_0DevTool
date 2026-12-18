@@ -244,16 +244,16 @@ TITLE_FORMAT = "path"
 # 和頁面上看到的順序一樣。沒列到的層帶整條路徑。
 #
 #   {}            每一層都帶整條路徑
-#                   valition / develop / E27T / PPS2_E27T_RDT（41 字）
+#                   validation / develop / E27T / PPS2_E27T_RDT（41 字）
 #   {4: (2, 3)}   第四層不帶產品，版本和 device 都留著（預設）
-#                   valition
-#                   valition / develop
-#                   valition / develop / E27T
+#                   validation
+#                   validation / develop
+#                   validation / develop / E27T
 #                   develop / E27T / PPS2_E27T_RDT（30 字）
 #   {4: (2,)}     第四層只帶版本 —— 連 device 也不帶
 #                   develop / PPS2_E27T_RDT（23 字）
 #   {4: (1, 2)}   第四層不帶 device，產品和版本都留著
-#                   valition / develop / PPS2_E27T_RDT（34 字）
+#                   validation / develop / PPS2_E27T_RDT（34 字）
 #
 # **列進來的那幾層，唯一性是靠假設的，不是靠構造。** 前綴少掉一層就等於宣告
 # 「少掉的那個維度不會讓標題撞名」：
