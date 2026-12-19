@@ -9,6 +9,7 @@
 #include <QElapsedTimer>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QInputDialog>
 #include <QGroupBox>
 #include <QFile>
 #include <QHash>
@@ -94,6 +95,12 @@ ReportDialog::Kind ReportDialog::jiraKind()
     kind.action         = QString("export_jira_report");
     kind.functionScript = QString("export_jira_report.py");
     kind.resultButton   = QString("Update to Jira");
+    kind.updateScript   = QString("scripts/log_info/export_jira_report/"
+                                  "log_info_update_jira.py");
+    kind.updateAction   = QString("update_jira");
+    kind.targetPrompt   = QString("報告會加在那張單 description 的最上面，"
+                                  "原本的內容原封不動留在下面。");
+    kind.targetLabel    = QString("Jira issue key（例如 PROJ-123）：");
     return kind;
 }
 
@@ -108,6 +115,7 @@ ReportDialog::Kind ReportDialog::confluenceKind()
     kind.action         = QString("export_confluence_report");
     kind.functionScript = QString("export_confluence_report.py");
     kind.resultButton   = QString("Update to Confluence");
+    // updateScript 留空 = 那顆按鈕停用。Confluence 的上傳還沒做。
     return kind;
 }
 
@@ -485,7 +493,7 @@ void ReportDialog::runExport(const QString &archivePath)
     m_shell->runFunctionScript(
                 QString("Log Info"), m_kind.exportScript,
                 m_kind.action, params,
-                [this, timer](const PythonRunner::PythonRunnerResult &result) {
+                [this, timer, archivePath](const PythonRunner::PythonRunnerResult &result) {
         const qint64 elapsedMs = timer->elapsed();
         delete timer;
 
@@ -502,16 +510,73 @@ void ReportDialog::runExport(const QString &archivePath)
         // 不給開啟目錄的入口（folder 傳空字串）：壓縮檔存在哪裡是使用者自己
         // 剛剛在存檔對話框裡選的，他知道在哪。這個視窗要做的事只有一件 ——
         // 把中間那段 HTML 複製走。
-        m_shell->showResultDialog(
-                    m_kind.title,
-                    result.data.value(QString("html")).toString(),
-                    elapsedMs, QString(), m_kind.resultButton);
+        const QString report = result.data.value(QString("html")).toString();
+
+        // 那顆按鈕要跑的事。updateScript 是空的（功能還沒做）就不給回呼 ——
+        // 外殼會把按鈕畫成停用的。
+        std::function<void()> onAction;
+        if (!m_kind.updateScript.isEmpty()) {
+            onAction = [this, report, archivePath]() {
+                runUpdate(report, archivePath);
+            };
+        }
+
+        m_shell->showResultDialog(m_kind.title, report, elapsedMs, QString(),
+                                  m_kind.resultButton, onAction);
     });
 
     // runFunctionScript() 回 false 的情況（腳本不存在、Python 起不來、正在忙）
     // 由外殼跳訊息框，但 onDone 不會被呼叫 —— 計時器會留在那裡。這是一次
     // sizeof(QElapsedTimer) 的洩漏，發生在使用者已經看到錯誤訊息的路徑上；
     // 改成成員變數的話要多管「上一次的還在跑嗎」，而外殼本來就不允許同時跑兩支。
+}
+
+void ReportDialog::runUpdate(const QString &report, const QString &archivePath)
+{
+    // 輸入框本身就是確認：它寫明會做什麼、要更新到哪裡，而且目標要自己打。
+    // 再多一個確認框只會讓人按得更快，不會讓人看得更仔細。
+    QString note = m_kind.targetPrompt;
+    note += archivePath.isEmpty()
+            ? QString("\n\n這次沒有打包 .7z，不會附加檔案。")
+            : QString("\n\n會一併附上：%1")
+              .arg(QFileInfo(archivePath).fileName());
+
+    bool accepted = false;
+    const QString target =
+            QInputDialog::getText(this, m_kind.resultButton,
+                                  note + QString("\n\n") + m_kind.targetLabel,
+                                  QLineEdit::Normal, QString(), &accepted)
+            .trimmed();
+
+    if (!accepted || target.isEmpty())
+        return;         // 使用者取消，或什麼都沒填
+
+    QJsonObject params;
+    params.insert(QString("issue_key"), target);
+    params.insert(QString("content"), report);
+    params.insert(QString("archive_path"), archivePath);
+
+    QTDebug(QString("[Log Info] %1 -> %2").arg(m_kind.resultButton, target));
+
+    m_shell->runFunctionScript(
+                QString("Log Info"), m_kind.updateScript,
+                m_kind.updateAction, params,
+                [this, target](const PythonRunner::PythonRunnerResult &result) {
+        if (!result.success) {
+            m_shell->showUI_ErrorMessageBox(
+                        QString("%1 失敗：%2").arg(m_kind.resultButton,
+                                                   failureReason(result)));
+            return;
+        }
+
+        // 成功訊息帶上網址：使用者下一步八成是去看那張單長什麼樣。
+        const QString url = result.data.value(QString("issue_url")).toString();
+        QString text = result.message.isEmpty()
+                ? QString("已更新 %1").arg(target) : result.message;
+        if (!url.isEmpty())
+            text += QString("\n\n%1").arg(url);
+        m_shell->showUI_InfoMessageBox(text);
+    });
 }
 
 QString ReportDialog::failureReason(

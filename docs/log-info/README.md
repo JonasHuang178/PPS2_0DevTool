@@ -38,7 +38,7 @@
 | 樣式資料夾 | `export_jira_report/function/` | `export_confluence_report/function/` |
 | 樣式裡的入口檔 | `export_jira_report.py` | `export_confluence_report.py` |
 | 產出貼到哪裡 | Jira 描述欄的原始碼模式 | 頁面裡的 **HTML 巨集** |
-| 結果視窗上那顆（還沒實作）| `Update to Jira` | `Update to Confluence` |
+| 結果視窗上那顆 | `Update to Jira`（可用）| `Update to Confluence`（還沒實作，停用）|
 
 Confluence 那邊要貼進 HTML 巨集，是因為編輯器把貼上的 HTML 當成純文字；
 分頁也是報告自己用 CSS 做的，不靠 Confluence 的 tabs 巨集（那種巨集沒辦法
@@ -60,7 +60,20 @@ Confluence 那邊要貼進 HTML 巨集，是因為編輯器把貼上的 HTML 當
 
 按下 Export 之後：勾了 `.7z` 的話先跳存檔對話框（預設檔名
 `parsed-logs_<樣式>_<Version>-<Minor>_<時間>.7z`），跑完開一個結果視窗，
-中間那一大塊就是要貼進 Jira 的 HTML，自己選取複製。`Update to Jira` 還沒實作。
+中間那一大塊就是要貼進 Jira 的 HTML，自己選取複製。
+
+### `Update to Jira`
+
+按下去會問一個 issue key，然後把報告**加在那張單 description 的最上面**
+（新的 + 換行 + 原本的），原本的內容原封不動留在下面。這次有打包 `.7z` 的話
+一併上傳成附件。
+
+不覆蓋描述：那上面可能是別人寫的，而 REST 寫進去的東西沒有「上一版」可以
+還原。輸入框本身就是確認 —— 它寫明會做什麼、目標要自己打，所以不再多跳一個
+確認框。
+
+描述更新成功之後附件才傳；附件失敗不會把整件事報成失敗（報告已經在單上了，
+報失敗會讓人再按一次，結果是第二段一模一樣的報告）。
 
 **一次匯出的 log 必須是同一組機種 Version / Minor**，不是的話會擋下來 ——
 檔名上只寫得下一個版本，拿到那包的人會以為整包都是它。

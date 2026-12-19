@@ -62,6 +62,7 @@ __all__ = [
     "add_issue_comment",
     "update_issue_description",
     "get_issue_attachments",
+    "add_issue_attachment",
     "download_issue_attachment",
 ]
 
@@ -645,6 +646,51 @@ def _filename_from_response(response, download_url):
 
     tail = os.path.basename(unquote(download_url.split("?", 1)[0].rstrip("/")))
     return tail or "attachment.bin"
+
+
+# Jira 的附件上傳要兩個特別待遇：一個 XSRF 的豁免標頭，以及 multipart 的
+# 欄位名稱固定叫 `file`。少了那個標頭，Jira 回 403 而訊息裡只說 XSRF，看不
+# 出是上傳的問題。
+ATTACH_HEADER = {"X-Atlassian-Token": "no-check"}
+ATTACH_FIELD  = "file"
+
+
+def add_issue_attachment(base_url, token, key, path,
+                         timeout=DEFAULT_TIMEOUT, verify_ssl=True):
+    """把一個檔案上傳成 issue 的附件，回傳 Jira 回報的附件清單。
+
+    **這支不是可重入的**：傳兩次就會有兩個同名的附件（Jira 不會覆蓋，會在
+    檔名後面加序號）。放進會重跑的流程之前要自己先檢查。
+
+    檔案以路徑傳入而不是已開啟的物件：失敗重試時要能從頭再讀一次。
+    """
+    http_utils.require_requests(JiraError)
+
+    if not isinstance(key, str) or not key.strip():
+        raise JiraError("issue key 不可為空")
+    if not os.path.isfile(path):
+        raise JiraError("附件檔案不存在：%s" % path)
+
+    url = _api_root(base_url) + "/issue/%s/attachments" % key.strip()
+    session = _new_session(token)
+    session.headers.update(ATTACH_HEADER)
+
+    # Content-Type 由 requests 依 multipart 的邊界自己組 —— 自己填的話邊界
+    # 參數會對不上，而 Jira 回的是一個看不出原因的 400。
+    session.headers.pop("Content-Type", None)
+
+    logger.info("上傳附件到 %s：%s", key, os.path.basename(path))
+    try:
+        with open(path, "rb") as handle:
+            response = http_utils.send(
+                session, "POST", url, timeout=timeout, verify_ssl=verify_ssl,
+                error_class=JiraError,
+                files={ATTACH_FIELD: (os.path.basename(path), handle)})
+        _check_response(response, url)
+        _guard_html(response, url)
+        return http_utils.parse_json(response, url, JiraError)
+    finally:
+        session.close()
 
 
 def download_issue_attachment(download_url, token, save_path,

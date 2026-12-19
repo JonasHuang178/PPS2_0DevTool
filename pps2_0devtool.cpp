@@ -604,7 +604,8 @@ void PPS2_0DevTool::showResultDialog(const QString &title,
                                      const QString &content,
                                      qint64 elapsedMs,
                                      const QString &folder,
-                                     const QString &disabledActionText)
+                                     const QString &actionText,
+                                     const std::function<void()> &onAction)
 {
     QDialog dialog(this);
     dialog.setWindowTitle(title);
@@ -657,19 +658,34 @@ void PPS2_0DevTool::showResultDialog(const QString &title,
         buttonRow->addWidget(open);
     }
 
-    // 位置已經定下來、功能還沒做的動作。停用但看得見 —— 使用者因此知道
-    // 這件事工具打算支援，而不是去別的地方找。
-    if (!disabledActionText.isEmpty()) {
-        QPushButton *pending = new QPushButton(disabledActionText, &dialog);
-        pending->setEnabled(false);
-        pending->setToolTip(QString("尚未實作"));
-        buttonRow->addWidget(pending);
+    // 額外的動作。給了 onAction 就能按，沒給就停用但看得見 —— 使用者因此
+    // 知道這件事工具打算支援，而不是去別的地方找。
+    bool triggered = false;
+    if (!actionText.isEmpty()) {
+        QPushButton *action = new QPushButton(actionText, &dialog);
+        if (onAction) {
+            connect(action, &QPushButton::clicked, &dialog,
+                    [&triggered, &dialog]() {
+                triggered = true;
+                dialog.accept();
+            });
+        } else {
+            action->setEnabled(false);
+            action->setToolTip(QString("尚未實作"));
+        }
+        buttonRow->addWidget(action);
     }
 
     buttonRow->addWidget(buttons);
     layout->addLayout(buttonRow);
 
     dialog.exec();
+
+    // 動作在視窗關掉之後才跑，不在按下去的當下：那個動作會再跑一支腳本、
+    // 再開自己的訊息框，而在一個強制回應的視窗裡面開那些東西，使用者會看到
+    // 兩層疊在一起的視窗，而底下那一層已經沒有意義了。
+    if (triggered && onAction)
+        onAction();
 }
 
 QString PPS2_0DevTool::getUI_sourcePathLineEditText() const

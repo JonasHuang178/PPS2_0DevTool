@@ -77,3 +77,4 @@
 | `v3.27.0` | 2026-12-16 | 畫面上多一顆 **Export Confluence Report**。對話框兩種共用（`JiraReportDialog` 改名 `ReportDialog`，隨目的地而異的字串收進 `Kind`）|
 | `v3.28.0` | 2026-12-16 | Confluence 的入口腳本多回一個 `storage`：同一份內容包成頁面的 storage format（`<ac:structured-macro ac:name="html">` + CDATA），給之後的自動上傳用 |
 | `v3.29.0` | 2026-12-19 | Confluence 版補齊另外三個樣式（`Validation` / `Normal_FW_Compare` / `Validation_FW_Compare`），與 Jira 那邊一一對應；設定檔預留 `Confluence_Server_URL` / `_Access_Token` / `_Verify_SSL`（還沒有程式讀）|
+| `v3.30.0` | 2026-12-19 | **Update to Jira** 做好了：結果視窗那顆按鈕問一個 issue key，把報告加在 description 最上面（不覆蓋），有打包就一併上傳附件。新增入口腳本 `log_info_update_jira.py`（action `update_jira`）、`jira_utils.add_issue_attachment()`、`http_utils.send()` 的 multipart 支援；外殼的 `showResultDialog()` 多收一個回呼 |

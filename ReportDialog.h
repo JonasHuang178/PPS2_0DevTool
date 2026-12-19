@@ -51,7 +51,11 @@ public:
         QString exportScript;    // 真正開工的那一支腳本
         QString action;          // 那一支腳本的 action
         QString functionScript;  // 樣式資料夾裡必須有的那一支
-        QString resultButton;    // 結果視窗上那顆停用中的按鈕
+        QString resultButton;    // 結果視窗上那顆按鈕的標題
+        QString updateScript;    // 按下去跑的那一支；空字串 = 還沒做，按鈕停用
+        QString updateAction;    // 那一支的 action
+        QString targetPrompt;    // 輸入框上問的那一句（要更新到哪裡）
+        QString targetLabel;     // 輸入框的欄位名稱
     };
 
     static Kind jiraKind();
@@ -104,6 +108,10 @@ private:
 
     // 真正開工。archivePath 為空代表不打包。
     void runExport(const QString &archivePath);
+
+    // 結果視窗上那顆按鈕：問出目標（issue key / page id），再把報告送上去。
+    // report 是剛產好的那一份，archivePath 是這次有沒有打包。
+    void runUpdate(const QString &report, const QString &archivePath);
 
     // 腳本失敗時給使用者看的原因。
     static QString failureReason(const PythonRunner::PythonRunnerResult &result);

@@ -5,8 +5,8 @@ JSON 打成一包 `.7z`。
 
 ```
 export_jira_report/
-├── log_info_plan_jira_report.py     入口腳本：算壓縮檔的建議檔名（工具的，使用者不碰）
 ├── log_info_export_jira_report.py   入口腳本：產生報告與壓縮包（工具的，使用者不碰）
+├── log_info_update_jira.py          入口腳本：把報告寫進 issue（工具的，使用者不碰）
 └── function/
     ├── Normal/                {export_jira_report.py, demo.png}
     ├── Normal_FW_Compare/     {export_jira_report.py, demo.png}
@@ -184,3 +184,24 @@ parsed-logs_Summary_Table_EDFM10.3-000057_20260123_1530.7z
 | `JIRA_FUNCTION_NOT_FOUND` | 指定的樣式資料夾不存在 |
 | `JIRA_FUNCTION_FAILED` | 使用者的 `export_jira_report.py` 匯入失敗、執行失敗、或回傳不對 |
 | `JIRA_ARCHIVE_FAILED` | 7z 沒設定／不存在／執行失敗，或要打包的 log 不見了 |
+
+## Update to Jira
+
+結果視窗上那顆按鈕（`log_info_update_jira.py`，action `update_jira`）。
+
+| | |
+|---|---|
+| 設定鍵 | `Jira_Server_URL`、`Jira_Access_Token`（兩個必填）、`Jira_Verify_SSL`（選填）|
+| 參數 | `issue_key`（必填）、`content`（必填，就是剛產好的那段 HTML）、`archive_path`（選填）|
+| 回傳 | `issue_key` / `issue_url` / `attached` |
+
+做的事：讀回那張單現有的 description，寫回去的是 **`新報告` + 換行 + `原本的`**。
+**不覆蓋** —— 那上面可能是別人寫的，而 REST 寫進去的東西沒有「上一版」可以還原。
+
+`archive_path` 非空時，描述更新成功之後再把那包 `.7z` 上傳成附件。附件失敗
+不把整件事報成失敗：報告已經在單上了，報失敗會讓使用者再按一次，結果是第二段
+一模一樣的報告。
+
+這一支**不是可重入的**：跑兩次就是兩段報告、兩個附件。它由使用者按鈕觸發，
+每按一次就是他要再送一次，所以不去猜「是不是已經送過了」—— 猜錯的那一次會
+讓使用者以為送出去了，而實際上沒有。

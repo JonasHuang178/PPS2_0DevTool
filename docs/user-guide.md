@@ -121,7 +121,9 @@ GitLab MR 時查一次（會出現處理中對話框，可取消）；查不到�
 `Open log folder` 直接開啟那一次的紀錄目錄，完整路徑在它的 tooltip 上。未勾選
 紀錄時那顆按鈕不出現。這個視窗是共用的，Log Info 的 Export Jira Report 用的
 也是它 —— 那裡沒有 `Open log folder`（壓縮檔存在哪裡是使用者自己剛剛選的），
-`OK` 左邊是一顆尚未實作、停用中的 `Update to Jira`。
+`OK` 左邊是 `Update to Jira`：按下去問一個 issue key，把報告加在那張單
+description 的最上面（原本的內容留在下面），有打包的話一併附上 `.7z`。
+Confluence 那邊的 `Update to Confluence` 還沒實作，是停用的。
 
 三件要知道的代價：
 
