@@ -63,9 +63,17 @@ log: {log_link}"""
 # 的會是一堆標籤、或是擠成一行的字。
 LINE_BREAK = "\n"
 
-# 附件連結的寫法。wiki markup 的連結是 [顯示文字|網址]。
-# 改回 HTML 的話是 '<a href="{url}">{name}</a>'。
-LOG_LINK_FORMAT = "[{name}|{url}]"
+# 附件連結的寫法。
+#
+# wiki markup 有一個**專給附件用的**寫法：`[^檔名]` —— Jira 自己去找同一張
+# 單上那個檔名的附件。用它而不是絕對網址，有兩個好處：附件之後被搬動或換了
+# 儲存位置，連結照樣對；而且網址裡不會帶著只有登入的人開得了的東西。
+#
+# 其他寫法（兩個名字都還是可以用）：
+#
+#   "[{name}|{url}]"                 一般的 wiki markup 連結，指向絕對網址
+#   '<a href="{url}">{name}</a>'     HTML（描述欄才吃）
+LOG_LINK_FORMAT = "[^{name}]"
 
 # 上傳失敗、或 Jira 沒回網址時，連結那一格放什麼。留檔名而不是留空 ——
 # 空白會讓人以為那一行壞了，檔名至少說得出是哪一份。
@@ -141,10 +149,13 @@ def main():
                              code="JIRA_ATTACH_FAILED")
         return
 
-    url = _attachment_url(uploaded)
-    name = os.path.basename(log_path)
-    link = (LOG_LINK_FORMAT if url else LOG_LINK_FALLBACK).format(url=url,
-                                                                  name=name)
+    url, name = _attachment_of(uploaded, log_path)
+
+    # 連結要用 Jira 實際存下來的檔名，不是本機那一個：同一張單上已經有同名
+    # 附件時，Jira 會自己改名，而 `[^舊檔名]` 會指到上一次那一份。
+    link = LOG_LINK_FORMAT.format(url=url, name=name)
+    if "{url}" in LOG_LINK_FORMAT and not url:
+        link = LOG_LINK_FALLBACK.format(url=url, name=name)
 
     try:
         comment = _render(entry, key, name, link)
@@ -177,17 +188,25 @@ def main():
     )
 
 
-def _attachment_url(uploaded):
-    """從上傳的回應裡取附件網址；取不到回空字串。
+def _attachment_of(uploaded, log_path):
+    """從上傳的回應裡取 (網址, 檔名)。
 
     Jira 回的是一個陣列（一次可以傳好幾個），我們只傳一個，所以取第一筆。
-    取不到不是錯誤 —— 留言照樣留得成，只是第三行沒有連結。
+    取不到網址不是錯誤 —— 預設的 `[^檔名]` 根本不需要網址，而需要網址的寫法
+    會退回 LOG_LINK_FALLBACK。
+
+    檔名以 Jira 回的為準，回不出來才用本機的檔名。
     """
+    url = ""
+    name = os.path.basename(log_path)
+
     if isinstance(uploaded, list) and uploaded:
         first = uploaded[0]
         if isinstance(first, dict):
-            return first.get("content") or ""
-    return ""
+            url = first.get("content") or ""
+            name = first.get("filename") or name
+
+    return url, name
 
 
 def _fields(entry, key, name, link):

@@ -83,3 +83,4 @@
 | `v3.31.0` | 2026-12-19 | log 清單多了**右鍵選單**：`Create Jira`（停用，還沒做）、`Update Jira`（那一份 log 的報告以一則 comment 加到指定的單上）、`Execute Log Script`（子選單，`log_script/<名稱>/log_script.py`，一個資料夾一個腳本）。`update_jira` 多一個 `mode` 參數（`description` / `comment`）|
 | `v3.32.0` | 2026-12-19 | 右鍵的 `Update Jira` 改成自己一支 `log_info_comment_jira.py`：**把 log 檔案上傳成附件**，再依腳本最上面的模板留一則 comment（預設三行：判定 / FW 版本 / 附件連結）。原本是把 Normal 報告貼成 comment |
 | `v3.32.1` | 2026-12-19 | 留言的模板改用 **wiki markup**（實測 Jira 的 comment 欄吃的是它，不是 HTML）：換行原樣保留，連結寫成 `[檔名|網址]` |
+| `v3.32.2` | 2026-12-19 | 留言裡的附件改用 wiki markup 專給附件的寫法 `[^檔名]`（不綁絕對網址）；檔名以 Jira 回的為準，不是本機的 |
