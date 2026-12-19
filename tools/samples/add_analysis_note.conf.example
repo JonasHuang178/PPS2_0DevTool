@@ -117,5 +117,19 @@
 # run.log 要不要連 DEBUG 一起寫。true＝prompt 全文、AI 的原始回覆都留下來。
 # HOST_FILE_VERBOSE = true
 
-# 失敗的時候要不要 emit 一段錯誤文字（內容帶那幾行 ERROR）。
-# HOST_EMIT_ON_FAIL = true
+# 失敗的時候要不要把錯誤文字 emit 到票上。三選一：
+#   ai      （預設）只有 AI 那一類的失敗才 emit —— 沒回應、逾時、prompt 太長
+#           （413）、限流、端點或金鑰不對。其餘一律不 emit，只回非 0
+#   always  任何失敗都 emit
+#   never   一律不 emit
+#
+# 預設不是 always 的理由：收不到規則頁、路徑走不到、404 這一類，原因全都在
+# run.log 裡（請求那一行、那一層有哪些頁面、404 的四種成因都印了），貼到票上
+# 只是讓看票的人讀一段他幫不上忙的訊息。
+#
+# 也收舊的 true／false：true 等於 always、false 等於 never。
+#
+# ⚠️ 和 AI_FAIL_REPORT 有關：AI_FAIL_REPORT = true（預設）時 AI 打不通會照樣
+# 產出報告、回 0，那是成功路徑，票上看到的是正常的 04_note.txt（判定寫
+# 「AI 分析失敗」）。這個設定的 ai 只蓋到 AI_FAIL_REPORT = false 那條路。
+# HOST_EMIT_ON_FAIL = ai

@@ -311,20 +311,58 @@ PATH_FIELD_LEVELS = (2, 3, 4)      # 上面那三個各是第幾層
 | 流程回傳 | `04_note.txt` | 行程回傳 | `fa.emit` |
 |---|---|---|---|
 | 0 | 有 | 0 | 那段文字 |
-| 0 | 沒有／讀不到 | 1 | 那一段錯誤文字 |
-| 非 0 | — | 原值 | 那一段錯誤文字 |
+| 0 | 沒有／讀不到 | 1 | 看 `HOST_EMIT_ON_FAIL` |
+| 非 0 | — | 原值 | 看 `HOST_EMIT_ON_FAIL` |
 
-失敗時 emit 的不是一句固定的「分析失敗」，而是帶**這一次真正的 ERROR 那幾行**
-（最後 5 行，`FAIL_TEMPLATE` 排版）：
+#### 失敗的時候要不要貼到票上：`HOST_EMIT_ON_FAIL`
+
+| 值 | 行為 |
+|---|---|
+| **`"ai"`**（預設）| **只有 AI 那一類的失敗才 emit** —— 沒回應、逾時、prompt 太長（413）、限流、端點或金鑰不對。其餘一律不 emit，只回非 0 |
+| `"always"` | 任何失敗都 emit |
+| `"never"` | 一律不 emit |
+
+舊的 `true`／`false` 照樣收：`true` 等於 `"always"`、`false` 等於 `"never"`。
+
+**為什麼預設不是全部都 emit**：收不到規則頁、路徑走不到、404 這一類，原因現在
+全都在 [`run.log`](#出事之後要去哪裡看落地的那一份-log) 裡 —— 請求那一行、那一層
+有哪些頁面、404 的四種成因都印了。把它貼到票上只是讓看票的人讀一段他幫不上忙
+的訊息。AI 那一類不一樣：它是「這次分析沒做成」，而等著看分析的人就在票上。
+
+不 emit 的時候會留一行 INFO 並指出 `run.log` 的路徑：
+
+```
+[INFO ] [20261219-210041-FA-1234] 這一次不 emit（HOST_EMIT_ON_FAIL = 'ai'）
+                                   —— 原因看 var/20261219/210041-FA-1234/run.log。
+```
+
+真的 emit 的時候，內容不是一句固定的「分析失敗」，而是帶**這一次真正的 ERROR
+那幾行**（最後 5 行，`FAIL_TEMPLATE` 排版）：
 
 ```
 分析失敗（回傳 1）
-拿不到頁面內容（CONFLUENCE_ERROR）：缺少 requests 套件…
-那一步沒有判失敗，但是 規則 JSON 沒有出現在 /tmp/add_analysis_note-xxxx/02_rules.json …
+AI 呼叫失敗（AI_413）：prompt 太長，AI 服務拒收（413）
+第 3 步（分析 log）失敗，回傳值 1 —— 停在這裡，後面的步驟不跑。
 ```
 
-那個系統上看到結果的人多半看不到 log，而「收不到規則」和「AI 逾時」要做的事
-完全不一樣。不想 emit 錯誤就把 `HOST_EMIT_ON_FAIL` 設成 `False`（只回非 0）。
+**怎麼分辨是不是 AI 失敗**：第 3 步撞到 `ai_utils.AiError` 時呼叫
+`note_ai_failure()` 記一筆，host 那一層問那一筆有沒有東西。不是去掃 ERROR 那幾行
+的中文字串 —— 訊息改一個字那種判斷就失效，而失效的方向是「該 emit 的沒 emit」，
+不會有人發現。
+
+> ⚠️ **`AI_FAIL_REPORT` 和這個設定會互相影響，而預設值下 AI 失敗根本走不到這裡。**
+>
+> `AI_FAIL_REPORT = True`（預設）時，AI 打不通會**照樣產出報告**（判定那一筆寫
+> 「AI 分析失敗」）、回 0 —— 那是成功路徑，emit 的是正常的 `04_note.txt`。
+> 所以票上看到的是一份 note，不是錯誤文字。
+>
+> `HOST_EMIT_ON_FAIL = "ai"` 蓋到的是 `AI_FAIL_REPORT = False` 的那條路：
+> 那時 AI 失敗會直接回 1，錯誤文字才會貼上去。
+>
+> | `AI_FAIL_REPORT` | AI 打不通時票上看到 |
+> |---|---|
+> | `True`（預設）| 正常的 `04_note.txt`，判定寫「AI 分析失敗」 |
+> | `False` | 錯誤文字（因為 `HOST_EMIT_ON_FAIL = "ai"`）|
 
 `fa.emit()` 之前會把 `sys.stdout` **換回來** —— host 模式下 stdout 被導去
 `fa.log()`（第 4 步會 `print` 那段文字，丟掉的話出事時連它
@@ -413,7 +451,8 @@ chmod 600 add_analysis_note.conf
 | 型別 | 哪幾個 | 收什麼 |
 |---|---|---|
 | 整數 | `REQUIRED_DEPTH` | `2` |
-| 真假 | `AI_FAIL_REPORT`、`HOST_VERBOSE`、`HOST_FILE_VERBOSE`、`HOST_EMIT_ON_FAIL` | `true`／`false`，也收 `yes`／`no`、`on`／`off`、`1`／`0` |
+| 真假 | `AI_FAIL_REPORT`、`HOST_VERBOSE`、`HOST_FILE_VERBOSE` | `true`／`false`，也收 `yes`／`no`、`on`／`off`、`1`／`0` |
+| 三選一 | `HOST_EMIT_ON_FAIL` | `ai`（預設）／`always`／`never`，也收舊的 `true`／`false` |
 | 一串 | `MAIN_SECTIONS` | 逗號隔開，例如 `front_info, main` |
 | 字串 | 其餘 | 原樣 |
 
