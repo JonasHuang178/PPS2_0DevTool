@@ -255,13 +255,13 @@ python tools/build_single_file.py
 
 ```
   collect_rules_from_confluence   1892 行  tools/collect_rules_from_confluence.py
-  analyze_log                     3299 行  tools/analyze_log.py
+  analyze_log                     3308 行  tools/analyze_log.py
   format_report_note               563 行  tools/format_report_note.py
   run_all                          500 行  tools/run_all.py
-  fa_entry                         324 行  tools/fa_entry.py
+  fa_entry                         674 行  tools/fa_entry.py
 
 寫出 : /…/tools/add_note.py
-共   : 6937 行、224950 字元（5 支來源 6578 行）
+共   : 7308 行、235715 字元（5 支來源 6937 行）
 ```
 
 `add_note.py` 就是要上傳的那一個檔案。命令列和 `run_all.py` 一模一樣：
@@ -448,8 +448,90 @@ python add_note.py                 # 沒有參數，和那個系統一樣
 **不要把它留在那個系統的 import 路徑上** —— 名字一樣會蓋掉真的那一份，而症狀
 是「跑得很順但結果沒送出去」。
 
-最上面的設定區可以調 `HOST_OUT_DIR`、`HOST_VERBOSE`、`HOST_EMIT_ON_FAIL`；
-`HOST_MODULE`、`CLEAN_UP`、`FAIL_TEXT`、`LEVEL_MARKS` 在 `fa_entry.py` 的對接區。
+最上面的設定區可以調 `HOST_OUT_DIR`、`HOST_VERBOSE`、`HOST_EMIT_ON_FAIL`、
+`HOST_LOG_DIR`、`HOST_FILE_VERBOSE`；`HOST_MODULE`、`CLEAN_UP`、
+`FAIL_TEXT`、`LEVEL_MARKS` 在 `fa_entry.py` 的對接區。
+
+### 出事之後要去哪裡看：落地的那一份 log
+
+那個系統的 `fa_helper.log()` 把訊息送到哪、留多久是它的事，而且**所有單號的訊息
+混在一起**。所以 host 模式自己也留一份。填一個 `HOST_LOG_DIR` 就會長成這樣：
+
+```
+/var/log/add_note/
+└── 20261219/                      ← 第一層：日期
+    ├── runs.jsonl                 ← 這一天每一次執行各一行
+    ├── 104233-FA-1234/            ← 第二層：時間-單號
+    │   ├── run.log                ← 這一次的訊息全文（DEBUG 全開）
+    │   ├── log.json
+    │   ├── rules.json
+    │   ├── report.json
+    │   └── note.txt
+    └── 110512-FA-1235/
+        └── …
+```
+
+**run id 是兩邊唯一的橋。** 那個系統的畫面上，每一行訊息都帶著它：
+
+```
+[INFO ] [20261219-104233-FA-1234] === 2/4 收規則 ===
+```
+
+中括號裡那個字串**就是磁碟上資料夾的路徑**（`20261219/104233-FA-1234`）。看到
+任何一行訊息，就知道去哪裡找那一次的檔案。
+
+| 要查什麼 | 怎麼查 |
+|---|---|
+| 剛才那一次 | `ls -t /var/log/add_note/*/ \| head` —— 時間在名字前面，最新的排最前 |
+| 某一個單號 | `ls -d /var/log/add_note/*/*FA-1234*` —— 跨幾天跑過都列得出來 |
+| 今天哪幾次失敗 | `grep '"code": 1' /var/log/add_note/20261219/runs.jsonl` |
+| 哪些是 AI 逾時 | `cat /var/log/add_note/*/runs.jsonl \| grep AI-FAILED` |
+
+`runs.jsonl` 一行是一個 JSON 物件（JSON Lines），附加寫入所以兩次執行同時結束
+也不會切掉對方：
+
+```json
+{"run": "20261219-104233-FA-1234", "start": "2026-12-19T10:42:33", "secs": 12.4, "issue": "FA-1234", "log": "/data/logs/E21T_run.log", "code": 0, "dir": "/var/log/add_note/20261219/104233-FA-1234", "section": "main", "test_result": "FAIL", "case_id": "CASE-003", "extracts": 3}
+```
+
+`section` 之後那幾個欄位是從 `report.json` 挖的，分析那一步就失敗的話就沒有 ——
+那一行**照樣會寫**，因為「這一次失敗了」正是要查的事。
+
+#### 兩路分開：畫面乾淨、檔案齊全
+
+| | 那個系統的畫面 | `run.log` |
+|---|---|---|
+| 等級 | `HOST_VERBOSE`（預設只有 INFO 以上） | `HOST_FILE_VERBOSE`（預設 DEBUG 全開） |
+| 內容 | 所有單號混在一起 | 只有這一次 |
+| 留多久 | 那個系統決定 | 一直留著（這支不刪，見下） |
+
+分開的理由：那個系統只有一種等級，DEBUG 全送會把畫面淹掉 —— 所以 `HOST_VERBOSE`
+實務上永遠是 `False`。但出事時要看的正是 DEBUG 等級的東西：
+
+* **prompt 全文** —— AI 當時看到的全部（那一段 log、額外資訊清單、案例清單）
+* **AI 的原始回覆** —— 重問時被擋下來的那一份也留得住，所以「AI 回了什麼」和
+  「程式為什麼不收」對得起來
+* **shareCode** —— 全值，用來確認是不是換了一組
+
+⚠️ `CONFLUENCE_TOKEN` 與 `AI_API_KEY` **不會**進 log（本來就沒有任何一行印它們）。
+`run.log` 落在磁碟上，比畫面留存得久 —— 加訊息的時候別把這兩個寫進去。
+
+#### 幾個細節
+
+* **撞名會讓路**：同一個單號在同一秒跑兩次，第二次的資料夾是 `104233-FA-1234-2`，
+  run id 跟著變成 `20261219-104233-FA-1234-2`。不讓路的話第二次會先刪掉第一次的
+  產物再寫（每一步都先清），兩次都還在但兩次都讀不懂。
+* **開檔之前的訊息也留得住**：單號、產物路徑那幾行在資料夾開出來之前就印了，
+  程式先收著，開好之後補寫進去。
+* **舊的 log 這支不刪**：磁碟會一直長（一次大約幾十 KB 到幾 MB，prompt 全文佔
+  大宗）。要清的話交給外面的 logrotate 或一行 cron —— 第一層就是日期，所以刪一
+  整天只要刪一個資料夾：
+
+  ```bash
+  find /var/log/add_note -maxdepth 1 -type d -name '2*' -mtime +30 -exec rm -rf {} +
+  ```
+* **命令列模式完全不受影響**：`fa_helper` 匯入不到時這一整套都不會啟動，訊息照舊
+  走 stderr，不會多出 `run.log` 或 `runs.jsonl`。
 
 ---
 

@@ -130,6 +130,13 @@ SETTINGS = (
     ("HOST_EMIT_ON_FAIL", "fa_entry",
      "失敗的時候要不要 emit 一段錯誤文字（內容帶那幾行 ERROR）。"
      "False＝不 emit，只回非 0", True),
+    ("HOST_LOG_DIR", "fa_entry",
+     "run.log、runs.jsonl 與四個產物放哪。底下再分 <日期>/<時間>-<單號> 兩層。"
+     "留空＝跟著 HOST_OUT_DIR；兩個都空就用臨時資料夾（會被系統清掉，"
+     "建議填一個固定路徑）"),
+    ("HOST_FILE_VERBOSE", "fa_entry",
+     "run.log 要不要連 DEBUG 一起寫。True＝prompt 全文、AI 的原始回覆都留下來；"
+     "送給那個系統的那一路不受影響（由 HOST_VERBOSE 決定）", True),
     ("AI_CONNECTION", "analyze_log",
      "AI 連線字串，格式 provider:endpoint:shareCode"),
     ("AI_API_KEY", "analyze_log", "AI 的 API key"),

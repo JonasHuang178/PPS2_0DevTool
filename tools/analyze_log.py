@@ -2851,6 +2851,11 @@ def make_parser(log_text, first=0, last=0):
     raw_lines = log_text.splitlines()
 
     def parse(text):
+        # 原始回覆進 DEBUG —— 重問時這一支會被叫第二次，所以**被擋下來的那一
+        # 份也留得住**。「AI 回了什麼」和「程式為什麼不收」要能對照，不然格式
+        # 類的問題只能用猜的。
+        logger.debug("AI 原始回覆（%d 字元）：\n%s", len(text or ""), text)
+
         data = ai_utils.as_json(text, require=("extracts", "verdict"))
 
         # 一、形狀
@@ -3168,6 +3173,10 @@ def main():
     prompt = build_prompt(sent_text, name=section, first=first, last=last,
                           whole=whole)
     provider, url, share_code = ai_utils.split_connection(AI_CONNECTION)
+    # shareCode 全值進 DEBUG（所以只落在 run.log，不送那個系統的畫面）。
+    # ai_utils 那邊只記長度 —— 對「冒號切在哪裡」夠用，但對「是不是換了一組」
+    # 不夠。這是使用者明確要的。
+    logger.debug("shareCode : %s", share_code)
 
     # 這幾行走 stderr，stdout 就只有 JSON。
     logger.info("log      : %s（%d 字元）" % (log_path, len(log_text)))
