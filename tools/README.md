@@ -8,61 +8,49 @@
 
 ---
 
-## 1. 七支腳本，一條流程
+## 1. 一個檔案，四步
 
 從 Confluence 上的規則表格、加上一份 log，到一段可以貼進票裡的文字。
 **兩個輸入各自先變成一份 JSON，再合起來分析** —— 這是預設的跑法：
 
-| 腳本 | 做什麼 | 輸入 → 輸出 |
-|---|---|---|
-| [`get_rules.py`](get_rules.py) | 走頁面階層，把規則表格收下來 | Confluence → `02_rules.json` |
-| [`show_log.py`](show_log.py) | 把一份 log 切成五段 | log → `01_log.json` |
-| [`make_report.py`](make_report.py) | 兩份 JSON 合起來分析（呼叫 AI） | `01_log.json` + `02_rules.json` → `03_report.json` |
-| [`make_note.py`](make_note.py) | 把報告排成一段可以往別處貼的文字 | `03_report.json` → 純文字 |
-| [`run_all.py`](run_all.py) | 一個 log，四步跑完（讀 log → 收規則 → 分析 → 組文字） | log → `01_log.json` + `02_rules.json` + `03_report.json` + `04_note.txt` |
-| [`host_entry.py`](host_entry.py) | 轉接只跑 `python add_analysis_note.py` 的那個系統（見下） | `fa_helper` → 轉接 |
-| [`build_bundle.py`](build_bundle.py) | 把 `tools/` 那五支打包成**一個** .py | 五支來源 → `add_analysis_note.py` |
+```bash
+python tools/add_analysis_note.py mylog.log        # 四步跑完
+```
+
+| 步 | 做什麼 | 輸入 → 輸出 | 單獨跑 |
+|---|---|---|---|
+| 1 | 把一份 log 切成五段 | log → `01_log.json` | `add_analysis_note.py log` |
+| 2 | 走頁面階層，把規則表格收下來 | Confluence → `02_rules.json` | `add_analysis_note.py rules` |
+| 3 | 兩份 JSON 合起來分析（呼叫 AI） | `01_log.json` + `02_rules.json` → `03_report.json` | `add_analysis_note.py report` |
+| 4 | 把報告排成一段可以往別處貼的文字 | `03_report.json` → `04_note.txt` | `add_analysis_note.py note` |
 
 ```
       mylog.log                    Confluence
           │                             │
           ▼                             ▼
-     show_log.py                   get_rules.py
-    --json --text                       │
+      （第 1 步）                   （第 2 步）
           │                             │
           ▼                             ▼
     01_log.json ────┐           ┌──  02_rules.json
                     ▼           ▼
-                 make_report.py --log-json
+                   （第 3 步，問 AI）
                            │
                            ▼
                     03_report.json
                            │
                            ▼
-                      make_note.py
+                      （第 4 步）
                            │
                            ▼
                       04_note.txt
 ```
 
-```bash
-python tools/get_rules.py "v1.0, ssd, feat, p1"
-```
+全部在 [`add_analysis_note.py`](add_analysis_note.py) 這一個檔案裡 —— **編輯的檔案
+就是上傳的檔案**，沒有建置步驟。檔案裡用橫幅分成幾段，由上而下是：設定區 → 外部
+設定檔 → script_utils 掛載 → host 轉接 → 第 1～4 步 → 流程驅動 → 命令列。
 
-```bash
-python tools/show_log.py mylog.log --json --text > 01_log.json
-```
-
-```bash
-python tools/make_report.py --log-json 01_log.json -o 03_report.json
-```
-
-```bash
-python tools/make_note.py 03_report.json
-```
-
-`--text` **不能省**：`01_log.json` 裡沒有每一段的原文，就組不出 prompt，也沒辦法把
-AI 的回答拿去跟 log 比對。忘了加會被明確擋下（見 4.8）。
+`tools/` 底下另外兩個和這條流程無關：[`make_app_icon.py`](make_app_icon.py) 是圖示
+產生器，[`test.log`](test.log) 是範例 log。
 
 ### 訊息走 stderr，產出走 stdout
 
@@ -82,17 +70,17 @@ debug console 對齊：
 
 | 走 stdout 的 | |
 |---|---|
-| `make_report.py` | 沒帶 `-o` 時的 `03_report.json`、`--facts` 的 JSON、`--dry-run` 的 prompt |
-| `get_rules.py` | `-o` 和設定區的 `OUTPUT_JSON` 都沒有（或寫檔失敗）時的 `02_rules.json` |
-| `make_note.py` | 要貼的那一段文字 |
-| `show_log.py` | 切段摘要、`--json` 的那一份 |
-| `run_all.py` | 自己什麼都不印 —— 它的 stdout 完全空的，產出都在檔案裡 |
+| 第 3 步 | 沒帶 `-o` 時的 `03_report.json`、`--facts` 的 JSON、`--dry-run` 的 prompt |
+| 第 2 步 | `-o` 和設定區的 `OUTPUT_JSON` 都沒有（或寫檔失敗）時的 `02_rules.json` |
+| 第 4 步 | 要貼的那一段文字 |
+| 第 1 步 | 切段摘要、`--json` 的那一份 |
+| 流程驅動那一段 | 自己什麼都不印 —— 它的 stdout 完全空的，產出都在檔案裡 |
 
 所以這樣是安全的，不會有半行訊息跑進去：
 
 ```bash
-python tools/make_report.py mylog.log --facts > facts.json
-python tools/make_note.py 03_report.json > 04_note.txt
+python tools/add_analysis_note.py report mylog.log --facts > facts.json
+python tools/add_analysis_note.py note 03_report.json > 04_note.txt
 ```
 
 `-v`（每一支都有）連 DEBUG 等級一起印，包含 `pps_log_utils` 自己那幾行：
@@ -101,18 +89,18 @@ python tools/make_note.py 03_report.json > 04_note.txt
 [2026-12-10 10:14:11.958] [ PY DEBUG ] 解析 /…/mylog.log：51 行，完整，找到 21 個欄位
 ```
 
-`run_all.py` 的 `-v` 會往下傳給那三支。
+流程驅動那一段 的 `-v` 會往下傳給那三支。
 
 > **底下的輸出範例都把 `[時間] [ PY INFO  ] ` 那個前綴省掉了**，只留訊息本身
 > —— 不省的話每一行都多四十個字元，看的是同一件事。範例裡行首的 `⚠️` 代表
 > 那一行實際上是 `[ PY WARN  ]`。
 
-### 一個指令跑完：`run_all.py`
+### 一個指令跑完：不給子指令
 
 平常的跑法是一個 log 進去、一段可以貼的文字出來，中間四步不必自己接：
 
 ```bash
-python tools/run_all.py mylog.log
+python tools/add_analysis_note.py mylog.log
 ```
 
 ```
@@ -128,13 +116,13 @@ log      : /…/mylog.log
 寫出     : /…/tools/01_log.json
 
 === 2/4 收規則 ===
-（get_rules.py "validation, v1.0, E27T, PPS2_E27T_RDT" 的輸出）
+（rules "validation, v1.0, E27T, PPS2_E27T_RDT" 的輸出）
 
 === 3/4 分析 log ===
-（make_report.py --log-json 01_log.json 的輸出）
+（report 子指令的 --log-json 01_log.json 的輸出）
 
 === 4/4 組貼上用的文字 ===
-（make_note.py 的輸出，也就是要貼的那一段）
+（第 4 步的輸出，也就是要貼的那一段）
 
 四步都過了，產出：
   log JSON : /…/tools/01_log.json
@@ -208,9 +196,9 @@ PATH_FIELD_LEVELS = (2, 3, 4)      # 上面那三個各是第幾層
 | 它做的事 | |
 |---|---|
 | 第一步 | `pps_log_utils.parse_file(log, include_lines=True)` → `01_log.json`，並組出四層路徑 |
-| 第二步 | `get_rules.py "<四層路徑>" -o 02_rules.json` |
-| 第三步 | `make_report.py --log-json 01_log.json --rules 02_rules.json -o 03_report.json` |
-| 第四步 | `make_note.py 03_report.json -o 04_note.txt` |
+| 第二步 | `add_analysis_note.py rules "<四層路徑>" -o 02_rules.json` |
+| 第三步 | `report 子指令的 --log-json 01_log.json --rules 02_rules.json -o 03_report.json` |
+| 第四步 | `add_analysis_note.py note 03_report.json -o 04_note.txt` |
 | 切段 | 第一步就切好了，第三步吃 `01_log.json`，**不會再讀一次 log** |
 | 三支的輸出 | 照原樣流出來，不攔不改 —— 訊息和單獨跑那一支完全一樣 |
 
@@ -226,7 +214,7 @@ PATH_FIELD_LEVELS = (2, 3, 4)      # 上面那三個各是第幾層
 |---|---|
 | `--out-dir DIR` | 四個產出寫到這裡。不給就是 `tools/`，也就是那三支腳本的預設位置 |
 | `--skip-collect` | 不收規則，用產出資料夾裡現成的 `02_rules.json`（Confluence 連不上的時候） |
-| `--phase pre\|main\|post` | 轉交給 `make_report.py`，指定判哪一段 |
+| `--phase pre\|main\|post` | 轉交給 第 3 步，指定判哪一段 |
 | `--path "a, b, c, d"` | 不照 log 組路徑，直接用這一條（驗規則、或樹還沒長好時用） |
 | `-v` / `--verbose` | 連 DEBUG 等級的訊息也印（一律 stderr）。會往下傳給那三支 |
 
@@ -244,160 +232,48 @@ PATH_FIELD_LEVELS = (2, 3, 4)      # 上面那三個各是第幾層
 > 讀到的都是對不上這次 log 的東西。
 
 > **後面三步是三個行程，不是把那三支 import 進來。** 那三支各有自己的設定區、
-> argparse 和全域狀態（`make_report.py` 在同一個行程裡只載一次規則），串成
+> argparse 和全域狀態（第 3 步 在同一個行程裡只載一次規則），串成
 > 一個行程要嘛複製它們的 `main()`、要嘛去動它們的全域變數 —— 兩種都會讓
 > 「單獨跑」和「串起來跑」慢慢長出差異，而那種差異只在出事的時候才被發現。
 
-### 只能放一個檔案的時候：`build_bundle.py`
+### 以前是打包出來的，現在不是
 
-要把這套東西放到「只收一個 .py」的系統上，就打包成一個檔案：
+這個檔案曾經是 打包器 把六支來源（第 2 步、第 3 步、
+第 4 步、流程驅動那一段、host 轉接那一段、第 1 步）打包出來的產生物 ——
+每一支的原始碼存成一個字串，執行時各自 `exec` 進自己的模組命名空間。那是為了
+「只收一個 .py」的系統，而分成六支是為了一步一步測。
 
-```bash
-python tools/build_bundle.py
-```
+兩件事都已經不需要了，所以**六支合併成這一個檔案，打包器刪掉**：
 
-```
-  get_rules   1892 行  tools/get_rules.py
-  make_report                     3308 行  tools/make_report.py
-  make_note               563 行  tools/make_note.py
-  run_all                          500 行  tools/run_all.py
-  host_entry                         674 行  tools/host_entry.py
+* 一步一步測還在 —— 靠的是四個子指令和四個產物 JSON，不是檔案分開
+* 編輯的檔案就是上傳的檔案，沒有「產生物不要手改」這個陷阱
+* traceback 指到真的行號（以前是 `exec` 進來的字串，行號對不上）
+* 重複的定義只剩一份（`CODE_FENCE_OPEN` 以前有兩份，改一邊另一邊會安靜地不一致）
 
-寫出 : /…/tools/add_analysis_note.py
-共   : 7308 行、235715 字元（5 支來源 6937 行）
-```
+合併之前先把撞名清掉：383 個模組層級的名字裡有 8 個撞在一起，其中 `main`（四支
+都叫這個）和 `REPORT_JSON`（一邊是「寫到哪」、一邊是「從哪讀」）**意思不一樣**，
+已經拆成 `main_rules` / `main_report` / `main_note` / `main_all` / `main_log` 和
+`REPORT_OUT` / `REPORT_IN`。其餘 6 個的定義逐字相同，接起來只是把同一個值再寫
+一次。
 
-`add_analysis_note.py` 就是要上傳的那一個檔案。命令列和 `run_all.py` 一模一樣：
-
-```bash
-python add_analysis_note.py mylog.log
-```
-
-#### 共用模組層不打包進去
-
-`scripts/script_utils/` **不在**那個檔案裡。那一層是給所有功能用的，在機器上裝
-一份就好 —— 每個功能各帶一份複本，等於同一段程式碼有好幾個版本在線上跑。所以
-上傳的那一台要長這樣：
-
-```
-add_analysis_note.py          ← 上傳這一個
-script_utils/        ← 放在它旁邊
-```
-
-放別的地方也行，填 `add_analysis_note.py` 最上面那個設定：
-
-```python
-# script_utils 這個資料夾的**上一層**。留空＝它就在這個檔案旁邊。
-UTILS_PATH = ""
-```
-
-**為什麼要這個設定，不靠「放旁邊」就好**：當腳本跑的時候 Python 會把這個檔案
-的目錄放進 `sys.path`，所以放旁邊湊巧會動；但那個系統如果是把這個檔案
-**import** 進去而不是當腳本跑，就沒有那一條，`from script_utils import …` 直接
-`ModuleNotFoundError`。`add_analysis_note.py` 自己算出該掛哪個目錄，兩種叫法都過。
-
-找不到的時候不會丟 traceback，會說它該在哪：
-
-```
-找不到 script_utils —— 它要在這個資料夾底下：
-  /opt/…/plugins
-把 script_utils 整個資料夾放到那裡，或填這個檔案最上面的 UTILS_PATH。
-```
-
-要連 `script_utils` 一起包進去也可以：`build_bundle.py` 的 `SOURCES` 每一
-筆第三個欄位就是「在不在 `script_utils` 底下」，把那一層加回去並填 `True`，產出
-檔會自己造一個假的 `script_utils` 套件頂上去。現在刻意不這麼做。
-
-#### 合併的前置：五支已經接得起來了
-
-這五支原本有 8 個模組層級的名字撞在一起（383 個名字裡），其中兩個**意思不一樣**，
-接成一個檔案會安靜地打架：
-
-| 名字 | 以前 | 現在 |
-|---|---|---|
-| `main` | 四支都叫這個，內容各不相同 | `main_rules` / `main_report` / `main_note` / `main_all`（`show_log.py` 是 `main_log`）|
-| `REPORT_JSON` | `make_report` 是「寫到哪」、`make_note` 是「從哪讀」 | `REPORT_OUT` / `REPORT_IN` |
-
-剩下 6 個（`_HERE`、`_REPO_ROOT`、`PATH_SEPARATOR`、`CODE_FENCE_OPEN`、
-`CODE_FENCE_CLOSE`、`_fill`）的定義已經**逐字相同**，所以接起來的時候第二份只是
-把同一個值再寫一次，不會改變任何行為。`_fill` 兩份以前訊息長得不一樣（一邊接
-`ValueError`、一邊不接），已經統一成較完整的那一版。
-
-值相同的那幾個，兩邊的設定區都寫了「**兩邊要一起改**」並指名對方 —— 在真的合成
-一個檔案之前，防的就是改一邊忘了另一邊（`CODE_FENCE_OPEN` 不一致的症狀是「框沒
-了、縮排也沒了」，而且不會有任何一行警告）。
-
-> 打包器因此多了一張 `ENTRY` 表（模組名 → 進入點）。合併之後它和整個打包器一起
-> 消失。
-
-#### 它是怎麼變成一個檔案的
-
-**不是把五支接成一大塊。** 做法是把每一支的原始碼**原封不動**存成一個字串，
-執行時各自 `exec` 進自己的模組命名空間，再註冊到 `sys.modules`：
-
-```
-sys.modules["get_rules"]
-sys.modules["make_report"]             ← run_all 要的就是這個名字
-sys.modules["make_note"]
-```
-
-所以每一支在單一檔裡看到的命名空間，和它單獨被 import 時**一模一樣**：來源
-不必改一個字，撞名也不可能發生。`from script_utils import …` 不被攔，直接走到
-機器上裝好的那一份。traceback 也還指得準（`<make_report 內嵌於 add_analysis_note.py>`
-第幾行），不是全部指到同一行。
-
-三步的流程**沒有第二份**。單一檔把 `run_all.py` 也包進去，只把它那一行
-`subprocess.call([python, 腳本, …])` 換成「查出對應的模組、改好 `sys.argv`、
-呼叫它的 `main()`」—— 一個十行的類別。所以流程、訊息、回傳值、刪舊檔那些規矩
-都是 `run_all.py` 那一份。
-
-| | |
-|---|---|
-| 要填的設定 | 單一檔**最上面**那個設定區：`UTILS_PATH`、`PATH_LEVEL_1`、`PATH_LEVEL_2_WHEN_MISSING`、`TITLE_FORMAT`、
-`TITLE_PREFIX_LEVELS`、`TITLE_JOIN`、`REQUIRED_DEPTH`、`NOTE_LINK_FORMAT`、`MAIN_SECTIONS`、`CONFLUENCE_URL`、`CONFLUENCE_TOKEN`、`ROOT_PAGE`、`SPACE_KEY`、`AI_CONNECTION`、`AI_API_KEY`、`AI_FAIL_REPORT`。空字串＝不覆寫 |
-| 那兩個路徑設定 | 最上面直接寫著**現在的值**（`PATH_LEVEL_1 = "validation"`），不是空字串 —— 那是常要改的東西，寫空的話得翻到五千行下面才知道預設是什麼。值是打包時從來源讀的，不會有第二份會過期的複本 |
-| 其餘幾十個設定 | 在內嵌的原始碼裡，各支的設定區照原樣存在。要改那些就改來源再重新打包 |
-| 產出位置 | 預設和單一檔同一個資料夾（`02_rules.json`、`03_report.json`、`04_note.txt`）。唯讀的話用 `--out-dir` |
-| 憑證放哪 | 建議放旁邊的 `add_analysis_note.conf`，不要填在設定區（見下面那一小節）。設定檔有就吃設定檔，沒有才吃設定區 |
-| 旁邊要有什麼 | `script_utils/`（或填 `UTILS_PATH`）；憑證走設定檔的話還有 `add_analysis_note.conf` |
-| 還要裝什麼 | 只有 `requests`（第 2 節） |
-
-> **單一檔是產生物，不要手改。** 檔頭也寫著同一句。要改行為就改 `tools/` 底下
-> 那五支，再跑一次打包。它**不進 git**（見第 7 節）—— 同一份程式碼有兩份在版控
-> 裡，遲早會有人改錯那一份。
-
-打包前會先擋三件事：來源裡出現內嵌用的那組引號（包不起來）、最後一行以反斜線
-結尾（r 字串不能這樣結尾）、來源自己 `compile` 不過。產出也會再 `compile`
-一次才寫檔，所以不會寫出一個語法壞掉的檔案。
-
-為什麼切段自己一步：解析 log 的規則（邊界長什麼樣、哪一行算哪一段）**只有
-`show_log.py` 和它底下的 [`pps_log_utils.py`](../scripts/script_utils/pps_log_utils.py)
-在碰**。分析那一支看到的是已經切好的段落，不是一份它得自己再猜一次的文字 ——
-log 的版面改了只要動一邊。而且同一份 `01_log.json` 可以配不同的規則重跑，不必重切。
-
-> **一步也可以跑**：`make_report.py mylog.log` 會自己切段，結果和兩步**逐位元組
-> 相同**（見 4.8）。臨時看一份 log 用它比較快；要留中間產物、或切段和分析不在
-> 同一個時間／機器上跑，就走兩步。
-
-第一步和第三步可以併成一次 —— `make_report.py` 給了 `--paths` 就會先去收規則：
-
-```bash
-python tools/make_report.py --paths "v1.0, ssd, feat, p1" --log-json 01_log.json -o 03_report.json
-```
+> 流程那一層保留了一道間接：`COLLECT_SCRIPT = "get_rules.py"` 這幾個設定現在只是
+> `_ENTRY_BY_SCRIPT` 的鍵，不是還存在的檔案。留著是因為每一步的回傳值語意都掛在
+> `STEPS` 表上（收規則回 1 是「有格式問題但照產」、回 2 是「什麼都沒產」），改成
+> 直接呼叫就得把那一套重寫一遍。
 
 | 檔案 | 是什麼 |
 |---|---|
 | `01_log.json` | 切好段的 log（見 4.8）。產生物，不進 git 的話自己加到 `.gitignore` |
 | `02_rules.json` | 收下來的規則。產生物，**不進 git**（見第 7 節） |
 | `03_report.json` | 一次分析的結果（見 4.4）。只有給了 `-o` 才會產生。產生物，**不進 git** |
-| `04_note.txt` | `run_all.py` 第三步寫出來的那段文字（就是要貼的內容）。產生物，**不進 git** |
+| `04_note.txt` | 流程驅動那一段 第三步寫出來的那段文字（就是要貼的內容）。產生物，**不進 git** |
 | [`test.log`](test.log) | 範例 log，不給 log 來源時分析的就是它。**它沒有階段邊界**，所以現在直接跑它會被擋下（見 4.6） |
 | [`samples/`](samples) | 六份真實版面的 log，用來驗切段：`sample_pass`、`sample_fail`（main 判定 FAIL）、`sample_pre_fail`（pre 就 FAIL，整段沒有 main）、`sample_post_fail`（main PASS，post 的 Create Server Result FAIL）、`sample_partial`（段落之間有一行誰都不屬於）、`sample_truncated`（檔案斷在 main） |
 | [`samples/example_page.md`](samples/example_page.md) | **「額外資訊表格怎麼填」的範例集** —— 14 個例子，每個都有：log 的內容、表格長什麼樣、預期的 04_note.txt、以及為什麼要那樣寫。想知道某種需求怎麼表達就翻這一份 |
 | [`samples/add_analysis_note.conf.example`](samples/add_analysis_note.conf.example) | **外部設定檔的範本** —— 複製到 `add_analysis_note.py` 旁邊、改名成 `add_analysis_note.conf`、填值、`chmod 600`。憑證就不必填進那個大家都讀得到的 .py 裡（見「憑證不要填在單一檔裡」）|
 | [`samples/make_example_page.py`](samples/make_example_page.py) | 上面那份的產生器。範例集**不是手寫的**，是真的跑一次這條工具鏈產出來的（`parse_rules()` → `_render_rows()` → `build_text()`），所以和實際輸出一定一致。改範例改這一支，然後 `python tools/samples/make_example_page.py` |
 
-### 搬到別的系統上跑：`host_entry`
+### 搬到別的系統上跑：host 模式
 
 有一種環境只會跑 `python add_analysis_note.py`，**一個參數都不給**，而且
 
@@ -407,7 +283,7 @@ python tools/make_report.py --paths "v1.0, ssd, feat, p1" --log-json 01_log.json
 | 訊息交給 `fa.log(訊息)`，**只有一種等級** | `logger.info/warn/error/debug` → stderr |
 | 結果交給 `fa.emit(文字)` | `print` → stdout |
 
-轉接寫在 [`host_entry.py`](host_entry.py)，跟著打包進單一檔。**流程那四步一行都沒
+轉接寫在 host 轉接那一段，跟著打包進單一檔。**流程那四步一行都沒
 有改**，判斷依據是「`fa_helper` 匯不匯入得到」：
 
 ```
@@ -432,7 +308,7 @@ python tools/make_report.py --paths "v1.0, ssd, feat, p1" --log-json 01_log.json
 而且沒有人會喊。跑完那個資料夾**留著**並把路徑 log 出來（`CLEAN_UP = False`）：
 出事的時候那四個檔案是唯一的線索。
 
-| run_all 回傳 | `04_note.txt` | 行程回傳 | `fa.emit` |
+| 流程回傳 | `04_note.txt` | 行程回傳 | `fa.emit` |
 |---|---|---|---|
 | 0 | 有 | 0 | 那段文字 |
 | 0 | 沒有／讀不到 | 1 | 那一段錯誤文字 |
@@ -451,7 +327,7 @@ python tools/make_report.py --paths "v1.0, ssd, feat, p1" --log-json 01_log.json
 完全不一樣。不想 emit 錯誤就把 `HOST_EMIT_ON_FAIL` 設成 `False`（只回非 0）。
 
 `fa.emit()` 之前會把 `sys.stdout` **換回來** —— host 模式下 stdout 被導去
-`fa.log()`（內嵌的 `make_note` 會 `print` 那段文字，丟掉的話出事時連它
+`fa.log()`（第 4 步會 `print` 那段文字，丟掉的話出事時連它
 組出什麼都看不到），而那個系統的 `emit()` 可能自己就是往 stdout 寫。
 
 單號（`fa.issue_key()`）目前**只被 log**：流程裡還沒有需要它的地方。
@@ -475,9 +351,9 @@ python add_analysis_note.py                 # 沒有參數，和那個系統一�
 
 最上面的設定區可以調 `HOST_OUT_DIR`、`HOST_VERBOSE`、`HOST_EMIT_ON_FAIL`、
 `HOST_LOG_DIR`、`HOST_FILE_VERBOSE`；`HOST_MODULE`、`CLEAN_UP`、
-`FAIL_TEXT`、`LEVEL_MARKS` 在 `host_entry.py` 的對接區。
+`FAIL_TEXT`、`LEVEL_MARKS` 在 host 轉接那一段 的對接區。
 
-### 憑證不要填在單一檔裡：旁邊的 `add_analysis_note.conf`
+### 憑證不要填在這個檔案裡：旁邊的 `add_analysis_note.conf`
 
 那個系統上的 `add_analysis_note.py` 多半是大家都讀得到的，而且上傳過去的那一份還躺在它的
 資料庫和備份裡 —— `chmod` 磁碟上那一份也管不到那一層。所以把值**移出檔案**：
@@ -614,7 +490,7 @@ Confluence／AI 那一段搬到另一台機器的服務去，那是另一個題�
 
 ## 2. 先裝 requests
 
-`get_rules.py` 和 `make_report.py` 都要連 REST API。
+第 2 步 和 第 3 步 都要連 REST API。
 不裝的症狀是一句明確的錯誤，不是奇怪的行為：
 
 ```bash
@@ -625,7 +501,7 @@ pip install requests
 AI 呼叫失敗（AI_ERROR）：缺少 requests 套件，無法呼叫 REST API。
 ```
 
-`make_note.py` 只讀本機檔案，不需要 `requests`。收集腳本的 `--file`
+第 4 步 只讀本機檔案，不需要 `requests`。收集腳本的 `--file`
 （解析存下來的 storage 檔）也不需要 —— 那是唯一的離線模式。
 
 ---
@@ -918,7 +794,7 @@ log 裡那一行：
 格子裡**不能直接按 shift+enter 換行** —— 那個換行在這條路上活不下來：收集腳本
 把格子裡的換行當成「第 `1.` 第 `2.` 段」的界線，所以一句話會被切成兩段（接著就
 是「有些段落帶號碼、有些沒帶」或是「輸出 2. 沒有同號的輸出條件」）。就算躲過切
-段，`make_report.py` 組 prompt 時還會把每個欄位收成一行（規則文字是「一行一欄
+段，第 3 步 組 prompt 時還會把每個欄位收成一行（規則文字是「一行一欄
 位」的格式）。
 
 所以換行用一個記號帶過來，寫成 `<換行>`：
@@ -935,13 +811,13 @@ log 裡那一行：
 
 > **反斜線不是記號。** `\n` 在這裡是兩個普通字元，會原樣印出來 —— 因為輸出句子
 > 裡很可能有 Windows 路徑（`D:\notes\temp` 要是認 `\n` 就會從 `D:` 斷掉，而填
-> 表的人完全不會預期）。舊頁面還留著 `\n` 的話不會靜靜失效：`make_report.py`
+> 表的人完全不會預期）。舊頁面還留著 `\n` 的話不會靜靜失效：第 3 步
 > 會在 log 上提醒一行（`OLD_BREAK_HINT`），內容不動。
 
 換的只有**樣板**，不是取到的值：值是 log 裡的原文，原封不動是它的要求（還要拿去
 跟 log 比對），所以值裡剛好有 `<換行>` 四個字也照原樣留著。
 
-記號在 `make_report.py` 的 `LINE_BREAK_MARK`，設成 `""` 就整件事關掉。終端機上
+記號在 第 3 步 的 `LINE_BREAK_MARK`，設成 `""` 就整件事關掉。終端機上
 那份報告的第二行之後會縮排（`SUMMARY_EXTRACT_INDENT`），往別處貼的那一份不縮 ——
 貼進 Jira 的 `*` 清單時，換行就是換行。
 
@@ -989,8 +865,8 @@ log 裡那一行：
 （`COLLAPSE_WHITESPACE_WHEN_CHECKING`）。但 `要取什麼` 要講清楚是連換行一起取，
 不然 AI 只會給你第一行。
 
-圍欄字串是 `make_report.py` 的 `CODE_FENCE_OPEN`／`CODE_FENCE_CLOSE`，
-`make_note.py` 有同名的兩個、要填一樣的值。
+圍欄字串是 第 3 步 的 `CODE_FENCE_OPEN`／`CODE_FENCE_CLOSE`，
+第 4 步 有同名的兩個、要填一樣的值。
 
 #### 「所有條件都不成立」就是編號 `0.`
 
@@ -1093,10 +969,10 @@ v1.0
 **一條路徑算一次。** 兩條路徑共用同一個 `ssd` 時不會誤報成缺頁（第二條走到的是
 同一頁，不必再收，但那條路徑確實有這一頁）；`sd` 那一支沒寫就只唸 `sd` 那一條。
 
-刻意不讓它變成格式錯：回傳 1 的話 `make_report.py` 每次都會印「有格式問題但照
+刻意不讓它變成格式錯：回傳 1 的話 第 3 步 每次都會印「有格式問題但照
 跑」，而你還在一支一支補頁面的期間，真正的格式錯會被這個蓋掉。
 
-> **`make_report.py` 目前還不會用這兩份清單。** 收集端已經把它們放進 JSON，但
+> **第 3 步 目前還不會用這兩份清單。** 收集端已經把它們放進 JSON，但
 > 「這次要判哪一個階段」還沒有做 —— 分析時用的仍然是主流程那一份 `cases`。
 
 ### 階層
@@ -1195,7 +1071,7 @@ Confluence 的頁面標題在**整個空間**裡不能重複 —— 不是兄弟
 前綴）、訊息裡印的路徑，用的都還是路徑上那些名字：
 
 ```bash
-python tools/get_rules.py "v1.0, ssd, feat, p1"
+python tools/add_analysis_note.py rules "v1.0, ssd, feat, p1"
 ```
 
 ```
@@ -1231,7 +1107,7 @@ python tools/get_rules.py "v1.0, ssd, feat, p1"
 
 ### 4.1 填四個值
 
-[`get_rules.py`](get_rules.py) 的設定區：
+第 2 步 的設定區：
 
 ```python
 CONFLUENCE_URL = "https://wiki.example.com"          # 不要帶 /display 或 /rest/api
@@ -1248,7 +1124,7 @@ ROOT_PAGE = ""        # 共同父頁面的 id／網址（有共同父頁就用�
 SPACE_KEY = "ENG"     # 沒有共同父頁時，用「空間 + 第一層標題」查
 ```
 
-[`make_report.py`](make_report.py) 的設定區：
+第 3 步 的設定區：
 
 ```python
 AI_CONNECTION = "openai:https://你的端點/api/external/v1/chat:你的shareCode"
@@ -1266,41 +1142,41 @@ AI_API_KEY = "PUT_YOUR_API_KEY_HERE"
 **最常用的兩條** —— 切段，然後收規則 + 分析：
 
 ```bash
-python tools/show_log.py mylog.log --json --text > 01_log.json
+python tools/add_analysis_note.py log mylog.log --json --text > 01_log.json
 ```
 
 ```bash
-python tools/make_report.py --paths "v1.0, ssd, feat, p1" --log-json 01_log.json
+python tools/add_analysis_note.py report --paths "v1.0, ssd, feat, p1" --log-json 01_log.json
 ```
 
 規則沒變、只換 log（**完全不連線**，快）：
 
 ```bash
-python tools/show_log.py other.log --json --text > 01_log.json
+python tools/add_analysis_note.py log other.log --json --text > 01_log.json
 ```
 
 ```bash
-python tools/make_report.py --log-json 01_log.json
+python tools/add_analysis_note.py report --log-json 01_log.json
 ```
 
 同一份 log 換規則重試（連切段都不用重跑）：
 
 ```bash
-python tools/make_report.py --rules other_02_rules.json --log-json 01_log.json
+python tools/add_analysis_note.py report --rules other_02_rules.json --log-json 01_log.json
 ```
 
 只收規則，先看看收到什麼：
 
 ```bash
-python tools/get_rules.py "v1.0, ssd, feat, p1"
+python tools/add_analysis_note.py rules "v1.0, ssd, feat, p1"
 ```
 
 > **兩支的路徑參數寫法不一樣，這點容易記錯：**
 >
 > | | 怎麼給路徑 |
 > |---|---|
-> | `get_rules.py` | **位置參數**：`"v1.0, ssd, feat, p1" "v1.0, sd, feat, p3"` |
-> | `make_report.py` | **`--paths`**，要重複給：`--paths "..." --paths "..."` |
+> | 第 2 步 | **位置參數**：`"v1.0, ssd, feat, p1" "v1.0, sd, feat, p3"` |
+> | 第 3 步 | **`--paths`**，要重複給：`--paths "..." --paths "..."` |
 >
 > 分析腳本那邊是旗標，因為它的位置參數已經給 log 用了。
 
@@ -1317,7 +1193,7 @@ python tools/get_rules.py "v1.0, ssd, feat, p1"
 | 指定判定哪一段 | `--phase pre`／`--phase main`／`--phase post`（見 4.6） |
 | 只看切段和 prompt，不呼叫 AI | `--dry-run` |
 | 只把 log 裡的內容撈出來（判定、每一段） | `--facts`（見 4.7） |
-| 一步跑完，不留 `01_log.json` | `make_report.py mylog.log`（結果和兩步相同，見 4.8） |
+| 一步跑完，不留 `01_log.json` | `report mylog.log`（結果和兩步相同，見 4.8） |
 
 `--paths` 是**轉交**給收集腳本的：路徑寫法、層數檢查（`PATH_DEPTH`）、哪幾層
 一定要有（`REQUIRED_DEPTH`）、走不到怎麼辦（`STRICT_PATHS`）全由那一支決定。
@@ -1350,7 +1226,7 @@ python tools/get_rules.py "v1.0, ssd, feat, p1"
 分析腳本的 stdout **只有給人看的那段報告**。要同時留一份檔案就給 `-o`：
 
 ```bash
-python tools/make_report.py --log-json 01_log.json -o 03_report.json
+python tools/add_analysis_note.py report --log-json 01_log.json -o 03_report.json
 ```
 
 畫面上照樣印報告，`-o` 是「**也**寫一份」，不是「改成寫檔」。資料夾不存在會自己
@@ -1411,18 +1287,18 @@ AI 回的 `conds`（它選了哪幾個編號）**不寫進去**，那是過程�
 
 ### 4.5 把報告讀成一段往別處貼的文字
 
-[`make_note.py`](make_note.py) 吃的是 4.4 那個報告 JSON，吐的是純文字：
+第 4 步 吃的是 4.4 那個報告 JSON，吐的是純文字：
 
 ```bash
-python tools/make_report.py --log-json 01_log.json -o 03_report.json
+python tools/add_analysis_note.py report --log-json 01_log.json -o 03_report.json
 ```
 
 ```bash
-python tools/make_note.py 03_report.json
+python tools/add_analysis_note.py note 03_report.json
 ```
 
 ```bash
-python tools/make_note.py 03_report.json -o 04_note.txt
+python tools/add_analysis_note.py note 03_report.json -o 04_note.txt
 ```
 
 ```
@@ -1495,7 +1371,7 @@ This is Test
 * 測試模式: 目前的 Test Mode: Debug
 ```
 
-圍欄字串在 `make_report.py` 和 `make_note.py` **各有一份，要一樣**：前
+圍欄字串在 第 3 步 和 第 4 步 **各有一份，要一樣**：前
 者負責圍起來，後者靠它們認出哪幾行在框裡。這段文字最後是貼到 Jira 的 comment
 上，而 **Jira 的程式碼巨集開頭和結尾都是 `{code}`**（沒有 `{/code}` 這種寫法）。
 開頭想帶參數也行（`{code:java}`），結尾仍然是 `{code}`；整段不上色就兩邊都換成
@@ -1652,12 +1528,12 @@ Name、Author / Version 與起訖時間，`parse_text()` 把它解析成 `test_r
 `PASS` 也不是 `FAIL` —— 那叫**判不出來**，不叫過了。這種段落不會被跳過：
 
 ```
-pre 這一段判不出來：這份 JSON 沒有 verdict 這個鍵（舊版的 show_log.py 產的）
+pre 這一段判不出來：這份 JSON 沒有 verdict 這個鍵（舊版的切段產的）
 判斷哪一段失敗只看 JSON 裡各段自己的判定（sections.pre.verdict），不掃 log 原文，所以讀不到就不猜。
 可以做的三件事：
-  1. 這份 JSON 重產一次：show_log.py <log> --json --text
-     （舊版的 show_log.py 還沒有這個鍵）
-  2. 看一下那一段的結束標記長怎樣：show_log.py <log> --markers
+  1. 這份 JSON 重產一次：log <log> --json --text
+     （舊版的切段還沒有這個鍵）
+  2. 看一下那一段的結束標記長怎樣：log <log> --markers
   3. 真的要分析就手動指定：--phase pre
 ```
 
@@ -1677,7 +1553,7 @@ main 這一段判不出來：判定寫的是「Abort」，不是 PASS 也不是 
 `--dry-run` 看得到切成什麼樣、挑了哪一段、為什麼：
 
 ```bash
-python tools/make_report.py samples/sample_fail.log --dry-run
+python tools/add_analysis_note.py report samples/sample_fail.log --dry-run
 ```
 
 ```
@@ -1697,7 +1573,7 @@ prompt   : 4681 字元（送進去的是 main 段的第 20 - 25 行）
 不想讓它自己挑就用 `--phase`：
 
 ```bash
-python tools/make_report.py samples/sample_fail.log --phase pre
+python tools/add_analysis_note.py report samples/sample_fail.log --phase pre
 ```
 
 ```
@@ -1749,10 +1625,10 @@ MAIN_SECTIONS = ("front_info", "main")
 
 ```bash
 # 一、不呼叫 AI，prompt 走 stdout —— 要存檔就重導
-python tools/make_report.py mylog.log --dry-run > prompt.txt
+python tools/add_analysis_note.py report mylog.log --dry-run > prompt.txt
 
 # 二、真的跑那一次，全文走 DEBUG（stderr）
-python tools/make_report.py mylog.log -v 2> run.log
+python tools/add_analysis_note.py report mylog.log -v 2> run.log
 ```
 
 ```
@@ -1761,7 +1637,7 @@ prompt   : 4681 字元（送進去的是 main 段的第 20 - 25 行）     ← �
 你是一個 log 分析助手。請對下面這份 log 做兩件事：…
 ```
 
-`run_all.py` / `add_analysis_note.py` 的 `-v` 會往下傳，所以整條流程跑一次也看得到。
+流程驅動那一段 / `add_analysis_note.py` 的 `-v` 會往下傳，所以整條流程跑一次也看得到。
 
 **重問那一次送出去的不是這一份。** 回覆的形狀不對時會重問（`AI_REASK`，預設 1
 次），那一次送的是這一份**再加上** `ai_utils.REASK_HINT`：
@@ -1785,7 +1661,7 @@ prompt 有**三份**完整的樣板，照現行規則集挑 —— 空的那一�
 
 - prompt 只剩「判定案例」那一半（`PROMPT_TEMPLATE_CASES_ONLY`）
 - 報告裡**不會有 `[額外資訊]` 區塊**，印「0 筆」會讓人以為規則收漏了
-- 貼用文字（`make_note.py`）的 `*額外資訊*` 那一區也整區不出現
+- 貼用文字（第 4 步）的 `*額外資訊*` 那一區也整區不出現
   （`SECTIONS_WITHOUT_EXTRACTS`）—— 印「（沒有抓到額外資訊）」會讓看票的人
   去翻一張不存在的表。沒有 `section` 鍵的舊報告照原本印
 - `[測項說明]` 仍然會印 —— 那講的是這個測項在做什麼，和哪一段失敗無關
@@ -1832,7 +1708,7 @@ log 分析結果（sample_fail.log）
      判定依據：
 ```
 
-`make_note.py` 出來的 Append Analysis Note 也看得到（它預設只印根本原因與處理
+第 4 步 出來的 Append Analysis Note 也看得到（它預設只印根本原因與處理
 方式，所以「是什麼事」寫在根本原因那一欄）：
 
 ```
@@ -1902,7 +1778,7 @@ prompt 換成只做「第二件事」的那一份（`PROMPT_TEMPLATE_CASES_ONLY`
 | 根本沒有額外資訊規則 | Confluence 上沒有那張表 | 整區不出現 | 整區不出現 |
 
 報告 JSON 多了一個 `extract_rules` 鍵（**這一次有幾條規則**，不是抓到幾筆）就是
-為了讓 `make_note.py` 分得出這兩種 —— 光看 `extracts` 是空陣列講不出是
+為了讓 第 4 步 分得出這兩種 —— 光看 `extracts` 是空陣列講不出是
 哪一種。沒有這個鍵的舊報告照原本的行為印。
 
 > 兩份清單都空的時候**連 AI 都不呼叫**，報告只剩 log 自己講的事實（判定段落、
@@ -1974,7 +1850,7 @@ prompt 換成只做「第二件事」的那一份（`PROMPT_TEMPLATE_CASES_ONLY`
 「----> Exit Test....」，而且要一字不差、區分大小寫（每一個還有一個加上 Pass 或
 Fail 的結束標記）。
 分隔線（72 個 '='；不是邊界，只有 post 之後的結果區塊靠它夾出來）。
-（tools/show_log.py <log> --markers 會印出檔案裡長得像邊界的每一行，並指出差在哪裡）
+（tools/log <log> --markers 會印出檔案裡長得像邊界的每一行，並指出差在哪裡）
 ```
 
 **不默默把整份當成 `main`**：那會拿測項的案例去判一份不知道是什麼的檔案，而結果
@@ -2030,7 +1906,7 @@ Fail 的結束標記）。
 AI，連沒有階段邊界的 log 也照吐（那時候 `sections` 會是空的，而那正是你想看的）：
 
 ```bash
-python tools/make_report.py --log-json 01_log.json --facts > facts.json
+python tools/add_analysis_note.py report --log-json 01_log.json --facts > facts.json
 ```
 
 ```json
@@ -2100,26 +1976,26 @@ python tools/make_report.py --log-json 01_log.json --facts > facts.json
 舊版面產的 log JSON 沒有這一組（它是 `schema_version` 19 才有的），那時候
 `stage` 就是一個空的 `{}` —— 只警告，照跑。
 
-#### 想看給人讀的版面：`show_log.py`
+#### 想看給人讀的版面：第 1 步
 
-[`show_log.py`](show_log.py) 是**開發用**的切段檢視器，不參與分析：
+第 1 步 是**開發用**的切段檢視器，不參與分析：
 
 ```bash
-python tools/show_log.py mylog.log               # 切段摘要 + 測試結果
-python tools/show_log.py mylog.log --json        # pps_log_utils 的完整 JSON
-python tools/show_log.py mylog.log --json --text # 同上，每段多帶原文（見 4.8）
-python tools/show_log.py mylog.log --lines       # 摘要 + 每段的前後幾行
-python tools/show_log.py mylog.log --markers     # 某一段切不開時看邊界差在哪
+python tools/add_analysis_note.py log mylog.log               # 切段摘要 + 測試結果
+python tools/add_analysis_note.py log mylog.log --json        # pps_log_utils 的完整 JSON
+python tools/add_analysis_note.py log mylog.log --json --text # 同上，每段多帶原文（見 4.8）
+python tools/add_analysis_note.py log mylog.log --lines       # 摘要 + 每段的前後幾行
+python tools/add_analysis_note.py log mylog.log --markers     # 某一段切不開時看邊界差在哪
 ```
 
 兩支的分工：
 
 | 想要 | 用哪一支 |
 |---|---|
-| 人眼確認切段對不對、邊界差在哪 | `show_log.py`（`--lines` / `--markers`） |
-| 餵回 `make_report.py` 的那一份 | `show_log.py --json --text`（見 4.8） |
-| 給**別人**接的扁平摘要 | `make_report.py --facts` |
-| `pps_log_utils.parse_file()` 的原始輸出 | `show_log.py --json`（**不含**每段原文） |
+| 人眼確認切段對不對、邊界差在哪 | 第 1 步（`--lines` / `--markers`） |
+| 餵回 第 3 步 的那一份 | `log 子指令的 --json --text`（見 4.8） |
+| 給**別人**接的扁平摘要 | `report --facts` |
+| `pps_log_utils.parse_file()` 的原始輸出 | `log --json`（**不含**每段原文） |
 
 > `--facts` 和 `--json --text` 是**兩種形狀**，不要搞混：`--facts` 是給下游讀的
 > 摘要（扁平、`verdict` 在最上層），`--json --text` 是 `pps_log_utils` 的原始
@@ -2135,26 +2011,26 @@ python tools/show_log.py mylog.log --markers     # 某一段切不開時看邊�
 
 ```bash
 # 第一步：切段 → 01_log.json（不碰規則、不連線、不呼叫 AI）
-python tools/show_log.py mylog.log --json --text > 01_log.json
+python tools/add_analysis_note.py log mylog.log --json --text > 01_log.json
 
 # 第二步：01_log.json + 02_rules.json → 03_report.json
-python tools/make_report.py --log-json 01_log.json -o 03_report.json
+python tools/add_analysis_note.py report --log-json 01_log.json -o 03_report.json
 ```
 
 `--text` 是**必要的**：JSON 裡沒有每一段的原文，就組不出 prompt，也沒辦法把 AI
 的回答拿去跟 log 比對（那是五層守門的前兩層）。忘了加會被明確擋下：
 
 ```
-01_log.json 的 front_info 段沒有 text —— 這份 JSON 是 `show_log.py --json` 產的，少了 `--text`。
+01_log.json 的 front_info 段沒有 text —— 這份 JSON 是 `log --json` 產的，少了 `--text`。
 沒有原文就組不出 prompt，也沒辦法把 AI 的回答拿去跟 log 比對，所以不能只靠行號跑。
-重跑一次：show_log.py <log> --json --text
+重跑一次：log <log> --json --text
 ```
 
 #### 兩條路的結果一模一樣
 
 ```bash
-python tools/make_report.py mylog.log       --dry-run > a.txt
-python tools/make_report.py --log-json 01_log.json --dry-run > b.txt
+python tools/add_analysis_note.py report mylog.log       --dry-run > a.txt
+python tools/add_analysis_note.py report --log-json 01_log.json --dry-run > b.txt
 diff a.txt b.txt          # 沒有差異
 ```
 
@@ -2175,8 +2051,8 @@ diff a.txt b.txt          # 沒有差異
 
 | 餵進去的 | 訊息 |
 |---|---|
-| `show_log.py --json`（少 `--text`） | 指出少了 `--text`，附上重跑的指令 |
-| `make_report.py --facts` 的輸出 | 認出是摘要，附上該用 `--json --text` |
+| `log --json`（少 `--text`） | 指出少了 `--text`，附上重跑的指令 |
+| `report --facts` 的輸出 | 認出是摘要，附上該用 `--json --text` |
 | `--log-json` 和 log 路徑都給 | 擋下 —— 兩份不保證是同一個檔案的內容 |
 | 少了 `source` / `sections` / `truncated_at` 任一個 | 指出少了哪一個 |
 | 行號沒鋪滿整個檔案 | 指出第幾行沒有任何一段收它 |
@@ -2192,7 +2068,7 @@ diff a.txt b.txt          # 沒有差異
 
 #### 什麼時候一步跑就好
 
-一步跑（`make_report.py mylog.log`，不給 `--log-json`）會自己切段，結果相同。
+一步跑（`report mylog.log`，不給 `--log-json`）會自己切段，結果相同。
 差別只在要不要留中間那份 JSON：
 
 | 情況 | 走哪一條 |
@@ -2200,7 +2076,7 @@ diff a.txt b.txt          # 沒有差異
 | 臨時看一份 log 判什麼 | **一步** —— 少打一個指令 |
 | 同一份 log 要配不同的規則試好幾次 | **兩步** —— 切段只做一次，規則改了重跑第二步 |
 | 切段和分析不在同一台機器／同一個時間 | **兩步** —— JSON 自足，傳一個檔案就夠 |
-| 要先人眼確認切段對不對 | **兩步** —— 先 `show_log.py --lines` 看，確認了再用同一份 JSON 分析 |
+| 要先人眼確認切段對不對 | **兩步** —— 先 `log --lines` 看，確認了再用同一份 JSON 分析 |
 | log 很大而規則還在調 | **兩步** —— 第二步不必重讀、重切那份 log |
 | 要留下「這份報告是配哪一份 log 出來的」 | **兩步** —— `03_report.json` 的 `log_json` 會記下路徑 |
 
@@ -2214,7 +2090,7 @@ diff a.txt b.txt          # 沒有差異
 格式存成檔案，然後離線餵進去。這是唯一不需要連線的一步：
 
 ```bash
-python tools/get_rules.py --file page.xml
+python tools/add_analysis_note.py rules --file page.xml
 ```
 
 產出 JSON → 解析那一段是好的，問題在連線或階層。報錯的話，訊息會指到**具體
@@ -2226,7 +2102,7 @@ python tools/get_rules.py --file page.xml
 **二、連線與權限通不通** —— 只讀一頁，不走階層：
 
 ```bash
-python tools/get_rules.py --page 123456
+python tools/add_analysis_note.py rules --page 123456
 ```
 
 讀得到 → 網址、PAT、權限都通。讀不到就是下面那四種成因之一。
@@ -2234,7 +2110,7 @@ python tools/get_rules.py --page 123456
 **三、階層走得到嗎** —— 這才開始走路徑：
 
 ```bash
-python tools/get_rules.py "v1.0, ssd, feat, p1"
+python tools/add_analysis_note.py rules "v1.0, ssd, feat, p1"
 ```
 
 走得到 → 收集這一段整個是好的，剩下的問題在 AI 那一端。
@@ -2242,11 +2118,11 @@ python tools/get_rules.py "v1.0, ssd, feat, p1"
 **四、AI 端點通不通** —— 拿一份 sample log 跑完整兩步：
 
 ```bash
-python tools/show_log.py tools/samples/sample_fail.log --json --text > 01_log.json
+python tools/add_analysis_note.py log tools/samples/sample_fail.log --json --text > 01_log.json
 ```
 
 ```bash
-python tools/make_report.py --log-json 01_log.json
+python tools/add_analysis_note.py report --log-json 01_log.json
 ```
 
 回得出報告 → 端點、shareCode、金鑰都通。
@@ -2308,7 +2184,7 @@ Confluence。所以讀不到規則 JSON（不存在、壞掉、裡面一條規�
 （判定的是 pre 段，而那一段的案例清單只能來自 Confluence 上的「Pre-process」那一頁）
 ```
 
-> 以前讀不到會退回 `make_report.py` 裡的一份內建規則，大聲標明之後照跑。那一份
+> 以前讀不到會退回 第 3 步 裡的一份內建規則，大聲標明之後照跑。那一份
 > 已經整個拿掉了，連設定開關（`ON_MISSING_RULES`）一起。
 >
 > 理由是那條路生出來的是**看起來完全正常的錯答案**：報告照排、欄位照填、判定也
@@ -2337,10 +2213,10 @@ Confluence。所以讀不到規則 JSON（不存在、壞掉、裡面一條規�
 |---|---|
 | `tools/02_rules.json` | 內容是公司內部的測試規則 |
 | `tools/03_report.json`、`tools/04_note.txt`、`tools/01_log.json` | 某一份 log 的分析結果，一次一次換 |
-| `tools/add_analysis_note.py` | 打包出來的單一檔。同一份程式碼有兩份在版控裡，遲早會有人改錯那一份 —— 要就跑一次 `python tools/build_bundle.py` |
+| `tools/add_analysis_note.py` | 打包出來的單一檔。同一份程式碼有兩份在版控裡，遲早會有人改錯那一份 —— 要就跑一次 `（打包器已經刪掉）` |
 
 要帶著走就自己複製一份，或用 `-o` 寫到別的地方：
 
 ```bash
-python tools/get_rules.py --all -o ~/rules-backup.json
+python tools/add_analysis_note.py rules --all -o ~/rules-backup.json
 ```

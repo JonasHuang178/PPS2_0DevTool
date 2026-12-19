@@ -114,17 +114,14 @@ PPS2_0DevTool/
 │   │                         呼叫管線上 —— 用之前先讀 tools/README.md
 │   ├── README.md             這一區的使用說明：頁面要長什麼樣、怎麼跑、出錯怎麼查
 │   │
-│   │                         add_analysis_note —— 依 Confluence 上的規則分析
-│   │                         一份 log，產出往 Jira 貼的那一段文字。四步：
-│   ├── run_all.py            驅動四步（讀 log → 收規則 → 分析 → 組文字）
-│   ├── get_rules.py          走頁面階層，把規則表格收成 02_rules.json
-│   ├── make_report.py        依規則分析一份 log（呼叫 AI），產出 03_report.json
-│   ├── make_note.py          把報告排成 04_note.txt，貼進 Jira 的就是它
-│   ├── show_log.py           切段檢視器，只印給人看、不參與分析
-│   ├── host_entry.py         轉接只跑 `python add_analysis_note.py` 的那個系統
-│   ├── build_bundle.py       把上面五支打包成單一檔 add_analysis_note.py
+│   ├── add_analysis_note.py  依 Confluence 上的規則分析一份 log，產出往 Jira
+│   │                         貼的那一段文字。四步（讀 log → 收規則 → 分析 →
+│   │                         組文字）都在這一個檔案裡，各有子指令可以單獨跑：
+│   │                           python tools/add_analysis_note.py mylog.log
+│   │                           python tools/add_analysis_note.py report --dry-run
 │   ├── test.log              範例 log，不給路徑時分析的就是它
-│   │                         （四個產物與單一檔都是產生物，不納入版控）
+│   │                         （01_log.json～04_note.txt 四個產物是產生物，
+│   │                          不納入版控；憑證放旁邊的 .conf，也不進版控）
 │   │
 │   └── make_app_icon.py      圖示資產產生腳本（與上面無關，只有換圖示時才跑）
 │

@@ -5,9 +5,9 @@
 每一個範例的「額外資訊表格」在這裡是一份資料（EXAMPLES），這一支把它組成
 Confluence 的 storage HTML，然後走真的那條路：
 
-    表格 → get_rules.parse_rules()（problems 必須是空的）
-         → make_report.rules_text_from_json() → _render_rows()（AI 的回覆手填）
-         → make_note.build_text() → 04_note.txt
+    表格 → parse_rules()（problems 必須是空的）
+         → rules_text_from_json() → _render_rows()（AI 的回覆手填）
+         → build_text() → 04_note.txt
 
 所以範例集裡的 04_note.txt 和真的跑一次長得一樣；規則的格式錯了（編號跳號、少了
 預設輸出、合併儲存格…）這一支會直接失敗，不會產出一份看起來對的文件。
@@ -25,9 +25,11 @@ import io, json, os, sys
 TOOLS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, TOOLS)
 
-import get_rules as collect
-import make_report as analyze
-import make_note as fmt
+# 三步以前是三支模組，現在是同一個檔案裡的三段。名字沒有撞，所以三個別名指到
+# 同一個模組就好 —— 下面哪個函式屬於哪一步，看別名就知道。
+import add_analysis_note as _tool
+
+collect = analyze = fmt = _tool
 
 EXTRACT_HEAD = [u"編號", u"項目名稱", u"怎麼找", u"要取什麼", u"多筆處理",
                 u"輸出條件", u"輸出"]
@@ -438,8 +440,8 @@ PREFACE = u'''# 額外資訊表格的範例集
 ④ 說明**。
 
 **③ 不是手寫的。** 每一個範例的 ② 都被組成 Confluence 的 storage，餵進
-`get_rules.py`（`problems` 必須是空的），收出來的 JSON 再交給
-`make_report.py` 組句子、`make_note.py` 排版 —— 和真的跑一次完全同一條
+第 2 步的 `parse_rules()`（`problems` 必須是空的），收出來的 JSON 再交給
+第 3 步組句子、第 4 步排版 —— 和真的跑一次完全同一條
 路。唯一手填的是 AI 那一步（哪幾條條件成立、取到什麼值），因為那一步要連線。
 
 每一頁的「測項說明」都用同一句，案例清單都只有一個 `CASE-003`，這樣 note 上的
