@@ -5,15 +5,15 @@
 那個系統的 fa_helper 不在這台機器上，但 host 模式只靠「fa_helper 匯入得到」
 判斷，所以放一份同名的假貨就能把整條路徑走完一次 —— 不必為了試一行改動上傳。
 
-用法：複製到一個空資料夾，**改名成 fa_helper.py**，旁邊放打包好的 add_note.py
+用法：複製到一個空資料夾，**改名成 fa_helper.py**，旁邊放打包好的 add_analysis_note.py
 和 script_utils，然後不給參數跑：
 
     mkdir /tmp/try && cd /tmp/try
-    cp .../tools/add_note.py .
+    cp .../tools/add_analysis_note.py .
     cp .../tools/samples/fa_helper_fake.py ./fa_helper.py
     cp .../tools/samples/sample_pass.log .
     ln -s .../scripts/script_utils .
-    python add_note.py            # 沒有參數，和那個系統一樣
+    python add_analysis_note.py            # 沒有參數，和那個系統一樣
 
 訊息會印成 `FA-LOG | …`、結果會印成 `FA-EMIT | …` 並寫進 emitted.txt，所以
 一眼看得出哪些走 log、哪一段走 emit。

@@ -1,13 +1,13 @@
-# add_note.py 的外部設定檔 —— 範本。
+# add_analysis_note.py 的外部設定檔 —— 範本。
 #
-# 用法：複製到 add_note.py 旁邊、改名成 add_note.conf、填上值，然後
+# 用法：複製到 add_analysis_note.py 旁邊、改名成 add_analysis_note.conf、填上值，然後
 #
-#     chmod 600 add_note.conf
+#     chmod 600 add_analysis_note.conf
 #
-# 為什麼要它：那個系統上的 add_note.py 多半是大家都讀得到的，而且上傳過去的
+# 為什麼要它：那個系統上的 add_analysis_note.py 多半是大家都讀得到的，而且上傳過去的
 # 那一份還躺在它的資料庫和備份裡 —— chmod 磁碟上那一份也管不到那一層。
 #
-# 優先序：這個檔案 → add_note.py 的設定區 → 內嵌來源的預設值。
+# 優先序：這個檔案 → add_analysis_note.py 的設定區 → 內嵌來源的預設值。
 # 所以設定區照樣可以填，這個檔案不在的時候就是它說了算。
 #
 # 格式：一行一個「名字 = 值」，# 開頭是註解，只切第一個 =。
@@ -30,7 +30,7 @@ CONFLUENCE_TOKEN = PUT_YOUR_CONFLUENCE_PAT_HERE
 
 # --- AI --------------------------------------------------------------------
 # AI_CONNECTION 是 provider:端點:shareCode，三段裡只有第三段是憑證。
-# 只填 shareCode 就好，provider 和端點留在 add_note.py 裡 —— 端點抄兩份，
+# 只填 shareCode 就好，provider 和端點留在 add_analysis_note.py 裡 —— 端點抄兩份，
 # 遲早有一份是舊的。
 AI_SHARE_CODE    = PUT_YOUR_SHARE_CODE_HERE
 

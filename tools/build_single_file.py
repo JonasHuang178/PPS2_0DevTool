@@ -3,15 +3,15 @@
 
     python tools/build_single_file.py
 
-產出 tools/add_note.py：一個檔案，把 log 丟給它就吐出要貼的那段文字。
+產出 tools/add_analysis_note.py：一個檔案，把 log 丟給它就吐出要貼的那段文字。
 
-    python add_note.py mylog.log
+    python add_analysis_note.py mylog.log
 
 **它要和 script_utils 一起才跑得動。** 共用模組層不打包進去 —— 那一層是給所有
 功能用的，在機器上裝一份就好，不該每個功能各帶一份複本：
 
-    add_note.py          ← 上傳這一個
-    script_utils/        ← 放在它旁邊（或填 add_note.py 最上面的 UTILS_PATH）
+    add_analysis_note.py          ← 上傳這一個
+    script_utils/        ← 放在它旁邊（或填 add_analysis_note.py 最上面的 UTILS_PATH）
 
 還要 `pip install requests`。沒裝不會在匯入階段爆，會跑到第 2 步問 AI 時才說。
 
@@ -57,7 +57,7 @@ import sys
 # ===========================================================================
 
 # 產出的檔名，寫在 tools/ 底下。
-OUT_NAME = "add_note.py"
+OUT_NAME = "add_analysis_note.py"
 
 # 要內嵌的來源，**順序就是相依順序**（被依賴的排前面）。
 #   (模組名, 路徑（相對於專案根）, 在不在 script_utils 這個套件底下)
@@ -215,7 +215,7 @@ import types
 # 這一個和下面那些不一樣：它不會被搬到某一支去，是這個檔案自己拿去掛 sys.path。
 UTILS_PATH = ""
 
-# 外部設定檔。留空＝這個檔案旁邊的 add_note.conf（沒有就不讀，不是錯誤）。
+# 外部設定檔。留空＝這個檔案旁邊的 add_analysis_note.conf（沒有就不讀，不是錯誤）。
 #
 # **憑證建議放這裡，不要填在下面。** 這個 .py 多半是大家都讀得到的（而且還躺在
 # 那個系統的資料庫和備份裡），設定檔則可以 chmod 600 只給跑它的那個帳號：
@@ -312,7 +312,7 @@ def _package_attr(name):
 
 
 # 外部設定檔沒填 CONFIG_PATH 時的檔名，找這個檔案旁邊。
-_CONFIG_NAME = "add_note.conf"
+_CONFIG_NAME = "add_analysis_note.conf"
 
 # AI_CONNECTION 是 provider:端點:shareCode，三段裡只有第三段是憑證。設定檔可以
 # 只給這一段，省得把端點也抄一份過去（抄兩份遲早有一份是舊的）。

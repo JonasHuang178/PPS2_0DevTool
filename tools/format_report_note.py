@@ -3,7 +3,7 @@
 
 輸入是 analyze_log.py 以 -o 寫出來的那個檔案，輸出是純文字，版面如下：
 
-    [Append Note]
+    [Append Analysis Note]
     *測項說明*
     * 本測項是一個測試 device 是否正常運作的基本功能測試。
 
@@ -59,10 +59,10 @@ from script_utils import logger            # noqa: E402  （掛好路徑才 impo
 # ===========================================================================
 
 # 最上面那一行。預設是給人往別的地方貼的標記，想改成別的字就改這裡。
-OPENING = "[Append Note]"
+OPENING = "[Append Analysis Note]"
 
 # 開頭可以用 {log_name}（log 的檔名，不含路徑）。OPENING 現在沒有用到它，
-# 但留著 —— 哪天想寫成 "[Append Note] {log_name}" 直接加就行。
+# 但留著 —— 哪天想寫成 "[Append Analysis Note] {log_name}" 直接加就行。
 # JSON 裡沒有 log 這個鍵時 {log_name} 用這個字。
 UNKNOWN_LOG_NAME = "log"
 

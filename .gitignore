@@ -55,13 +55,13 @@ tools/log.json
 
 # --- build_single_file.py 打包出來的單一檔（產生物）---
 # 內容就是 tools/ 底下那四支來源，手改會在下一次打包被蓋掉。要用就重新打包。
-tools/add_note.py
+tools/add_analysis_note.py
 
 # --- 憑證（絕對不要進版控）---
-# add_note.py 旁邊的外部設定檔：Confluence PAT、AI 的 shareCode 與 key。
+# add_analysis_note.py 旁邊的外部設定檔：Confluence PAT、AI 的 shareCode 與 key。
 # 檔名寫死在打包器的 _CONFIG_NAME；CONFIG_PATH 指到別處的那一份也別放進來。
 #
 # 不寫成 *.conf —— 那會連「本來就該進版控的設定檔」一起悄悄藏掉，而症狀是
-# 「我明明 add 了」。範本 add_note.conf.example 是刻意**要**追蹤的。
-add_note.conf
+# 「我明明 add 了」。範本 add_analysis_note.conf.example 是刻意**要**追蹤的。
+add_analysis_note.conf
 tools/*.conf

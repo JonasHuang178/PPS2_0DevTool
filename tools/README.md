@@ -20,8 +20,8 @@
 | [`analyze_log.py`](analyze_log.py) | 兩份 JSON 合起來分析（呼叫 AI） | `log.json` + `rules.json` → `report.json` |
 | [`format_report_note.py`](format_report_note.py) | 把報告排成一段可以往別處貼的文字 | `report.json` → 純文字 |
 | [`run_all.py`](run_all.py) | 一個 log，四步跑完（讀 log → 收規則 → 分析 → 組文字） | log → `log.json` + `rules.json` + `report.json` + `note.txt` |
-| [`fa_entry.py`](fa_entry.py) | 轉接只跑 `python add_note.py` 的那個系統（見下） | `fa_helper` → 轉接 |
-| [`build_single_file.py`](build_single_file.py) | 把 `tools/` 那五支打包成**一個** .py | 五支來源 → `add_note.py` |
+| [`fa_entry.py`](fa_entry.py) | 轉接只跑 `python add_analysis_note.py` 的那個系統（見下） | `fa_helper` → 轉接 |
+| [`build_single_file.py`](build_single_file.py) | 把 `tools/` 那五支打包成**一個** .py | 五支來源 → `add_analysis_note.py` |
 
 ```
       mylog.log                 Confluence
@@ -260,14 +260,14 @@ python tools/build_single_file.py
   run_all                          500 行  tools/run_all.py
   fa_entry                         674 行  tools/fa_entry.py
 
-寫出 : /…/tools/add_note.py
+寫出 : /…/tools/add_analysis_note.py
 共   : 7308 行、235715 字元（5 支來源 6937 行）
 ```
 
-`add_note.py` 就是要上傳的那一個檔案。命令列和 `run_all.py` 一模一樣：
+`add_analysis_note.py` 就是要上傳的那一個檔案。命令列和 `run_all.py` 一模一樣：
 
 ```bash
-python add_note.py mylog.log
+python add_analysis_note.py mylog.log
 ```
 
 #### 共用模組層不打包進去
@@ -277,11 +277,11 @@ python add_note.py mylog.log
 上傳的那一台要長這樣：
 
 ```
-add_note.py          ← 上傳這一個
+add_analysis_note.py          ← 上傳這一個
 script_utils/        ← 放在它旁邊
 ```
 
-放別的地方也行，填 `add_note.py` 最上面那個設定：
+放別的地方也行，填 `add_analysis_note.py` 最上面那個設定：
 
 ```python
 # script_utils 這個資料夾的**上一層**。留空＝它就在這個檔案旁邊。
@@ -291,7 +291,7 @@ UTILS_PATH = ""
 **為什麼要這個設定，不靠「放旁邊」就好**：當腳本跑的時候 Python 會把這個檔案
 的目錄放進 `sys.path`，所以放旁邊湊巧會動；但那個系統如果是把這個檔案
 **import** 進去而不是當腳本跑，就沒有那一條，`from script_utils import …` 直接
-`ModuleNotFoundError`。`add_note.py` 自己算出該掛哪個目錄，兩種叫法都過。
+`ModuleNotFoundError`。`add_analysis_note.py` 自己算出該掛哪個目錄，兩種叫法都過。
 
 找不到的時候不會丟 traceback，會說它該在哪：
 
@@ -320,7 +320,7 @@ sys.modules["format_report_note"]
 
 所以每一支在單一檔裡看到的命名空間，和它單獨被 import 時**一模一樣**：來源
 不必改一個字，撞名也不可能發生。`from script_utils import …` 不被攔，直接走到
-機器上裝好的那一份。traceback 也還指得準（`<analyze_log 內嵌於 add_note.py>`
+機器上裝好的那一份。traceback 也還指得準（`<analyze_log 內嵌於 add_analysis_note.py>`
 第幾行），不是全部指到同一行。
 
 三步的流程**沒有第二份**。單一檔把 `run_all.py` 也包進去，只把它那一行
@@ -335,8 +335,8 @@ sys.modules["format_report_note"]
 | 那兩個路徑設定 | 最上面直接寫著**現在的值**（`PATH_LEVEL_1 = "validation"`），不是空字串 —— 那是常要改的東西，寫空的話得翻到五千行下面才知道預設是什麼。值是打包時從來源讀的，不會有第二份會過期的複本 |
 | 其餘幾十個設定 | 在內嵌的原始碼裡，各支的設定區照原樣存在。要改那些就改來源再重新打包 |
 | 產出位置 | 預設和單一檔同一個資料夾（`rules.json`、`report.json`、`note.txt`）。唯讀的話用 `--out-dir` |
-| 憑證放哪 | 建議放旁邊的 `add_note.conf`，不要填在設定區（見下面那一小節）。設定檔有就吃設定檔，沒有才吃設定區 |
-| 旁邊要有什麼 | `script_utils/`（或填 `UTILS_PATH`）；憑證走設定檔的話還有 `add_note.conf` |
+| 憑證放哪 | 建議放旁邊的 `add_analysis_note.conf`，不要填在設定區（見下面那一小節）。設定檔有就吃設定檔，沒有才吃設定區 |
+| 旁邊要有什麼 | `script_utils/`（或填 `UTILS_PATH`）；憑證走設定檔的話還有 `add_analysis_note.conf` |
 | 還要裝什麼 | 只有 `requests`（第 2 節） |
 
 > **單一檔是產生物，不要手改。** 檔頭也寫著同一句。要改行為就改 `tools/` 底下
@@ -371,12 +371,12 @@ python tools/analyze_log.py --paths "v1.0, ssd, feat, p1" --log-json log.json -o
 | [`test.log`](test.log) | 範例 log，不給 log 來源時分析的就是它。**它沒有階段邊界**，所以現在直接跑它會被擋下（見 4.6） |
 | [`samples/`](samples) | 六份真實版面的 log，用來驗切段：`sample_pass`、`sample_fail`（main 判定 FAIL）、`sample_pre_fail`（pre 就 FAIL，整段沒有 main）、`sample_post_fail`（main PASS，post 的 Create Server Result FAIL）、`sample_partial`（段落之間有一行誰都不屬於）、`sample_truncated`（檔案斷在 main） |
 | [`samples/example_page.md`](samples/example_page.md) | **「額外資訊表格怎麼填」的範例集** —— 14 個例子，每個都有：log 的內容、表格長什麼樣、預期的 note.txt、以及為什麼要那樣寫。想知道某種需求怎麼表達就翻這一份 |
-| [`samples/add_note.conf.example`](samples/add_note.conf.example) | **外部設定檔的範本** —— 複製到 `add_note.py` 旁邊、改名成 `add_note.conf`、填值、`chmod 600`。憑證就不必填進那個大家都讀得到的 .py 裡（見「憑證不要填在單一檔裡」）|
+| [`samples/add_analysis_note.conf.example`](samples/add_analysis_note.conf.example) | **外部設定檔的範本** —— 複製到 `add_analysis_note.py` 旁邊、改名成 `add_analysis_note.conf`、填值、`chmod 600`。憑證就不必填進那個大家都讀得到的 .py 裡（見「憑證不要填在單一檔裡」）|
 | [`samples/make_example_page.py`](samples/make_example_page.py) | 上面那份的產生器。範例集**不是手寫的**，是真的跑一次這條工具鏈產出來的（`parse_rules()` → `_render_rows()` → `build_text()`），所以和實際輸出一定一致。改範例改這一支，然後 `python tools/samples/make_example_page.py` |
 
 ### 搬到別的系統上跑：`fa_entry`
 
-有一種環境只會跑 `python add_note.py`，**一個參數都不給**，而且
+有一種環境只會跑 `python add_analysis_note.py`，**一個參數都不給**，而且
 
 | 那邊 | 這邊原本 |
 |---|---|
@@ -389,7 +389,7 @@ python tools/analyze_log.py --paths "v1.0, ssd, feat, p1" --log-json log.json -o
 
 ```
 匯入得到  → host 模式：不看 argv，照上面那三條轉接
-匯入不到  → 本機：照原本的命令列流程（python add_note.py mylog.log …）
+匯入不到  → 本機：照原本的命令列流程（python add_analysis_note.py mylog.log …）
 ```
 
 同一個檔案兩種環境，所以前面三步在本機就能測，不必為了試一行改動上傳一次。
@@ -421,7 +421,7 @@ python tools/analyze_log.py --paths "v1.0, ssd, feat, p1" --log-json log.json -o
 ```
 分析失敗（回傳 1）
 拿不到頁面內容（CONFLUENCE_ERROR）：缺少 requests 套件…
-那一步沒有判失敗，但是 規則 JSON 沒有出現在 /tmp/add_note-xxxx/rules.json …
+那一步沒有判失敗，但是 規則 JSON 沒有出現在 /tmp/add_analysis_note-xxxx/rules.json …
 ```
 
 那個系統上看到結果的人多半看不到 log，而「收不到規則」和「AI 逾時」要做的事
@@ -438,11 +438,11 @@ python tools/analyze_log.py --paths "v1.0, ssd, feat, p1" --log-json log.json -o
 
 ```bash
 mkdir /tmp/try && cd /tmp/try
-cp …/tools/add_note.py .
+cp …/tools/add_analysis_note.py .
 cp …/tools/samples/fa_helper_fake.py ./fa_helper.py
 cp …/tools/samples/sample_pass.log .
 ln -s …/scripts/script_utils .
-python add_note.py                 # 沒有參數，和那個系統一樣
+python add_analysis_note.py                 # 沒有參數，和那個系統一樣
 ```
 
 訊息會印成 `FA-LOG | …`、結果印成 `FA-EMIT | …` 並寫進 `emitted.txt`。
@@ -454,14 +454,14 @@ python add_note.py                 # 沒有參數，和那個系統一樣
 `HOST_LOG_DIR`、`HOST_FILE_VERBOSE`；`HOST_MODULE`、`CLEAN_UP`、
 `FAIL_TEXT`、`LEVEL_MARKS` 在 `fa_entry.py` 的對接區。
 
-### 憑證不要填在單一檔裡：旁邊的 `add_note.conf`
+### 憑證不要填在單一檔裡：旁邊的 `add_analysis_note.conf`
 
-那個系統上的 `add_note.py` 多半是大家都讀得到的，而且上傳過去的那一份還躺在它的
+那個系統上的 `add_analysis_note.py` 多半是大家都讀得到的，而且上傳過去的那一份還躺在它的
 資料庫和備份裡 —— `chmod` 磁碟上那一份也管不到那一層。所以把值**移出檔案**：
 
 ```
-add_note.py        ← 大家讀得到，裡面沒有值
-add_note.conf      ← chmod 600，只有跑它的那個帳號讀得到
+add_analysis_note.py        ← 大家讀得到，裡面沒有值
+add_analysis_note.conf      ← chmod 600，只有跑它的那個帳號讀得到
 script_utils/
 ```
 
@@ -475,7 +475,7 @@ AI_API_KEY       = 你的 key
 ```
 
 ```bash
-chmod 600 add_note.conf
+chmod 600 add_analysis_note.conf
 ```
 
 **優先序：設定檔 → 單一檔的設定區 → 內嵌來源的預設值。** 所以設定區照樣可以填，
@@ -483,7 +483,7 @@ chmod 600 add_note.conf
 
 | | |
 |---|---|
-| 檔名／位置 | 單一檔旁邊的 `add_note.conf`。要放別處就填最上面的 `CONFIG_PATH` |
+| 檔名／位置 | 單一檔旁邊的 `add_analysis_note.conf`。要放別處就填最上面的 `CONFIG_PATH` |
 | 認得的名字 | 設定區裡的**任何一個**（表格那一列列的那些），外加 `AI_SHARE_CODE` |
 | `AI_SHARE_CODE` | 只換 `AI_CONNECTION` 的第三段，provider 和端點原封不動 —— 三段裡只有它是憑證，不必把端點也抄一份過去（抄兩份遲早有一份是舊的）|
 | 格式 | 一行一個 `名字 = 值`，只切第一個 `=`。值裡有 `=`、`:`、`%`、空白都沒關係；成對的引號會去掉 |
@@ -512,7 +512,7 @@ Confluence／AI 那一段搬到另一台機器的服務去，那是另一個題�
 混在一起**。所以 host 模式自己也留一份。填一個 `HOST_LOG_DIR` 就會長成這樣：
 
 ```
-/var/log/add_note/
+/var/log/add_analysis_note/
 └── 20261219/                      ← 第一層：日期
     ├── runs.jsonl                 ← 這一天每一次執行各一行
     ├── 104233-FA-1234/            ← 第二層：時間-單號
@@ -536,16 +536,16 @@ Confluence／AI 那一段搬到另一台機器的服務去，那是另一個題�
 
 | 要查什麼 | 怎麼查 |
 |---|---|
-| 剛才那一次 | `ls -t /var/log/add_note/*/ \| head` —— 時間在名字前面，最新的排最前 |
-| 某一個單號 | `ls -d /var/log/add_note/*/*FA-1234*` —— 跨幾天跑過都列得出來 |
-| 今天哪幾次失敗 | `grep '"code": 1' /var/log/add_note/20261219/runs.jsonl` |
-| 哪些是 AI 逾時 | `cat /var/log/add_note/*/runs.jsonl \| grep AI-FAILED` |
+| 剛才那一次 | `ls -t /var/log/add_analysis_note/*/ \| head` —— 時間在名字前面，最新的排最前 |
+| 某一個單號 | `ls -d /var/log/add_analysis_note/*/*FA-1234*` —— 跨幾天跑過都列得出來 |
+| 今天哪幾次失敗 | `grep '"code": 1' /var/log/add_analysis_note/20261219/runs.jsonl` |
+| 哪些是 AI 逾時 | `cat /var/log/add_analysis_note/*/runs.jsonl \| grep AI-FAILED` |
 
 `runs.jsonl` 一行是一個 JSON 物件（JSON Lines），附加寫入所以兩次執行同時結束
 也不會切掉對方：
 
 ```json
-{"run": "20261219-104233-FA-1234", "start": "2026-12-19T10:42:33", "secs": 12.4, "issue": "FA-1234", "log": "/data/logs/E21T_run.log", "code": 0, "dir": "/var/log/add_note/20261219/104233-FA-1234", "section": "main", "test_result": "FAIL", "case_id": "CASE-003", "extracts": 3}
+{"run": "20261219-104233-FA-1234", "start": "2026-12-19T10:42:33", "secs": 12.4, "issue": "FA-1234", "log": "/data/logs/E21T_run.log", "code": 0, "dir": "/var/log/add_analysis_note/20261219/104233-FA-1234", "section": "main", "test_result": "FAIL", "case_id": "CASE-003", "extracts": 3}
 ```
 
 `section` 之後那幾個欄位是從 `report.json` 挖的，分析那一步就失敗的話就沒有 ——
@@ -582,7 +582,7 @@ Confluence／AI 那一段搬到另一台機器的服務去，那是另一個題�
   整天只要刪一個資料夾：
 
   ```bash
-  find /var/log/add_note -maxdepth 1 -type d -name '2*' -mtime +30 -exec rm -rf {} +
+  find /var/log/add_analysis_note -maxdepth 1 -type d -name '2*' -mtime +30 -exec rm -rf {} +
   ```
 * **命令列模式完全不受影響**：`fa_helper` 匯入不到時這一整套都不會啟動，訊息照舊
   走 stderr，不會多出 `run.log` 或 `runs.jsonl`。
@@ -1202,7 +1202,7 @@ python tools/collect_rules_from_confluence.py "v1.0, ssd, feat, p1"
 
 ## 4. 填設定、開始跑
 
-> 打包成單一檔上傳到那個系統時，下面這四個值**建議改放旁邊的 `add_note.conf`**，
+> 打包成單一檔上傳到那個系統時，下面這四個值**建議改放旁邊的 `add_analysis_note.conf`**，
 > 不要填在檔案裡（見第 1 節「憑證不要填在單一檔裡」）。在 `tools/` 底下直接跑
 > 這幾支的時候照下面填就好。
 
@@ -1403,7 +1403,7 @@ python tools/format_report_note.py report.json -o note.txt
 ```
 
 ```
-[Append Note]
+[Append Analysis Note]
 *測項說明*
 * 本測項是一個測試 device 是否正常運作的基本功能測試。
 
@@ -1425,7 +1425,7 @@ python tools/format_report_note.py report.json -o note.txt
 
 | 要改的 | 樣板 |
 |---|---|
-| 最上面那一行 | `OPENING = "[Append Note]"` |
+| 最上面那一行 | `OPENING = "[Append Analysis Note]"` |
 | 整次測試的判定 | `RESULT_SENTENCE = ""` —— **預設不印**。要讓 log 自己講的那個判定（post 結果區塊的 `[Test Pass ]`／`[Test Fail ]`）也進到票裡就填，例如 `"*測試結果* {verdict}（執行 {duration}）"`；log 裡沒有結果區塊時那一行**整個不出現** |
 | 三個小標（由上而下） | `NOTE_LEAD = "*測項說明*"`、`VERDICT_LEAD = "*額外分析*"`、`EXTRACT_LEAD = "*額外資訊*"` |
 | 說明的內文 | `NOTE_SENTENCE = "* {note}"`（原文照用，行首帶項目符號） |
@@ -1738,7 +1738,7 @@ prompt   : 4681 字元（送進去的是 main 段的第 20 - 25 行）     ← �
 你是一個 log 分析助手。請對下面這份 log 做兩件事：…
 ```
 
-`run_all.py` / `add_note.py` 的 `-v` 會往下傳，所以整條流程跑一次也看得到。
+`run_all.py` / `add_analysis_note.py` 的 `-v` 會往下傳，所以整條流程跑一次也看得到。
 
 **重問那一次送出去的不是這一份。** 回覆的形狀不對時會重問（`AI_REASK`，預設 1
 次），那一次送的是這一份**再加上** `ai_utils.REASK_HINT`：
@@ -1809,7 +1809,7 @@ log 分析結果（sample_fail.log）
      判定依據：
 ```
 
-`format_report_note.py` 出來的 Append Note 也看得到（它預設只印根本原因與處理
+`format_report_note.py` 出來的 Append Analysis Note 也看得到（它預設只印根本原因與處理
 方式，所以「是什麼事」寫在根本原因那一欄）：
 
 ```
@@ -1915,7 +1915,7 @@ prompt 換成只做「第二件事」的那一份（`PROMPT_TEMPLATE_CASES_ONLY`
 報告和 `note.txt` 照出，判定那一筆由程式填 `AI_FAILED_CASE`：
 
 ```
-[Append Note]
+[Append Analysis Note]
 *測項說明*
 * 本測項測 device 是否正常運作。
 
@@ -2314,7 +2314,7 @@ Confluence。所以讀不到規則 JSON（不存在、壞掉、裡面一條規�
 |---|---|
 | `tools/rules.json` | 內容是公司內部的測試規則 |
 | `tools/report.json`、`tools/note.txt`、`tools/log.json` | 某一份 log 的分析結果，一次一次換 |
-| `tools/add_note.py` | 打包出來的單一檔。同一份程式碼有兩份在版控裡，遲早會有人改錯那一份 —— 要就跑一次 `python tools/build_single_file.py` |
+| `tools/add_analysis_note.py` | 打包出來的單一檔。同一份程式碼有兩份在版控裡，遲早會有人改錯那一份 —— 要就跑一次 `python tools/build_single_file.py` |
 
 要帶著走就自己複製一份，或用 `-o` 寫到別的地方：
 

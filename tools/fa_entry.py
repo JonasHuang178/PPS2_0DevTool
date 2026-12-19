@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """那個系統上的入口：沒有命令列、logger 失效、結果走 fa.emit()。
 
-它只會跑 `python add_note.py`，一個參數都不給。所以要分析哪一份 log 不能從
+它只會跑 `python add_analysis_note.py`，一個參數都不給。所以要分析哪一份 log 不能從
 argv 來，得問它；訊息不能走 stderr（logger 在那邊失效），得交給它的
 fa.log()；結果不能走 stdout，得交給它的 fa.emit()。
 
@@ -13,7 +13,7 @@ fa.log()；結果不能走 stdout，得交給它的 fa.emit()。
     3. 組出 run_all 要的 sys.argv（log 路徑 + --out-dir）
     4. 跑完把 note.txt 讀起來交給 fa.emit()
 
-本機跑（`python add_note.py mylog.log`）匯入不到 fa_helper，這一支就什麼都
+本機跑（`python add_analysis_note.py mylog.log`）匯入不到 fa_helper，這一支就什麼都
 不做，照原本的命令列流程走 —— 同一個檔案兩種環境，不必各維護一份，也不必在
 那個系統上才能測前面三步。
 
@@ -76,7 +76,7 @@ HOST_VERBOSE = False
 #
 # 版面是三層 —— <HOST_LOG_DIR>/<日期>/<時間>-<單號>/
 #
-#     /var/log/add_note/20261219/104233-FA-1234/run.log
+#     /var/log/add_analysis_note/20261219/104233-FA-1234/run.log
 #                                              /log.json
 #                                              /rules.json
 #                                              /report.json
@@ -107,7 +107,7 @@ HOST_FILE_VERBOSE = True
 # 一行是一個 JSON 物件，所以查「昨天哪幾次失敗」「哪些是 AI 逾時」都是一道
 # grep 或 jq。跨天就 cat 起來：
 #
-#     cat /var/log/add_note/*/runs.jsonl | grep '"code": 1'
+#     cat /var/log/add_analysis_note/*/runs.jsonl | grep '"code": 1'
 RUNS_INDEX_NAME = "runs.jsonl"
 
 # run id 與資料夾名怎麼組。{date}／{time}／{issue} 會被換掉。
@@ -412,7 +412,7 @@ def _out_dir(leaf):
 
     if not base:
         try:
-            return tempfile.mkdtemp(prefix="add_note-%s-" % leaf), True, leaf
+            return tempfile.mkdtemp(prefix="add_analysis_note-%s-" % leaf), True, leaf
         except OSError as exc:
             _say("error", "開不出臨時資料夾：%s",
                  (getattr(exc, "strerror", exc),))
@@ -529,7 +529,7 @@ def run(run_all):
     # 那四支都是 argparse + `return 整數`，所以把 argv 擺好再叫 main() 和跑
     # 一次命令列等價。
     old_argv, old_stdout = sys.argv, sys.stdout
-    sys.argv = ["add_note.py"] + argv
+    sys.argv = ["add_analysis_note.py"] + argv
     sys.stdout = _ToLog()
     try:
         code = run_all.main()

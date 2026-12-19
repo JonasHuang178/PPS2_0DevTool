@@ -52,7 +52,7 @@
 **log 裡有那一行**
 
 ```
-[Append Note]
+[Append Analysis Note]
 *測項說明*
 * 本測項測 device 是否正常運作：寫入 pattern 0x55AA 之後讀回比對。
 
@@ -67,7 +67,7 @@
 **整份 log 都沒有那一行**
 
 ```
-[Append Note]
+[Append Analysis Note]
 *測項說明*
 * 本測項測 device 是否正常運作：寫入 pattern 0x55AA 之後讀回比對。
 
@@ -104,7 +104,7 @@
 ### ③ 預期的 note.txt
 
 ```
-[Append Note]
+[Append Analysis Note]
 *測項說明*
 * 本測項測 device 是否正常運作：寫入 pattern 0x55AA 之後讀回比對。
 
@@ -144,7 +144,7 @@
 **兩個 ERR**
 
 ```
-[Append Note]
+[Append Analysis Note]
 *測項說明*
 * 本測項測 device 是否正常運作：寫入 pattern 0x55AA 之後讀回比對。
 
@@ -160,7 +160,7 @@
 **一個 ERR 都沒有**
 
 ```
-[Append Note]
+[Append Analysis Note]
 *測項說明*
 * 本測項測 device 是否正常運作：寫入 pattern 0x55AA 之後讀回比對。
 
@@ -200,7 +200,7 @@ Version         : EDFM10.3
 ### ③ 預期的 note.txt
 
 ```
-[Append Note]
+[Append Analysis Note]
 *測項說明*
 * 本測項測 device 是否正常運作：寫入 pattern 0x55AA 之後讀回比對。
 
@@ -239,7 +239,7 @@ Version         : EDFM10.3
 **feature 分支、而且是 dirty build**
 
 ```
-[Append Note]
+[Append Analysis Note]
 *測項說明*
 * 本測項測 device 是否正常運作：寫入 pattern 0x55AA 之後讀回比對。
 
@@ -255,7 +255,7 @@ Version         : EDFM10.3
 **master、乾淨的 build**
 
 ```
-[Append Note]
+[Append Analysis Note]
 *測項說明*
 * 本測項測 device 是否正常運作：寫入 pattern 0x55AA 之後讀回比對。
 
@@ -296,7 +296,7 @@ Version         : EDFM10.3
 **兩行都找到**
 
 ```
-[Append Note]
+[Append Analysis Note]
 *測項說明*
 * 本測項測 device 是否正常運作：寫入 pattern 0x55AA 之後讀回比對。
 
@@ -311,7 +311,7 @@ Version         : EDFM10.3
 **第一行不在**
 
 ```
-[Append Note]
+[Append Analysis Note]
 *測項說明*
 * 本測項測 device 是否正常運作：寫入 pattern 0x55AA 之後讀回比對。
 
@@ -352,7 +352,7 @@ Dump register
 ### ③ 預期的 note.txt
 
 ```
-[Append Note]
+[Append Analysis Note]
 *測項說明*
 * 本測項測 device 是否正常運作：寫入 pattern 0x55AA 之後讀回比對。
 
@@ -397,7 +397,7 @@ Dump register
 ### ③ 預期的 note.txt
 
 ```
-[Append Note]
+[Append Analysis Note]
 *測項說明*
 * 本測項測 device 是否正常運作：寫入 pattern 0x55AA 之後讀回比對。
 
@@ -438,7 +438,7 @@ Dump register
 ### ③ 預期的 note.txt
 
 ```
-[Append Note]
+[Append Analysis Note]
 *測項說明*
 * 本測項測 device 是否正常運作：寫入 pattern 0x55AA 之後讀回比對。
 
@@ -474,7 +474,7 @@ Dump register
 ### ③ 預期的 note.txt
 
 ```
-[Append Note]
+[Append Analysis Note]
 *測項說明*
 * 本測項測 device 是否正常運作：寫入 pattern 0x55AA 之後讀回比對。
 
@@ -513,7 +513,7 @@ Dump register
 **那一行在（代表沒設定）**
 
 ```
-[Append Note]
+[Append Analysis Note]
 *測項說明*
 * 本測項測 device 是否正常運作：寫入 pattern 0x55AA 之後讀回比對。
 
@@ -528,7 +528,7 @@ Dump register
 **那一行不在（代表有設定）**
 
 ```
-[Append Note]
+[Append Analysis Note]
 *測項說明*
 * 本測項測 device 是否正常運作：寫入 pattern 0x55AA 之後讀回比對。
 
@@ -569,7 +569,7 @@ Total Elapsed   : 00:12:31:004000
 **跑了 12 分鐘**
 
 ```
-[Append Note]
+[Append Analysis Note]
 *測項說明*
 * 本測項測 device 是否正常運作：寫入 pattern 0x55AA 之後讀回比對。
 
@@ -584,7 +584,7 @@ Total Elapsed   : 00:12:31:004000
 **正常時間**
 
 ```
-[Append Note]
+[Append Analysis Note]
 *測項說明*
 * 本測項測 device 是否正常運作：寫入 pattern 0x55AA 之後讀回比對。
 
@@ -624,7 +624,7 @@ Total Elapsed   : 00:12:31:004000
 **停在 1/4**
 
 ```
-[Append Note]
+[Append Analysis Note]
 *測項說明*
 * 本測項測 device 是否正常運作：寫入 pattern 0x55AA 之後讀回比對。
 
@@ -639,7 +639,7 @@ Total Elapsed   : 00:12:31:004000
 **跑到 4/4**
 
 ```
-[Append Note]
+[Append Analysis Note]
 *測項說明*
 * 本測項測 device 是否正常運作：寫入 pattern 0x55AA 之後讀回比對。
 
@@ -685,7 +685,7 @@ Total Elapsed   : 00:12:31:004000
 ### ③ 預期的 note.txt
 
 ```
-[Append Note]
+[Append Analysis Note]
 *測項說明*
 * 本測項測 device 是否正常運作：寫入 pattern 0x55AA 之後讀回比對。
 
