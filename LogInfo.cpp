@@ -5,6 +5,9 @@
 #include "pps2_0devtool.h"
 
 #include <QBrush>
+#include <QElapsedTimer>
+#include <QInputDialog>
+#include <QMenu>
 #include <QColor>
 #include <QDateTime>
 #include <QDir>
@@ -22,6 +25,23 @@ namespace {
 
 // 清單項目上存放絕對路徑的角色。顯示的是檔名，要開檔時用的是這個。
 const int kPathRole = Qt::UserRole + 1;
+
+// 右鍵選單用得到的幾支腳本與資料夾。相對於執行檔目錄，和別處同一個基準
+// （見 PythonRunner::resolveScriptPath）。
+const char *kExportJiraScript =
+        "scripts/log_info/export_jira_report/log_info_export_jira_report.py";
+const char *kUpdateJiraScript =
+        "scripts/log_info/export_jira_report/log_info_update_jira.py";
+const char *kRunLogScript = "scripts/log_info/log_info_run_log_script.py";
+const char *kLogScriptRoot = "scripts/log_info/log_script";
+
+// 右鍵的 Update Jira 用哪一個報告樣式。固定 Normal —— 右鍵選單沒有地方可以
+// 讓人挑樣式，而「一份 log 要長什麼樣」和整批匯出時該是同一種。
+const char *kContextFunction =
+        "scripts/log_info/export_jira_report/function/Normal";
+
+// 一個 Log Script 資料夾必須有的那一支。
+const char *kLogScriptEntry = "log_script.py";
 
 // 入口腳本依功能分組收在 scripts/<功能>/ 之下。
 const char *kListSourceScript = "scripts/log_info/log_info_list_source.py";
@@ -66,6 +86,12 @@ void LogInfo::attachWidgets(const LogInfoWidgets &widgets)
         m_widgets.sourceView->setEditTriggers(QAbstractItemView::NoEditTriggers);
         m_widgets.sourceView->setSelectionMode(
                     QAbstractItemView::SingleSelection);
+
+        // 右鍵選單。作用在**點到的那一筆**，不是選取的那一筆 —— 使用者點
+        // 右鍵的時候眼睛盯著的是游標底下那一行。
+        m_widgets.sourceView->setContextMenuPolicy(Qt::CustomContextMenu);
+        connect(m_widgets.sourceView, SIGNAL(customContextMenuRequested(QPoint)),
+                this, SLOT(onSourceContextMenu(QPoint)));
 
         // 選到哪一筆就解析哪一筆 —— 這個功能沒有「執行」鈕，清單的選取
         // 本身就是操作。用 currentChanged 而不是 clicked：鍵盤上下鍵移動
@@ -326,6 +352,207 @@ void LogInfo::openReportDialog(const ReportDialog::Kind &kind)
 {
     ReportDialog dialog(m_shell, kind, logPaths(), m_shell);
     dialog.exec();
+}
+
+// ---------------------------------------------------------------------------
+// 右鍵選單
+// ---------------------------------------------------------------------------
+
+void LogInfo::onSourceContextMenu(const QPoint &pos)
+{
+    if (!m_widgets.sourceView)
+        return;
+
+    const QModelIndex index = m_widgets.sourceView->indexAt(pos);
+    if (!index.isValid())
+        return;         // 點在空白處：不出選單，沒有對象可以作用
+
+    const QString logPath = index.data(kPathRole).toString();
+    const QString reason  = jiraUnavailableReason();
+
+    QMenu menu(m_widgets.sourceView);
+
+    // 位置已經定下來、功能還沒做的動作。停用但看得見 —— 使用者因此知道
+    // 這件事工具打算支援，而不是去別的地方找。
+    QAction *const create = menu.addAction(QString("Create Jira"));
+    create->setEnabled(false);
+    create->setToolTip(QString("尚未實作"));
+
+    QAction *const update = menu.addAction(QString("Update Jira"));
+    update->setEnabled(reason.isEmpty());
+    if (!reason.isEmpty())
+        update->setToolTip(reason);
+    connect(update, &QAction::triggered, this, [this, logPath]() {
+        updateJiraWithLog(logPath);
+    });
+
+    // 第三項是子選單：一個資料夾一個腳本，和報告樣式同一種機制。
+    QMenu *const scripts = menu.addMenu(QString("Execute Log Script"));
+    const QList<QPair<QString, QString> > found = logScripts();
+    if (found.isEmpty()) {
+        QAction *const none = scripts->addAction(QString("（沒有可用的腳本）"));
+        none->setEnabled(false);
+        none->setToolTip(PythonRunner::resolveScriptPath(
+                             QString(kLogScriptRoot)));
+    }
+    for (int i = 0; i < found.size(); ++i) {
+        const QString name = found.at(i).first;
+        const QString dir  = found.at(i).second;
+        QAction *const action = scripts->addAction(name);
+        action->setToolTip(dir);
+        connect(action, &QAction::triggered, this, [this, logPath, dir]() {
+            runLogScript(logPath, dir);
+        });
+    }
+
+    // 停用的項目預設不會顯示 tooltip，而那幾個 tooltip 正是「為什麼不能按」
+    // 的唯一說明。
+    menu.setToolTipsVisible(true);
+    menu.exec(m_widgets.sourceView->viewport()->mapToGlobal(pos));
+}
+
+QString LogInfo::jiraUnavailableReason() const
+{
+    const QJsonObject config = m_shell->getFunctionConfig(functionName());
+
+    if (config.value(QString("Jira_Server_URL")).toString().trimmed().isEmpty())
+        return QString("設定檔未設定 Service / Jira_Server_URL");
+    if (config.value(QString("Jira_Access_Token")).toString().trimmed().isEmpty())
+        return QString("設定檔未設定 Service / Jira_Access_Token");
+    return QString();
+}
+
+QList<QPair<QString, QString> > LogInfo::logScripts()
+{
+    QList<QPair<QString, QString> > found;
+
+    QDir dir(PythonRunner::resolveScriptPath(QString(kLogScriptRoot)));
+    if (!dir.exists())
+        return found;
+
+    // 名稱排序，與清單一致。目錄列舉的順序是檔案系統給的，在不同機器上不一樣。
+    const QStringList names =
+            dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+
+    for (int i = 0; i < names.size(); ++i) {
+        const QString name = names.at(i);
+        if (name.startsWith(QChar('_')))
+            continue;       // 底線開頭的是範本，不是給人選的
+
+        const QString path = dir.absoluteFilePath(name);
+        if (!QFileInfo(QDir(path).filePath(QString(kLogScriptEntry))).isFile())
+            continue;       // 缺入口檔的不列出來 —— 選單上沒有停用的空間
+
+        found.append(qMakePair(name, path));
+    }
+    return found;
+}
+
+void LogInfo::updateJiraWithLog(const QString &logPath)
+{
+    const QString name = QFileInfo(logPath).fileName();
+
+    bool accepted = false;
+    const QString key = QInputDialog::getText(
+                Q_NULLPTR, QString("Update Jira"),
+                QString("「%1」的報告會以一則 comment 加到那張單上，"
+                        "描述不動。\n\nJira issue key（例如 PROJ-123）：")
+                .arg(name),
+                QLineEdit::Normal, QString(), &accepted).trimmed();
+
+    if (!accepted || key.isEmpty())
+        return;
+
+    // 第一步：把那一份 log 產成報告。用整批匯出那一支，只是清單只有一筆。
+    QJsonObject params;
+    params.insert(QString("function_dir"),
+                  QDir::toNativeSeparators(
+                      PythonRunner::resolveScriptPath(QString(kContextFunction))));
+    params.insert(QString("log_paths"), QJsonArray({logPath}));
+    params.insert(QString("only_failed"), false);
+    params.insert(QString("archive_path"), QString());
+    params.insert(QString("gitlab_repo_path"), QString());
+
+    m_shell->runFunctionScript(
+                functionName(), QString(kExportJiraScript),
+                QString("export_jira_report"), params,
+                [this, logPath, key](const PythonRunner::PythonRunnerResult &result) {
+        if (!result.success) {
+            m_shell->showUI_ErrorMessageBox(
+                        QString("產生報告失敗：%1")
+                        .arg(result.message.isEmpty()
+                             ? QString("腳本沒有回傳結果") : result.message));
+            return;
+        }
+        postCommentToJira(logPath, key,
+                          result.data.value(QString("html")).toString());
+    });
+}
+
+void LogInfo::postCommentToJira(const QString &logPath, const QString &issueKey,
+                                const QString &report)
+{
+    Q_UNUSED(logPath);
+
+    QJsonObject params;
+    params.insert(QString("issue_key"), issueKey);
+    params.insert(QString("content"), report);
+    params.insert(QString("archive_path"), QString());
+    params.insert(QString("mode"), QString("comment"));
+
+    m_shell->runFunctionScript(
+                functionName(), QString(kUpdateJiraScript),
+                QString("update_jira"), params,
+                [this, issueKey](const PythonRunner::PythonRunnerResult &result) {
+        if (!result.success) {
+            m_shell->showUI_ErrorMessageBox(
+                        QString("Update Jira 失敗：%1")
+                        .arg(result.message.isEmpty()
+                             ? QString("腳本沒有回傳結果") : result.message));
+            return;
+        }
+
+        const QString url = result.data.value(QString("issue_url")).toString();
+        QString text = result.message.isEmpty()
+                ? QString("已更新 %1").arg(issueKey) : result.message;
+        if (!url.isEmpty())
+            text += QString("\n\n%1").arg(url);
+        m_shell->showUI_InfoMessageBox(text);
+    });
+}
+
+void LogInfo::runLogScript(const QString &logPath, const QString &scriptDir)
+{
+    QJsonObject params;
+    params.insert(QString("script_dir"), QDir::toNativeSeparators(scriptDir));
+    params.insert(QString("log_path"), logPath);
+
+    QElapsedTimer *const timer = new QElapsedTimer;
+    timer->start();
+
+    const QString name = QFileInfo(scriptDir).fileName();
+
+    m_shell->runFunctionScript(
+                functionName(), QString(kRunLogScript),
+                QString("run_log_script"), params,
+                [this, name, timer](const PythonRunner::PythonRunnerResult &result) {
+        const qint64 elapsedMs = timer->elapsed();
+        delete timer;
+
+        if (!result.success) {
+            m_shell->showUI_ErrorMessageBox(
+                        QString("「%1」執行失敗：%2").arg(name,
+                            result.message.isEmpty()
+                            ? QString("腳本沒有回傳結果") : result.message));
+            return;
+        }
+
+        // 輸出走共用的結果視窗，和報告同一個 —— 兩邊都是「一段要讀、可能要
+        // 複製的文字」，各開一種視窗只是讓使用者多認一個。
+        m_shell->showResultDialog(name,
+                                  result.data.value(QString("output")).toString(),
+                                  elapsedMs);
+    });
 }
 
 QStringList LogInfo::logPaths() const

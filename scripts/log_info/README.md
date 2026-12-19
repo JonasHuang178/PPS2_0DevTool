@@ -11,6 +11,7 @@
 | `export_document.py` | 匯出文件的形狀（`build_document()`、篩選、機種識別）—— 三支匯出腳本共用 |
 | `report_common.py` | 報告樣式的載入與執行、`.7z` 打包、Jira / GitLab 服務（Jira 與 Confluence 共用）|
 | `log_info_plan_report.py` | 匯出報告前的規劃：壓縮檔建議檔名、機種版本一致性檢查（兩邊共用）|
+| `log_info_run_log_script.py` | 右鍵的 Execute Log Script：對一份 log 執行使用者自己寫的腳本 |
 | `export_jira_report/` | Jira 報告：兩支入口腳本與使用者的報告樣式（見[該目錄的 README](export_jira_report/README.md)） |
 
 **log 的版面與解析不在這個目錄裡**，在
@@ -78,3 +79,4 @@
 | `v3.28.0` | 2026-12-16 | Confluence 的入口腳本多回一個 `storage`：同一份內容包成頁面的 storage format（`<ac:structured-macro ac:name="html">` + CDATA），給之後的自動上傳用 |
 | `v3.29.0` | 2026-12-19 | Confluence 版補齊另外三個樣式（`Validation` / `Normal_FW_Compare` / `Validation_FW_Compare`），與 Jira 那邊一一對應；設定檔預留 `Confluence_Server_URL` / `_Access_Token` / `_Verify_SSL`（還沒有程式讀）|
 | `v3.30.0` | 2026-12-19 | **Update to Jira** 做好了：結果視窗那顆按鈕問一個 issue key，把報告加在 description 最上面（不覆蓋），有打包就一併上傳附件。新增入口腳本 `log_info_update_jira.py`（action `update_jira`）、`jira_utils.add_issue_attachment()`、`http_utils.send()` 的 multipart 支援；外殼的 `showResultDialog()` 多收一個回呼 |
+| `v3.31.0` | 2026-12-19 | log 清單多了**右鍵選單**：`Create Jira`（停用，還沒做）、`Update Jira`（那一份 log 的報告以一則 comment 加到指定的單上）、`Execute Log Script`（子選單，`log_script/<名稱>/log_script.py`，一個資料夾一個腳本）。`update_jira` 多一個 `mode` 參數（`description` / `comment`）|

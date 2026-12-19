@@ -5,10 +5,16 @@
     python log_info_update_jira.py --dump-config > run.json
     python log_info_update_jira.py --request run.json
 
-做兩件事：
+兩種寫法，由 `mode` 決定：
 
-    1. 把報告**加在**那張單 description 的最上面（新的 + 換行 + 原本的）
-    2. `archive_path` 非空時，把那包 .7z 上傳成附件
+    description   把報告**加在**那張單描述的最上面（新的 + 換行 + 原本的）
+    comment       新增一則 comment，不動描述
+
+畫面上整批匯出的結果視窗按 Update to Jira 走 description；log 清單右鍵的
+Update Jira 走 comment —— 一份 log 的東西插進整張單的描述最上面，會把那張
+單的重點擠下去。
+
+`archive_path` 非空時，再把那包 .7z 上傳成附件。
 
 **加在最上面，不是覆蓋**：那張單原本的描述可能是別人寫的，覆蓋掉就沒了，
 而 REST 寫進去的東西沒有「上一版」可以還原。
@@ -39,6 +45,10 @@ DESCRIPTION     = "把報告加到 Jira issue 的描述最上面，必要時附�
 # 原始碼裡分得開 —— 顯示上的間隔由報告自己最後那幾個標籤決定。
 SEPARATOR = "\n"
 
+MODE_DESCRIPTION = "description"
+MODE_COMMENT     = "comment"
+MODES            = (MODE_DESCRIPTION, MODE_COMMENT)
+
 
 def main():
     req = script_io.parse_request(
@@ -61,6 +71,8 @@ def main():
                           help="要加上去的報告（一段 HTML）"),
             script_io.arg("archive_path", default="",
                           help="要附加的 .7z 完整路徑；空字串代表不附加"),
+            script_io.arg("mode", default=MODE_DESCRIPTION,
+                          help="description（加在描述最上面）或 comment"),
         ],
     )
 
@@ -75,6 +87,17 @@ def main():
 
     if not key:
         script_io.reply_fail("沒有指定要更新哪一張 issue", code="JIRA_NO_KEY")
+        return
+
+    mode = (req["params"]["mode"] or MODE_DESCRIPTION).strip().lower()
+    if mode not in MODES:
+        script_io.reply_fail("不認得的寫法 %r，只能是 %s"
+                             % (mode, " 或 ".join(MODES)),
+                             code="JIRA_BAD_MODE")
+        return
+
+    if mode == MODE_COMMENT:
+        _add_comment(base_url, token, verify_ssl, key, content, archive_path)
         return
 
     script_io.progress("讀取 %s 的描述…" % key)
@@ -99,33 +122,74 @@ def main():
                              code="JIRA_UPDATE_FAILED")
         return
 
-    attached = ""
-    if archive_path:
-        # 描述已經更新成功了，附件失敗不把整件事當成失敗 —— 報告已經在單上，
-        # 回報一個 FAIL 會讓使用者再按一次，結果是第二段一模一樣的報告。
-        script_io.progress("上傳附件…")
-        try:
-            jira_utils.add_issue_attachment(base_url, token, key, archive_path,
-                                            verify_ssl=verify_ssl)
-            attached = os.path.basename(archive_path)
-        except jira_utils.JiraError as exc:
-            logger.warn("附件上傳失敗：%s", exc)
-
+    attached = _attach(base_url, token, verify_ssl, key, archive_path)
     issue_url = "%s/browse/%s" % (base_url.rstrip("/"), key)
-
-    detail = "附件：%s" % attached if attached else ""
-    if archive_path and not attached:
-        detail = "描述已更新，但附件上傳失敗（見 log）"
 
     script_io.reply(
         message="已加到 %s 的描述最上面" % key,
-        detail=detail,
+        detail=_attach_detail(archive_path, attached),
         data={
             "issue_key": key,
             "issue_url": issue_url,
             "attached":  attached,
         },
     )
+
+
+def _add_comment(base_url, token, verify_ssl, key, content, archive_path):
+    """新增一則 comment，必要時再附上壓縮檔。
+
+    comment 不必先讀回舊的 —— 它本來就是一則一則往下接的。這也讓它比改描述
+    安全：失敗了頂多沒有那一則，不會動到任何既有的內容。
+    """
+    script_io.progress("新增 %s 的 comment…" % key)
+
+    try:
+        jira_utils.add_issue_comment(base_url, token, key, content,
+                                     verify_ssl=verify_ssl)
+    except jira_utils.JiraError as exc:
+        script_io.reply_fail("在 %s 新增 comment 失敗：%s" % (key, exc),
+                             code="JIRA_COMMENT_FAILED")
+        return
+
+    attached = _attach(base_url, token, verify_ssl, key, archive_path)
+
+    script_io.reply(
+        message="已在 %s 新增一則 comment" % key,
+        detail=_attach_detail(archive_path, attached),
+        data={
+            "issue_key": key,
+            "issue_url": "%s/browse/%s" % (base_url.rstrip("/"), key),
+            "attached":  attached,
+        },
+    )
+
+
+def _attach(base_url, token, verify_ssl, key, archive_path):
+    """上傳附件，回傳檔名；沒有要傳或傳失敗時回空字串。
+
+    失敗不把整件事當成失敗 —— 報告已經在單上了，回報一個 FAIL 會讓使用者再
+    按一次，結果是第二段一模一樣的內容。
+    """
+    if not archive_path:
+        return ""
+
+    script_io.progress("上傳附件…")
+    try:
+        jira_utils.add_issue_attachment(base_url, token, key, archive_path,
+                                        verify_ssl=verify_ssl)
+        return os.path.basename(archive_path)
+    except jira_utils.JiraError as exc:
+        logger.warn("附件上傳失敗：%s", exc)
+        return ""
+
+
+def _attach_detail(archive_path, attached):
+    if attached:
+        return "附件：%s" % attached
+    if archive_path:
+        return "內容已更新，但附件上傳失敗（見 log）"
+    return ""
 
 
 if __name__ == "__main__":

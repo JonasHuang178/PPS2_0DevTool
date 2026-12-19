@@ -5,6 +5,8 @@
 #include "ReportDialog.h"
 
 #include <QList>
+#include <QPair>
+#include <QPoint>
 #include <QModelIndex>
 #include <QStringList>
 #include <QObject>
@@ -119,9 +121,29 @@ private slots:
     void onExportJiraReportClicked();
     void onExportConfluenceReportClicked();
 
+    // 在清單上按右鍵：對**點到的那一筆** log 開一個選單。
+    void onSourceContextMenu(const QPoint &pos);
+
 private:
     // 兩顆 Export … Report 鈕共用的那一段：開一個報告對話框。
     void openReportDialog(const ReportDialog::Kind &kind);
+
+    // 右鍵選單的三個動作。logPath 是點到的那一筆。
+    //
+    // Update Jira 要兩步：先把那一份 log 產成報告，再把報告貼成一則 comment。
+    // 分兩支腳本而不是合成一支：產報告那一支已經在了，而「產出」與「送出去」
+    // 本來就是兩個決定（見 scripts/log_info/export_jira_report/README.md）。
+    void updateJiraWithLog(const QString &logPath);
+    void postCommentToJira(const QString &logPath, const QString &issueKey,
+                           const QString &report);
+    void runLogScript(const QString &logPath, const QString &scriptDir);
+
+    // scripts/log_info/log_script/ 底下的那幾個資料夾（名稱 → 完整路徑）。
+    static QList<QPair<QString, QString> > logScripts();
+
+    // 設定檔有沒有 Jira 可用。沒有的話，選單上與 Jira 有關的那幾項停用並在
+    // tooltip 說明原因 —— 可按卻一定失敗，是把問題推到最後一步才爆。
+    QString jiraUnavailableReason() const;
 
     // 清單中的一筆。顯示 name，保存 path ——
     // 完整路徑前綴完全相同又很長，顯示出來只會撐爆清單寬度。

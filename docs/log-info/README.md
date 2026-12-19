@@ -29,6 +29,25 @@
 **畫面上看得到的欄位，以及只記錄不顯示的那些**（階段判定、`tool_version`、
 `build_date`、pattern 的 SHA）—— 那些當初就是為了記下來才抓的。
 
+## log 清單的右鍵選單
+
+清單上任一份 log 按右鍵（作用在**點到的那一筆**，不是選取的那一筆）：
+
+| 項目 | 做什麼 |
+|---|---|
+| `Create Jira` | **還沒做**，停用但看得見 |
+| `Update Jira` | 問一個 issue key，把那一份 log 的報告（`Normal` 樣式）以**一則 comment** 加到那張單上。描述不動 |
+| `Execute Log Script` | 子選單，列出 `scripts/log_info/log_script/` 底下的腳本。輸出顯示在共用的結果視窗裡 |
+
+設定檔沒有 Jira（`Jira_Server_URL` / `Jira_Access_Token`）時，前兩項停用，
+tooltip 寫出缺哪一個 —— 可按卻一定失敗，是把問題推到最後一步才爆。
+
+`Update Jira` 走 comment 而不是描述：一份 log 的東西插進整張單描述的最上面，
+會把那張單的重點擠下去。整批匯出的結果視窗那顆 `Update to Jira` 才是改描述。
+
+怎麼寫一個 Log Script：見
+[`scripts/log_info/log_script/README.md`](../../scripts/log_info/log_script/README.md)。
+
 ## Export Jira Report / Export Confluence Report
 
 兩顆鈕開的是**同一個對話框**，只有目的地不同：

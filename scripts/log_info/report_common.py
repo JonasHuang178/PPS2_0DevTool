@@ -60,7 +60,8 @@ from log_info import export_document
 from script_utils import logger
 
 __all__ = ["FUNCTION_DIR_NAME", "DEMO_IMAGE_NAME", "FUNCTION_SCRIPT_NAME",
-           "ReportKind", "JIRA", "CONFLUENCE",
+           "FunctionKind", "ReportKind", "JIRA", "CONFLUENCE",
+           "LOG_SCRIPT",
            "ENTRY_POINT", "FunctionError", "ArchiveError",
            "run_function", "suggest_archive_name", "build_archive",
            "ARCHIVE_JSON_NAME", "JiraService", "GitLabService",
@@ -69,28 +70,39 @@ __all__ = ["FUNCTION_DIR_NAME", "DEMO_IMAGE_NAME", "FUNCTION_SCRIPT_NAME",
 
 FUNCTION_DIR_NAME    = "function"
 
+# 入口函式的預設名稱。叫 build_report 而不是 build_table：Confluence 那邊貼的
+# 不只是一張表。
+ENTRY_POINT = "build_report"
 
-class ReportKind(object):
-    """一種報告的目的地。只有兩個差別：入口檔名，以及訊息裡怎麼稱呼它。
 
-    做成一個物件而不是兩個模組各自複製一份 run_function()：那一支的規則
-    （每次重新載入、回傳值要檢查、錯誤訊息要指名是哪一個樣式）兩邊一模一樣，
-    複製之後只會改到其中一邊。
+class FunctionKind(object):
+    """一種「使用者自己寫的擴充」。三個差別：入口檔名、入口函式、怎麼稱呼它。
+
+    做成一個物件而不是每一種各自複製一份 run_function()：那一支的規則
+    （每次重新載入、回傳值要檢查、錯誤訊息要指名是哪一個資料夾）每一種都
+    一模一樣，複製之後只會改到其中一個。
     """
 
-    def __init__(self, label, script_name):
+    def __init__(self, label, script_name, entry_point=ENTRY_POINT):
         self.label = label
         self.script_name = script_name
+        self.entry_point = entry_point
 
 
-JIRA       = ReportKind("Jira Report Function", "export_jira_report.py")
-CONFLUENCE = ReportKind("Confluence Report Function",
-                        "export_confluence_report.py")
+# 舊名字，留著不要讓既有的呼叫端壞掉。
+ReportKind = FunctionKind
+
+JIRA       = FunctionKind("Jira Report Function", "export_jira_report.py")
+CONFLUENCE = FunctionKind("Confluence Report Function",
+                          "export_confluence_report.py")
+
+# 第三種：log 清單右鍵的 Execute Log Script。它不是報告 —— 拿到的是**一份**
+# log，回傳的字串直接顯示在結果視窗裡。
+LOG_SCRIPT = FunctionKind("Log Script", "log_script.py", entry_point="run")
 
 # 舊名字，留著不要讓既有的呼叫端壞掉。
 FUNCTION_SCRIPT_NAME = JIRA.script_name
 DEMO_IMAGE_NAME      = "demo.png"
-ENTRY_POINT          = "build_report"
 
 # 壓縮包裡那份 JSON 的檔名。固定名稱 —— 日後「拿這包重新產生同一張表」要靠
 # 它，而帶時間戳的檔名會讓那一步得先去猜檔名。
@@ -246,10 +258,10 @@ def run_function(kind, function_dir, inputs):
         raise FunctionError("%s「%s」的 %s 匯入失敗：%s"
                             % (kind.label, name, kind.script_name, exc))
 
-    entry = getattr(module, ENTRY_POINT, None)
+    entry = getattr(module, kind.entry_point, None)
     if not callable(entry):
         raise FunctionError("%s「%s」的 %s 沒有 %s()"
-                            % (kind.label, name, kind.script_name, ENTRY_POINT))
+                            % (kind.label, name, kind.script_name, kind.entry_point))
 
     logger.info("執行 %s「%s」", kind.label, name)
 
@@ -262,11 +274,11 @@ def run_function(kind, function_dir, inputs):
     # 把那四個字貼出去才發現。
     if not isinstance(body, str):
         raise FunctionError("%s「%s」的 %s() 回傳 %s，應該回傳字串"
-                            % (kind.label, name, ENTRY_POINT,
+                            % (kind.label, name, kind.entry_point,
                                type(body).__name__))
     if not body.strip():
         raise FunctionError("%s「%s」的 %s() 回傳空內容"
-                            % (kind.label, name, ENTRY_POINT))
+                            % (kind.label, name, kind.entry_point))
 
     return body
 
