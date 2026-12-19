@@ -326,7 +326,7 @@ def _print_markers(doc, path):
     print("")
 
 
-def main():
+def main_log():
     parser = argparse.ArgumentParser(
         description="把一份 PPS log 切段並印出來（開發與驗證用）")
     parser.add_argument("log_path", help="要解析的 log 檔案")
@@ -375,4 +375,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main_log())

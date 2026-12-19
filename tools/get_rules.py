@@ -208,6 +208,9 @@ STRICT_PATHS = True
 PAGE = "123456"
 
 # 路徑的分隔符號。"v1.0, ssd, feat, p1" 就是靠它切的。
+#
+# **兩邊要一起改**：run_all.py 的設定區也有同名的一個，它靠它把四層組成字串、
+# 這裡再切開。兩邊不一致的症狀是路徑切不開，而錯誤訊息會說「頁面不存在」。
 PATH_SEPARATOR = ","
 
 # 路徑上的某一層，在 Confluence 上的**頁面標題**長什麼樣。
@@ -411,7 +414,11 @@ VERIFY_SSL = False
 # 進去的套件，要自己把它掛上 sys.path。
 import os                                   # noqa: E402
 
-_REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# 這兩行在 make_report.py、make_note.py、run_all.py 裡**一字不差** —— 刻意的：
+# 合併成一個檔案的時候，同名同值才接得起來（寫法不同、結果相同的話，看的人得
+# 先確認兩邊真的等價）。
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_REPO_ROOT = os.path.dirname(_HERE)
 sys.path.insert(0, os.path.join(_REPO_ROOT, "scripts"))
 
 # 診斷訊息、警告、進度一律走 script_utils/logger —— 專案裡唯一設定 logging 的
@@ -1728,10 +1735,10 @@ def output_path(from_argv):
 
     if os.path.isabs(configured):
         return configured
-    return os.path.join(os.path.dirname(os.path.abspath(__file__)), configured)
+    return os.path.join(_HERE, configured)
 
 
-def main():
+def main_rules():
     # Windows 的主控台預設不是 UTF-8，中文會變亂碼或直接丟 UnicodeEncodeError。
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -1889,4 +1896,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main_rules())

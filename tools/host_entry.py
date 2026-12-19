@@ -526,13 +526,13 @@ def run(run_all):
     if HOST_VERBOSE:
         argv.append("-v")
 
-    # 那四支都是 argparse + `return 整數`，所以把 argv 擺好再叫 main() 和跑
+    # 那四支都是 argparse + `return 整數`，所以把 argv 擺好再叫進入點和跑
     # 一次命令列等價。
     old_argv, old_stdout = sys.argv, sys.stdout
     sys.argv = ["add_analysis_note.py"] + argv
     sys.stdout = _ToLog()
     try:
-        code = run_all.main()
+        code = run_all.main_all()
     except SystemExit as exc:
         # 那幾支有些致命錯誤是 raise SystemExit("訊息")。跑命令列時那會印訊息
         # 並回 1，這裡要把同一件事做出來。

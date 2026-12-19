@@ -334,7 +334,7 @@ def _produced(path, what):
     return False
 
 
-def main():
+def main_all():
     try:
         # 這一支自己只印診斷（走 logger，一律 stderr），stdout 從頭到尾留給
         # 子行程的產出。line_buffering 還是要開：stdout 被接到管線或檔案時是
@@ -497,4 +497,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main_all())

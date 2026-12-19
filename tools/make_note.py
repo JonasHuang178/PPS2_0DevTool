@@ -23,7 +23,7 @@
 
     python tools/make_note.py 03_report.json
     python tools/make_note.py 03_report.json -o summary.txt
-    python tools/make_note.py            # 用設定區的 REPORT_JSON
+    python tools/make_note.py            # 用設定區的 REPORT_IN
 
 和報告 JSON 裡那個 "report" 欄位的差別：那是給人在終端機上看的，有 [額外資訊]
 這種標頭、有筆數；本程式組的是往別處貼的那一份，開頭是自己的標記、沒有筆數。
@@ -175,6 +175,10 @@ EXTRACT_NONE = "* （沒有抓到額外資訊）"
 # 開頭和結尾都是 {code}：這段文字是貼到 Jira 的 comment 上，而 Jira 的程式碼
 # 巨集兩邊同字，沒有 {/code} 這種寫法。兩邊同字也認得 —— 每遇到一次圍欄就翻一
 # 次面（見 _code_fenced）。
+#
+# **兩邊要一起改**：make_report.py 的設定區也有同名的兩個設定，圍欄是它放進
+# 報告 JSON 的，這裡只是認出來。兩邊不一致的症狀是「框沒了、縮排也沒了」，
+# 而且不會有任何一行警告（那一支的設定區也寫著同一句）。
 CODE_FENCE_OPEN = "{code}"
 CODE_FENCE_CLOSE = "{code}"
 
@@ -200,8 +204,9 @@ STRIP_TAIL_MARKS = False
 TAIL_MARKS = "。．.，,、；;：: \t\u3000"
 
 # 沒給 JSON 路徑時讀哪一份。相對於這個檔案所在的資料夾（tools/），
-# 和 make_report.py 的 REPORT_JSON 一致。
-REPORT_JSON = "03_report.json"
+# 從哪裡讀那份報告。和 make_report.py 的 REPORT_OUT（寫到哪）是一對，名字
+# 刻意分開 —— 同一個名字在兩邊意思相反，合併成一個檔案的時候會安靜地打架。
+REPORT_IN = "03_report.json"
 
 # ===========================================================================
 
@@ -222,16 +227,25 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 
 
 def _fill(template, name, **values):
-    """把值塞進樣板。樣板打錯字時講清楚是哪一個、可以用什麼。"""
+    """把值塞進樣板。樣板是人手改的，所以錯誤訊息要講清楚是哪一個、可以用什麼。
+
+    make_report.py 和 make_note.py 各有一份**一模一樣**的這支 —— 兩邊都在套
+    設定區的樣板，規則必須一致。合併成一個檔案之後刪掉其中一份即可；在那之前
+    改了一邊就要改另一邊（這正是當初兩份慢慢飄掉、訊息長得不一樣的原因）。
+    """
     try:
         return template.format(**values)
     except KeyError as exc:
         raise ValueError(
-            "樣板 %s 裡的 {%s} 不是可用的佔位字串，可用的有：%s"
-            % (name, exc.args[0], "、".join(sorted(values))))
-    except IndexError:
-        raise ValueError("樣板 %s 裡有單獨的大括號，要印大括號本身請寫 {{ 或 }}"
-                         % name)
+            "樣板 %s 裡有不認得的佔位字串 {%s}，可以用的只有：%s"
+            % (name, exc.args[0],
+               "、".join("{%s}" % key for key in sorted(values))))
+    except (IndexError, ValueError) as exc:
+        # ValueError 也接：格式規格打錯（{x:z}）走這一條，而不接的話使用者看到
+        # 的是一個沒提到樣板名字的原始例外。
+        raise ValueError(
+            "樣板 %s 的大括號有問題（%s）；要印出大括號本身請寫成 {{ 與 }}"
+            % (name, exc))
 
 
 def clean(value):
@@ -495,15 +509,15 @@ def input_path(from_argv):
     """命令列給的相對於執行時的工作目錄；設定區的相對於 tools/。"""
     if from_argv:
         return from_argv
-    configured = (REPORT_JSON or "").strip()
+    configured = (REPORT_IN or "").strip()
     if not configured:
-        raise SystemExit("沒給 JSON 路徑，設定區的 REPORT_JSON 也是空的")
+        raise SystemExit("沒給 JSON 路徑，設定區的 REPORT_IN 也是空的")
     if os.path.isabs(configured):
         return configured
     return os.path.join(_HERE, configured)
 
 
-def main():
+def main_note():
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
         sys.stderr.reconfigure(encoding="utf-8", errors="replace")
@@ -515,7 +529,7 @@ def main():
         epilog="例：%(prog)s 03_report.json -o summary.txt")
     parser.add_argument("report", nargs="?", metavar="報告 JSON",
                         help="make_report.py 加 -o 寫出來的檔案；"
-                             "不給就用設定區的 REPORT_JSON")
+                             "不給就用設定區的 REPORT_IN")
     parser.add_argument("-o", "--out", metavar="檔案",
                         help="把這段話寫成純文字檔；不給就只印在畫面上")
     parser.add_argument("-v", "--verbose", action="store_true",
@@ -560,4 +574,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main_note())

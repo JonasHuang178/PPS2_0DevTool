@@ -187,7 +187,7 @@ cases 的順序就是優先順序（SINGLE_VERDICT 開著時，好幾個案例�
 ----
 
 stdout 只有給人看的那段報告。要同時留一份檔案就給 -o（或填設定區的
-REPORT_JSON），寫出來的 JSON 形狀：
+REPORT_OUT），寫出來的 JSON 形狀：
 
     {
       "title", "log", "rules_source",
@@ -267,7 +267,7 @@ RULES_JSON = "02_rules.json"
 # 兩份都放是因為這兩種讀者要的東西不一樣，而且都從同一次分析來，不會對不起來：
 # 人要的是整段排版好的字，程式要的是欄位。只放前者，接手的人得去剖析中文排版；
 # 只放後者，就不是「把報告輸出成檔案」了。
-REPORT_JSON = ""
+REPORT_OUT = ""
 
 # --paths 時要叫哪一支去收。同樣相對於 tools/。
 #
@@ -2666,18 +2666,26 @@ def _render_rows(row, index):
 # 串成一個 parse
 # ---------------------------------------------------------------------------
 
-def _fill(template, where, **values):
-    """套一個樣板。樣板是人手改的，所以錯誤訊息要講清楚是哪裡錯。"""
+def _fill(template, name, **values):
+    """把值塞進樣板。樣板是人手改的，所以錯誤訊息要講清楚是哪一個、可以用什麼。
+
+    make_report.py 和 make_note.py 各有一份**一模一樣**的這支 —— 兩邊都在套
+    設定區的樣板，規則必須一致。合併成一個檔案之後刪掉其中一份即可；在那之前
+    改了一邊就要改另一邊（這正是當初兩份慢慢飄掉、訊息長得不一樣的原因）。
+    """
     try:
         return template.format(**values)
     except KeyError as exc:
         raise ValueError(
-            "%s 裡有不認得的佔位字串 %s，這個樣板可以用的只有：%s"
-            % (where, exc, "、".join("{%s}" % name for name in sorted(values))))
+            "樣板 %s 裡有不認得的佔位字串 {%s}，可以用的只有：%s"
+            % (name, exc.args[0],
+               "、".join("{%s}" % key for key in sorted(values))))
     except (IndexError, ValueError) as exc:
+        # ValueError 也接：格式規格打錯（{x:z}）走這一條，而不接的話使用者看到
+        # 的是一個沒提到樣板名字的原始例外。
         raise ValueError(
-            "%s 的大括號有問題（%s）；要印出大括號本身請寫成 {{ 與 }}"
-            % (where, exc))
+            "樣板 %s 的大括號有問題（%s）；要印出大括號本身請寫成 {{ 與 }}"
+            % (name, exc))
 
 
 def render_notes():
@@ -2897,13 +2905,13 @@ def report_output_path(from_argv):
     """決定報告 JSON 寫到哪裡。回空字串表示不寫。
 
     命令列的 -o 優先，而且照一般習慣相對於執行時的工作目錄（argparse 拿到的就是
-    原樣，不動它）。沒給 -o 才看設定區的 REPORT_JSON，而那個的相對路徑是相對於
+    原樣，不動它）。沒給 -o 才看設定區的 REPORT_OUT，而那個的相對路徑是相對於
     本腳本所在的資料夾 —— 和 RULES_JSON 同一個規則。
     """
     if from_argv:
         return from_argv
 
-    configured = (REPORT_JSON or "").strip()
+    configured = (REPORT_OUT or "").strip()
     if not configured:
         return ""
 
@@ -2987,7 +2995,7 @@ def write_report_json(path, payload):
     return True
 
 
-def main():
+def main_report():
     global SECTION, SECTION_WHY, SECTION_RANGE, TEST_RESULT, LOG_JSON_SOURCE
 
     # Windows 的主控台預設不是 UTF-8，中文會變亂碼或直接丟 UnicodeEncodeError。
@@ -3019,7 +3027,7 @@ def main():
                         help="臨時改讀別的規則 JSON，不動設定區的 RULES_JSON")
     parser.add_argument("-o", "--out", metavar="JSON",
                         help="把報告也寫成這個 JSON 檔（相對於執行時的工作目錄）；"
-                             "不給就看設定區的 REPORT_JSON，那個也空的就只印在畫面上")
+                             "不給就看設定區的 REPORT_OUT，那個也空的就只印在畫面上")
     parser.add_argument("--phase", metavar="段落", choices=SECTION_NAMES,
                         help="指定判定哪一段（%s）；不給就自動挑第一個失敗的"
                              "那一段（照 JSON 裡各段自己的判定，不掃 log）"
@@ -3305,4 +3313,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main_report())

@@ -20,8 +20,8 @@
 
 怎麼打包的
 ----------
-不是把四支的程式碼接成一大塊 —— 那會立刻撞名：`main` 四支都有，`_fill`、
-`_HERE`、`_REPO_ROOT`、`REPORT_JSON` 也各有兩三支，意思還不一樣。做法是把每一
+不是把四支的程式碼接成一大塊 —— 那會撞名：`main` 以前四支都有（現在各叫各的），`_fill`、
+`_HERE`、`_REPO_ROOT`、`_fill` 也各有兩三支。做法是把每一
 支的原始碼**原封不動**存成一個字串，執行時各自 exec 進自己的模組命名空間，再
 註冊到 sys.modules：
 
@@ -83,6 +83,17 @@ BY_SCRIPT = {
     "get_rules.py": "get_rules",
     "make_report.py": "make_report",
     "make_note.py": "make_note",
+}
+
+# 模組名 → 它的命令列進入點。
+#
+# 以前四支都叫 main()，所以這張表不存在。改成各叫各的名字，是為了讓五支的原始碼
+# 可以直接接成一個檔案而不撞名（合併之後這張表就不需要了，見 README）。
+ENTRY = {
+    "get_rules": "main_rules",
+    "make_report": "main_report",
+    "make_note": "main_note",
+    "run_all": "main_all",
 }
 
 # 產出檔最上面那個設定區：變數名 → 它住在哪一支的設定區。
@@ -249,6 +260,10 @@ _IN_PACKAGE = (@@IN_PACKAGE@@)
 # 腳本檔名 → 模組名。run_all 交給 subprocess 的是腳本路徑，這張表換回模組。
 _BY_SCRIPT = {
 @@BY_SCRIPT@@}
+
+# 模組名 → 它的命令列進入點（四支各叫各的，才接得成一個檔案）。
+_ENTRY = {
+@@ENTRY@@}
 
 _PACKAGE = "script_utils"
 
@@ -479,8 +494,8 @@ def _module(name):
     return mod
 
 
-def _run_main(mod, argv, label):
-    """改好 sys.argv 再呼叫那一支的 main()，回它的回傳值。
+def _run_main(entry, argv, label):
+    """改好 sys.argv 再呼叫那一支的進入點，回它的回傳值。
 
     那幾支都是 argparse + `return 整數` 的寫法，所以這樣叫和跑子行程等價。
     SystemExit 要自己接：它們有些致命錯誤是 `raise SystemExit("訊息")`，在子
@@ -489,7 +504,7 @@ def _run_main(mod, argv, label):
     old_argv = sys.argv
     sys.argv = [label] + list(argv)
     try:
-        code = mod.main()
+        code = entry()
     except SystemExit as exc:
         code = exc.code
         if isinstance(code, str):
@@ -520,7 +535,13 @@ class _InProcess(object):
         if name is None:
             print("內嵌版認不得這一支腳本：%s" % script, file=sys.stderr)
             return 127
-        return _run_main(_module(name), command[2:], script)
+        mod = _module(name)
+        entry = getattr(mod, _ENTRY[name], None)
+        if entry is None:
+            print("內嵌的 %s 裡沒有進入點 %s（來源改過了？）"
+                  % (name, _ENTRY[name]), file=sys.stderr)
+            return 127
+        return _run_main(entry, command[2:], script)
 
 
 def main():
@@ -542,7 +563,7 @@ def main():
     # host 模式沒有命令列：log 路徑、訊息、結果都走那個系統的 API。
     if host:
         return entry.run(runner)
-    return runner.main()
+    return runner.main_all()
 
 
 if __name__ == "__main__":
@@ -663,6 +684,8 @@ def build():
                                   if in_package]),
         "@@BY_SCRIPT@@": "".join('    %r: %r,\n' % (script, name)
                                  for script, name in sorted(BY_SCRIPT.items())),
+        "@@ENTRY@@": "".join('    %r: %r,\n' % (name, func)
+                             for name, func in sorted(ENTRY.items())),
     }))
 
     text = "".join(out)
