@@ -7,8 +7,14 @@
 export_confluence_report/
 ├── log_info_export_confluence_report.py   入口腳本（工具的，使用者不碰）
 └── function/
-    └── Normal/        {export_confluence_report.py, demo.png}
+    ├── Normal/                 {export_confluence_report.py, demo.png}
+    ├── Normal_FW_Compare/      同上
+    ├── Validation/             同上
+    └── Validation_FW_Compare/  同上
 ```
+
+四個樣式和 Jira 那邊**一一對應**，內容也一樣（同樣的欄位、排序、超連結、
+一致性檢查），差別只有分頁怎麼做：Jira 用 jeditor 的分頁，這邊自己帶 CSS。
 
 機制、`inputs` 的形狀、怎麼寫一個樣式，和 Jira 那邊**完全一樣** ——
 見 [`../export_jira_report/README.md`](../export_jira_report/README.md)。
@@ -63,3 +69,15 @@ id 的話，點這邊的分頁、那邊也會跟著換。
 
 兩份從同一份產出包出來（見 `report_common.confluence_storage()`），所以不會
 有「畫面上看到的和上傳上去的不一樣」這種事。
+
+## 設定檔
+
+目前這個功能**不需要任何設定**（報告產出來讓人複製）。設定檔的 `Service`
+底下已經預留了四個鍵給之後的自動上傳用，現在沒有任何程式讀它們：
+
+| 鍵 | 之後用來 |
+|---|---|
+| `Confluence_Server_URL` | 伺服器位址 |
+| `Confluence_Access_Token` | 個人存取權杖 |
+| `Confluence_Verify_SSL` | 連線是否驗證憑證 |
+| `Confluence_Parent_Page_Id` | 新建的報告頁掛在哪一頁底下 |

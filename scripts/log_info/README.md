@@ -76,3 +76,4 @@
 | `v3.26.0` | 2026-12-16 | 新增 **Export Confluence Report**：`export_confluence_report/` 與樣式 `Normal`（貼進 Confluence 的 HTML 巨集，分頁用 CSS 的 radio + label 自己做，不用 JavaScript）。共用的部分從 `jira_report.py` 改名 `report_common.py`，規劃腳本移到 `log_info_plan_report.py`（action `plan_jira_report` → `plan_report`）|
 | `v3.27.0` | 2026-12-16 | 畫面上多一顆 **Export Confluence Report**。對話框兩種共用（`JiraReportDialog` 改名 `ReportDialog`，隨目的地而異的字串收進 `Kind`）|
 | `v3.28.0` | 2026-12-16 | Confluence 的入口腳本多回一個 `storage`：同一份內容包成頁面的 storage format（`<ac:structured-macro ac:name="html">` + CDATA），給之後的自動上傳用 |
+| `v3.29.0` | 2026-12-19 | Confluence 版補齊另外三個樣式（`Validation` / `Normal_FW_Compare` / `Validation_FW_Compare`），與 Jira 那邊一一對應；設定檔預留 `Confluence_*` 四個鍵（還沒有程式讀）|
