@@ -1,0 +1,40 @@
+# add_note.py 的外部設定檔 —— 範本。
+#
+# 用法：複製到 add_note.py 旁邊、改名成 add_note.conf、填上值，然後
+#
+#     chmod 600 add_note.conf
+#
+# 為什麼要它：那個系統上的 add_note.py 多半是大家都讀得到的，而且上傳過去的
+# 那一份還躺在它的資料庫和備份裡 —— chmod 磁碟上那一份也管不到那一層。
+#
+# 優先序：這個檔案 → add_note.py 的設定區 → 內嵌來源的預設值。
+# 所以設定區照樣可以填，這個檔案不在的時候就是它說了算。
+#
+# 格式：一行一個「名字 = 值」，# 開頭是註解，只切第一個 =。
+# 值裡有 =、:、%、空白都沒關係；成對的引號會去掉；空值＝沒設定。
+#
+# ⚠️ 這個檔案不進版控（見 .gitignore）。
+
+# --- Confluence ------------------------------------------------------------
+# 站台根網址，不要帶 /display 或 /rest/api。
+CONFLUENCE_URL   = https://wiki.example.com
+
+# Confluence 的 personal access token。**和 Jira 的 PAT 不能互用**，用錯的
+# 症狀是 404 —— 看起來像「頁面不存在」。
+#
+# 這支對 Confluence 只讀不寫（find_page / get_page_info / get_page_body /
+# get_child_pages / get_descendant_pages，沒碰 create_page 和 update_page），
+# 所以**唯讀的 token 就夠**，最好是服務帳號而不是你個人的 —— 個人 PAT 在整個
+# Confluence／Jira 上就等於「你」。
+CONFLUENCE_TOKEN = PUT_YOUR_CONFLUENCE_PAT_HERE
+
+# --- AI --------------------------------------------------------------------
+# AI_CONNECTION 是 provider:端點:shareCode，三段裡只有第三段是憑證。
+# 只填 shareCode 就好，provider 和端點留在 add_note.py 裡 —— 端點抄兩份，
+# 遲早有一份是舊的。
+AI_SHARE_CODE    = PUT_YOUR_SHARE_CODE_HERE
+
+AI_API_KEY       = PUT_YOUR_API_KEY_HERE
+
+# 要連端點一起換的時候才填這個（填了就蓋掉上面的 AI_SHARE_CODE 之外的兩段）：
+# AI_CONNECTION  = openai:https://ai.example.com/api/external/v1/chat:你的shareCode

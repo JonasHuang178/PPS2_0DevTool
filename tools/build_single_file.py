@@ -215,6 +215,20 @@ import types
 # 這一個和下面那些不一樣：它不會被搬到某一支去，是這個檔案自己拿去掛 sys.path。
 UTILS_PATH = ""
 
+# 外部設定檔。留空＝這個檔案旁邊的 add_note.conf（沒有就不讀，不是錯誤）。
+#
+# **憑證建議放這裡，不要填在下面。** 這個 .py 多半是大家都讀得到的（而且還躺在
+# 那個系統的資料庫和備份裡），設定檔則可以 chmod 600 只給跑它的那個帳號：
+#
+#     CONFLUENCE_URL   = https://wiki.example.com
+#     CONFLUENCE_TOKEN = 你的 PAT
+#     AI_SHARE_CODE    = 你的 shareCode
+#     AI_API_KEY       = 你的 key
+#
+# 優先序：設定檔 → 下面的設定區 → 內嵌來源的預設值。所以下面照樣可以填，
+# 設定檔不在的時候就是它說了算。
+CONFIG_PATH = ""
+
 @@SETTINGS@@
 # ===========================================================================
 '''
@@ -297,12 +311,118 @@ def _package_attr(name):
     raise AttributeError("內嵌的 script_utils 裡沒有 %s" % name)
 
 
+# 外部設定檔沒填 CONFIG_PATH 時的檔名，找這個檔案旁邊。
+_CONFIG_NAME = "add_note.conf"
+
+# AI_CONNECTION 是 provider:端點:shareCode，三段裡只有第三段是憑證。設定檔可以
+# 只給這一段，省得把端點也抄一份過去（抄兩份遲早有一份是舊的）。
+_SHARE_CODE_KEY = "AI_SHARE_CODE"
+
+# 值兩端成對的引號要去掉。寫成常數而不是字面值：這整段程式碼住在一個三引號
+# 字串裡，引號在那裡面要跳脫，而跳脫過的引號看起來就不像引號了。
+_QUOTES = ("'", '"')
+
+_config = None          # None＝還沒讀；dict＝讀過了（檔案不在就是空的）
+
+
+def _config_file():
+    if CONFIG_PATH:
+        return CONFIG_PATH
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                        _CONFIG_NAME)
+
+
+def _read_config():
+    """讀外部設定檔，回 {名字: 值}。檔案不在就回空的 —— 那不是錯誤。
+
+    格式刻意是最笨的那一種：一行一個 `名字 = 值`，`#` 開頭是註解，值取到行尾。
+
+    不用 configparser：它預設會把值裡的 `%` 當成插值語法，而 API key 裡出現 `%`
+    一點都不稀奇 —— 那會變成一個看不懂的 InterpolationSyntaxError。也不用 JSON：
+    這個檔是手打的，JSON 的引號和逗號只會讓人打錯。
+
+    只切第一個 `=`，所以值裡面有 `=`、`:`、空白都沒關係（網址和 token 都會有）。
+    """
+    global _config
+    if _config is not None:
+        return _config
+
+    _config = {}
+    path = _config_file()
+    if not os.path.isfile(path):
+        return _config
+
+    # 設定檔的意義就是「只有這個帳號讀得到」。放寬了就等於白搬一趟，喊一聲。
+    try:
+        mode = os.stat(path).st_mode
+        if mode & 0o077:
+            print("⚠️ %s 同群組／其他人也讀得到（chmod 600 它）" % path,
+                  file=sys.stderr)
+    except OSError:
+        pass
+
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            lines = handle.readlines()
+    except (IOError, OSError, UnicodeDecodeError) as exc:
+        # 檔案在、卻讀不到：**不靜靜退回**去用下面的預設值。那會拿著
+        # PUT_YOUR_... 去打 API，症狀是一個看不懂的 401。
+        print("⚠️ 設定檔讀不到：%s（%s）—— 這一次用 %s 裡的值"
+              % (path, getattr(exc, "strerror", exc),
+                 os.path.basename(os.path.abspath(__file__))),
+              file=sys.stderr)
+        return _config
+
+    known = set(_SETTING_HOME) | {_SHARE_CODE_KEY}
+    for number, raw in enumerate(lines, 1):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if "=" not in line:
+            print("⚠️ %s 第 %d 行看不懂（要 `名字 = 值`）：%s"
+                  % (path, number, line), file=sys.stderr)
+            continue
+        key, _, value = line.partition("=")
+        key = key.strip()
+        value = value.strip()
+        # 有人會照自己的習慣加引號，去掉成對的那一種就好。
+        if len(value) > 1 and value[0] == value[-1] and value[0] in _QUOTES:
+            value = value[1:-1]
+        if key not in known:
+            print("⚠️ %s 第 %d 行的 %s 不是認得的設定名，略過"
+                  % (path, number, key), file=sys.stderr)
+            continue
+        if value == "":
+            # 空值＝沒設定，和 script_utils.system_utils.get_env_var 同一條規矩。
+            continue
+        _config[key] = value
+
+    return _config
+
+
+def _with_share_code(connection, share_code):
+    """把連線字串的第三段換成 share_code，前兩段原封不動。
+
+    自己不切 —— 用 ai_utils 那一支。同一串字在兩個地方各拆一次，規則遲早分岔，
+    而分岔的症狀是「分析成功、模型查不到」（那支的 docstring 就寫著這件事）。
+    """
+    from script_utils import ai_utils
+    provider, url, _ = ai_utils.split_connection(connection)
+    head = "%s:%s" % (provider, url) if provider else url
+    return "%s:%s" % (head, share_code)
+
+
 def _apply_settings(name, mod):
-    """把最上面那個設定區的值搬進這一支。空字串＝不覆寫。"""
+    """把設定搬進這一支。優先序：設定檔 → 這個檔案的設定區 → 來源的預設值。
+
+    兩層都是「空字串＝不覆寫」，所以設定檔沒給的那幾個就自然落回下面填的值。
+    """
+    config = _read_config()
+
     for key, home in sorted(_SETTING_HOME.items()):
         if home != name:
             continue
-        value = globals().get(key, "")
+        value = config.get(key) or globals().get(key, "")
         if value == "" or value is None:
             continue
         if not hasattr(mod, key):
@@ -310,6 +430,12 @@ def _apply_settings(name, mod):
                   % (key, name), file=sys.stderr)
             continue
         setattr(mod, key, value)
+
+    # shareCode 單獨給的時候，接在剛剛定案的 AI_CONNECTION 上 —— 要在上面那一圈
+    # 之後，不然設定檔裡的 AI_CONNECTION 會把它蓋掉。
+    share_code = config.get(_SHARE_CODE_KEY)
+    if share_code and hasattr(mod, "AI_CONNECTION"):
+        mod.AI_CONNECTION = _with_share_code(mod.AI_CONNECTION, share_code)
 
 
 def _module(name):

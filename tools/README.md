@@ -335,7 +335,8 @@ sys.modules["format_report_note"]
 | 那兩個路徑設定 | 最上面直接寫著**現在的值**（`PATH_LEVEL_1 = "validation"`），不是空字串 —— 那是常要改的東西，寫空的話得翻到五千行下面才知道預設是什麼。值是打包時從來源讀的，不會有第二份會過期的複本 |
 | 其餘幾十個設定 | 在內嵌的原始碼裡，各支的設定區照原樣存在。要改那些就改來源再重新打包 |
 | 產出位置 | 預設和單一檔同一個資料夾（`rules.json`、`report.json`、`note.txt`）。唯讀的話用 `--out-dir` |
-| 旁邊要有什麼 | `script_utils/`（或填 `UTILS_PATH`） |
+| 憑證放哪 | 建議放旁邊的 `add_note.conf`，不要填在設定區（見下面那一小節）。設定檔有就吃設定檔，沒有才吃設定區 |
+| 旁邊要有什麼 | `script_utils/`（或填 `UTILS_PATH`）；憑證走設定檔的話還有 `add_note.conf` |
 | 還要裝什麼 | 只有 `requests`（第 2 節） |
 
 > **單一檔是產生物，不要手改。** 檔頭也寫著同一句。要改行為就改 `tools/` 底下
@@ -370,6 +371,7 @@ python tools/analyze_log.py --paths "v1.0, ssd, feat, p1" --log-json log.json -o
 | [`test.log`](test.log) | 範例 log，不給 log 來源時分析的就是它。**它沒有階段邊界**，所以現在直接跑它會被擋下（見 4.6） |
 | [`samples/`](samples) | 六份真實版面的 log，用來驗切段：`sample_pass`、`sample_fail`（main 判定 FAIL）、`sample_pre_fail`（pre 就 FAIL，整段沒有 main）、`sample_post_fail`（main PASS，post 的 Create Server Result FAIL）、`sample_partial`（段落之間有一行誰都不屬於）、`sample_truncated`（檔案斷在 main） |
 | [`samples/example_page.md`](samples/example_page.md) | **「額外資訊表格怎麼填」的範例集** —— 14 個例子，每個都有：log 的內容、表格長什麼樣、預期的 note.txt、以及為什麼要那樣寫。想知道某種需求怎麼表達就翻這一份 |
+| [`samples/add_note.conf.example`](samples/add_note.conf.example) | **外部設定檔的範本** —— 複製到 `add_note.py` 旁邊、改名成 `add_note.conf`、填值、`chmod 600`。憑證就不必填進那個大家都讀得到的 .py 裡（見「憑證不要填在單一檔裡」）|
 | [`samples/make_example_page.py`](samples/make_example_page.py) | 上面那份的產生器。範例集**不是手寫的**，是真的跑一次這條工具鏈產出來的（`parse_rules()` → `_render_rows()` → `build_text()`），所以和實際輸出一定一致。改範例改這一支，然後 `python tools/samples/make_example_page.py` |
 
 ### 搬到別的系統上跑：`fa_entry`
@@ -451,6 +453,58 @@ python add_note.py                 # 沒有參數，和那個系統一樣
 最上面的設定區可以調 `HOST_OUT_DIR`、`HOST_VERBOSE`、`HOST_EMIT_ON_FAIL`、
 `HOST_LOG_DIR`、`HOST_FILE_VERBOSE`；`HOST_MODULE`、`CLEAN_UP`、
 `FAIL_TEXT`、`LEVEL_MARKS` 在 `fa_entry.py` 的對接區。
+
+### 憑證不要填在單一檔裡：旁邊的 `add_note.conf`
+
+那個系統上的 `add_note.py` 多半是大家都讀得到的，而且上傳過去的那一份還躺在它的
+資料庫和備份裡 —— `chmod` 磁碟上那一份也管不到那一層。所以把值**移出檔案**：
+
+```
+add_note.py        ← 大家讀得到，裡面沒有值
+add_note.conf      ← chmod 600，只有跑它的那個帳號讀得到
+script_utils/
+```
+
+設定檔長這樣（`#` 開頭是註解）：
+
+```
+CONFLUENCE_URL   = https://wiki.example.com
+CONFLUENCE_TOKEN = 你的 Confluence PAT
+AI_SHARE_CODE    = 你的 shareCode
+AI_API_KEY       = 你的 key
+```
+
+```bash
+chmod 600 add_note.conf
+```
+
+**優先序：設定檔 → 單一檔的設定區 → 內嵌來源的預設值。** 所以設定區照樣可以填，
+設定檔不在的時候就是它說了算 —— 本機試跑不必為了它多準備一個檔案。
+
+| | |
+|---|---|
+| 檔名／位置 | 單一檔旁邊的 `add_note.conf`。要放別處就填最上面的 `CONFIG_PATH` |
+| 認得的名字 | 設定區裡的**任何一個**（表格那一列列的那些），外加 `AI_SHARE_CODE` |
+| `AI_SHARE_CODE` | 只換 `AI_CONNECTION` 的第三段，provider 和端點原封不動 —— 三段裡只有它是憑證，不必把端點也抄一份過去（抄兩份遲早有一份是舊的）|
+| 格式 | 一行一個 `名字 = 值`，只切第一個 `=`。值裡有 `=`、`:`、`%`、空白都沒關係；成對的引號會去掉 |
+| 空值 | 等於沒設定，落回設定區（和 `get_env_var` 同一條規矩）|
+
+喊話的情形（都走 stderr，所以在 `run.log` 裡看不到，命令列下才看得見）：
+
+* 檔案**不在** —— 不喊，那不是錯誤，是「我沒要用它」。
+* 檔案在、**讀不到** —— 喊一聲並退回設定區。不靜靜退回的理由：那會拿著
+  `PUT_YOUR_...` 去打 API，症狀是一個看不懂的 401。
+* 同群組／其他人也**讀得到** —— 喊一聲。放寬權限等於白搬一趟。
+* 某一行**沒有 `=`**、或名字**不認得** —— 各喊一聲，那一行略過，其餘照吃。
+  （打錯名字不會悄悄沒效果，這一點和設定區搬不過去時的那聲警告是同一個用意。）
+
+> 不用 `configparser`：它預設把值裡的 `%` 當插值語法，而 API key 裡有 `%` 一點都
+> 不稀奇 —— 那會變成一個看不懂的 `InterpolationSyntaxError`。也不用 JSON：這個檔
+> 是手打的，JSON 的引號和逗號只會讓人打錯。
+
+⚠️ 這件事解決的是「同事隨手 `cat` 就看到」。**它擋不住能用那個帳號執行程式的人**
+—— 腳本自己要讀得到，所以那個身分一定讀得到。真要連執行者都擋，得把呼叫
+Confluence／AI 那一段搬到另一台機器的服務去，那是另一個題目。
 
 ### 出事之後要去哪裡看：落地的那一份 log
 
@@ -1147,6 +1201,10 @@ python tools/collect_rules_from_confluence.py "v1.0, ssd, feat, p1"
 ---
 
 ## 4. 填設定、開始跑
+
+> 打包成單一檔上傳到那個系統時，下面這四個值**建議改放旁邊的 `add_note.conf`**，
+> 不要填在檔案裡（見第 1 節「憑證不要填在單一檔裡」）。在 `tools/` 底下直接跑
+> 這幾支的時候照下面填就好。
 
 ### 4.1 填四個值
 
