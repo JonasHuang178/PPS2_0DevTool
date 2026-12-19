@@ -28,17 +28,9 @@ const int kPathRole = Qt::UserRole + 1;
 
 // 右鍵選單用得到的幾支腳本與資料夾。相對於執行檔目錄，和別處同一個基準
 // （見 PythonRunner::resolveScriptPath）。
-const char *kExportJiraScript =
-        "scripts/log_info/export_jira_report/log_info_export_jira_report.py";
-const char *kUpdateJiraScript =
-        "scripts/log_info/export_jira_report/log_info_update_jira.py";
+const char *kCommentJiraScript = "scripts/log_info/log_info_comment_jira.py";
 const char *kRunLogScript = "scripts/log_info/log_info_run_log_script.py";
 const char *kLogScriptRoot = "scripts/log_info/log_script";
-
-// 右鍵的 Update Jira 用哪一個報告樣式。固定 Normal —— 右鍵選單沒有地方可以
-// 讓人挑樣式，而「一份 log 要長什麼樣」和整批匯出時該是同一種。
-const char *kContextFunction =
-        "scripts/log_info/export_jira_report/function/Normal";
 
 // 一個 Log Script 資料夾必須有的那一支。
 const char *kLogScriptEntry = "log_script.py";
@@ -455,7 +447,7 @@ void LogInfo::updateJiraWithLog(const QString &logPath)
     bool accepted = false;
     const QString key = QInputDialog::getText(
                 Q_NULLPTR, QString("Update Jira"),
-                QString("「%1」的報告會以一則 comment 加到那張單上，"
+                QString("「%1」會上傳成那張單的附件，並留一則 comment。"
                         "描述不動。\n\nJira issue key（例如 PROJ-123）：")
                 .arg(name),
                 QLineEdit::Normal, QString(), &accepted).trimmed();
@@ -463,47 +455,16 @@ void LogInfo::updateJiraWithLog(const QString &logPath)
     if (!accepted || key.isEmpty())
         return;
 
-    // 第一步：把那一份 log 產成報告。用整批匯出那一支，只是清單只有一筆。
     QJsonObject params;
-    params.insert(QString("function_dir"),
-                  QDir::toNativeSeparators(
-                      PythonRunner::resolveScriptPath(QString(kContextFunction))));
-    params.insert(QString("log_paths"), QJsonArray({logPath}));
-    params.insert(QString("only_failed"), false);
-    params.insert(QString("archive_path"), QString());
-    params.insert(QString("gitlab_repo_path"), QString());
+    params.insert(QString("issue_key"), key);
+    params.insert(QString("log_path"), logPath);
+
+    QTDebug(QString("[Log Info] Update Jira：%1 -> %2").arg(name, key));
 
     m_shell->runFunctionScript(
-                functionName(), QString(kExportJiraScript),
-                QString("export_jira_report"), params,
-                [this, logPath, key](const PythonRunner::PythonRunnerResult &result) {
-        if (!result.success) {
-            m_shell->showUI_ErrorMessageBox(
-                        QString("產生報告失敗：%1")
-                        .arg(result.message.isEmpty()
-                             ? QString("腳本沒有回傳結果") : result.message));
-            return;
-        }
-        postCommentToJira(logPath, key,
-                          result.data.value(QString("html")).toString());
-    });
-}
-
-void LogInfo::postCommentToJira(const QString &logPath, const QString &issueKey,
-                                const QString &report)
-{
-    Q_UNUSED(logPath);
-
-    QJsonObject params;
-    params.insert(QString("issue_key"), issueKey);
-    params.insert(QString("content"), report);
-    params.insert(QString("archive_path"), QString());
-    params.insert(QString("mode"), QString("comment"));
-
-    m_shell->runFunctionScript(
-                functionName(), QString(kUpdateJiraScript),
-                QString("update_jira"), params,
-                [this, issueKey](const PythonRunner::PythonRunnerResult &result) {
+                functionName(), QString(kCommentJiraScript),
+                QString("comment_jira"), params,
+                [this, key](const PythonRunner::PythonRunnerResult &result) {
         if (!result.success) {
             m_shell->showUI_ErrorMessageBox(
                         QString("Update Jira 失敗：%1")
@@ -514,7 +475,7 @@ void LogInfo::postCommentToJira(const QString &logPath, const QString &issueKey,
 
         const QString url = result.data.value(QString("issue_url")).toString();
         QString text = result.message.isEmpty()
-                ? QString("已更新 %1").arg(issueKey) : result.message;
+                ? QString("已更新 %1").arg(key) : result.message;
         if (!url.isEmpty())
             text += QString("\n\n%1").arg(url);
         m_shell->showUI_InfoMessageBox(text);

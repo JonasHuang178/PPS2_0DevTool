@@ -1,0 +1,218 @@
+#!/usr/bin/env python3
+"""Log Info —— 把**一份** log 上傳到 Jira，並留一則說明它的 comment。
+
+    python log_info_comment_jira.py --help
+    python log_info_comment_jira.py --dump-config > run.json
+    python log_info_comment_jira.py --request run.json
+
+log 清單上按右鍵 → Update Jira。做兩件事，順序固定：
+
+    1. 把那個 log 檔案上傳成該 issue 的附件
+    2. 留一則 comment，內容由下面的模板產生，裡面帶著剛才那個附件的連結
+
+**先上傳再留言**：留言裡要放附件的網址，而那個網址要上傳完才知道。反過來
+做的話，留言會指向一個還不存在的東西。
+
+這一支**不是可重入的**：跑兩次就是兩個附件、兩則留言。它由使用者按右鍵觸發，
+每按一次就是他要再送一次。
+"""
+
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(
+    os.path.dirname(os.path.abspath(__file__))))
+
+import script_io
+import log_info
+from log_info import export_document
+from script_utils import jira_utils
+from script_utils import logger
+
+
+# ===========================================================================
+# 模板 —— 要改留言長什麼樣，改這一段就好
+# ===========================================================================
+
+# 大括號裡的名字會被換成那一份 log 的值，其餘原樣送出。可以用的名字：
+#
+#   result        最終判定（PASS / FAIL；抓不到時是 UNKNOWN）
+#   fw_version    FW 版本（Device Info 的 Version-Minor）
+#   fw_minor      只要 Minor 那一段
+#   log_link      剛上傳的那個附件的連結（見 LOG_LINK_FORMAT）
+#   log_name      log 的檔名
+#   pattern       Pattern 名稱
+#   category      Pattern 的 category
+#   version       Pattern 的版號
+#   author        Pattern 的作者
+#   execute_time  執行時間（HH:MM:SS）
+#   issue_key     這次要更新的 issue
+#
+# 寫錯名字不會默默變成空白：產留言時就會失敗，並指出可以用的有哪些。
+COMMENT_TEMPLATE = """本次測試結果: {result}
+所使用的 FW Version 是: {fw_version}
+log: {log_link}"""
+
+# 模板裡的換行要換成什麼。
+#
+# 你們的 Jira 把內容存成 HTML（描述欄已經確認過），而 HTML 裡的換行不會換行
+# —— 不轉的話三行會擠成一行。如果留言那一欄其實吃的是 Jira 自己的 wiki
+# markup，把這裡改成 "\\n" 就好。
+LINE_BREAK = "<br/>\n"
+
+# 附件連結的寫法。改成 wiki markup 的話是 "[{name}|{url}]"。
+LOG_LINK_FORMAT = '<a href="{url}">{name}</a>'
+
+# 上傳失敗、或 Jira 沒回網址時，連結那一格放什麼。留檔名而不是留空 ——
+# 空白會讓人以為那一行壞了，檔名至少說得出是哪一份。
+LOG_LINK_FALLBACK = "{name}"
+
+# 抓不到判定時填這個。空字串會讓那一行看起來像沒寫完。
+UNKNOWN_RESULT = "UNKNOWN"
+
+
+# ===========================================================================
+
+
+REQUEST_VERSION = "2.0.0"
+ACTION          = "comment_jira"
+DESCRIPTION     = "把一份 log 上傳到 Jira issue，並留一則 comment"
+
+
+def main():
+    req = script_io.parse_request(
+        action=ACTION,
+        description=DESCRIPTION,
+        request_version=REQUEST_VERSION,
+
+        config=[
+            script_io.cfg("Jira_Server_URL", required=True,
+                          help="Jira 伺服器位址"),
+            script_io.cfg("Jira_Access_Token", required=True,
+                          help="Jira 存取權杖"),
+            script_io.cfg("Jira_Verify_SSL",
+                          help="Jira 連線是否驗證憑證，預設驗證"),
+        ],
+        params=[
+            script_io.arg("issue_key", required=True,
+                          help="要更新的 issue，例如 PROJ-123"),
+            script_io.arg("log_path", required=True,
+                          help="要上傳的那一份 log 的完整路徑"),
+        ],
+    )
+
+    logger.info("%s %s", log_info.FEATURE_NAME, log_info.FEATURE_VERSION)
+
+    base_url   = req["config"]["Jira_Server_URL"]
+    token      = req["config"]["Jira_Access_Token"]
+    verify_ssl = str(req["config"].get("Jira_Verify_SSL", "true")
+                     ).strip().lower() != "false"
+    key        = req["params"]["issue_key"].strip()
+    log_path   = req["params"]["log_path"]
+
+    if not key:
+        script_io.reply_fail("沒有指定要更新哪一張 issue", code="JIRA_NO_KEY")
+        return
+    if not os.path.isfile(log_path):
+        script_io.reply_fail("log 檔案不存在：%s" % log_path,
+                             code="LOG_FILE_NOT_FOUND")
+        return
+
+    script_io.progress("解析 log…")
+
+    document, _ok, _failed = export_document.build_document(
+        [log_path], req["source_path"])
+    entry = document["logs"][0]
+
+    script_io.progress("上傳 %s…" % os.path.basename(log_path))
+
+    try:
+        uploaded = jira_utils.add_issue_attachment(base_url, token, key,
+                                                   log_path,
+                                                   verify_ssl=verify_ssl)
+    except jira_utils.JiraError as exc:
+        # 附件失敗就不留言了：留言的第三行要放那個附件的連結，而那個連結
+        # 會指向不存在的東西。留一則「log: 檔名」的言比沒有留言更難查。
+        script_io.reply_fail("上傳 log 到 %s 失敗：%s" % (key, exc),
+                             code="JIRA_ATTACH_FAILED")
+        return
+
+    url = _attachment_url(uploaded)
+    name = os.path.basename(log_path)
+    link = (LOG_LINK_FORMAT if url else LOG_LINK_FALLBACK).format(url=url,
+                                                                  name=name)
+
+    try:
+        comment = _render(entry, key, name, link)
+    except KeyError as exc:
+        script_io.reply_fail(
+            "COMMENT_TEMPLATE 裡的 %s 不是可以用的名字，可以用的有：%s"
+            % (exc, "、".join(sorted(_fields(entry, key, name, link)))),
+            code="JIRA_TEMPLATE_BAD_FIELD")
+        return
+
+    script_io.progress("新增 comment…")
+
+    try:
+        jira_utils.add_issue_comment(base_url, token, key, comment,
+                                     verify_ssl=verify_ssl)
+    except jira_utils.JiraError as exc:
+        script_io.reply_fail("在 %s 新增 comment 失敗：%s" % (key, exc),
+                             code="JIRA_COMMENT_FAILED")
+        return
+
+    script_io.reply(
+        message="已上傳 %s 並在 %s 留言" % (name, key),
+        detail="" if url else "Jira 沒有回附件網址，留言裡只放了檔名",
+        data={
+            "issue_key": key,
+            "issue_url": "%s/browse/%s" % (base_url.rstrip("/"), key),
+            "attached":  name,
+            "comment":   comment,
+        },
+    )
+
+
+def _attachment_url(uploaded):
+    """從上傳的回應裡取附件網址；取不到回空字串。
+
+    Jira 回的是一個陣列（一次可以傳好幾個），我們只傳一個，所以取第一筆。
+    取不到不是錯誤 —— 留言照樣留得成，只是第三行沒有連結。
+    """
+    if isinstance(uploaded, list) and uploaded:
+        first = uploaded[0]
+        if isinstance(first, dict):
+            return first.get("content") or ""
+    return ""
+
+
+def _fields(entry, key, name, link):
+    """模板可以用的名字。解析不出來的 log 也要有值，所以全部走空字串。"""
+    info = entry["info"]
+    device = info["device"]
+    fw = "%s-%s" % (device["version"], device["minor"]) \
+        if (device["version"] or device["minor"]) else ""
+
+    return {
+        "result":       info["log"]["result"] or UNKNOWN_RESULT,
+        "fw_version":   fw,
+        "fw_minor":     device["minor"],
+        "log_link":     link,
+        "log_name":     name,
+        "pattern":      info["pattern"]["name"],
+        "category":     info["pattern"]["category"],
+        "version":      info["pattern"]["version"],
+        "author":       info["pattern"]["author"],
+        "execute_time": info["log"]["execute_time"],
+        "issue_key":    key,
+    }
+
+
+def _render(entry, key, name, link):
+    """套模板，再把換行換成 LINE_BREAK。"""
+    text = COMMENT_TEMPLATE.format(**_fields(entry, key, name, link))
+    return LINE_BREAK.join(text.splitlines())
+
+
+if __name__ == "__main__":
+    script_io.run(main)

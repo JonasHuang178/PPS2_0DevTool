@@ -129,13 +129,7 @@ private:
     void openReportDialog(const ReportDialog::Kind &kind);
 
     // 右鍵選單的三個動作。logPath 是點到的那一筆。
-    //
-    // Update Jira 要兩步：先把那一份 log 產成報告，再把報告貼成一則 comment。
-    // 分兩支腳本而不是合成一支：產報告那一支已經在了，而「產出」與「送出去」
-    // 本來就是兩個決定（見 scripts/log_info/export_jira_report/README.md）。
     void updateJiraWithLog(const QString &logPath);
-    void postCommentToJira(const QString &logPath, const QString &issueKey,
-                           const QString &report);
     void runLogScript(const QString &logPath, const QString &scriptDir);
 
     // scripts/log_info/log_script/ 底下的那幾個資料夾（名稱 → 完整路徑）。

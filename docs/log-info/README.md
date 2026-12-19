@@ -36,7 +36,7 @@
 | 項目 | 做什麼 |
 |---|---|
 | `Create Jira` | **還沒做**，停用但看得見 |
-| `Update Jira` | 問一個 issue key，把那一份 log 的報告（`Normal` 樣式）以**一則 comment** 加到那張單上。描述不動 |
+| `Update Jira` | 問一個 issue key，把那一份 **log 檔案上傳成附件**，再留一則 comment（內容由模板產生，裡面帶著附件的連結）。描述不動 |
 | `Execute Log Script` | 子選單，列出 `scripts/log_info/log_script/` 底下的腳本。輸出顯示在共用的結果視窗裡 |
 
 設定檔沒有 Jira（`Jira_Server_URL` / `Jira_Access_Token`）時，前兩項停用，
@@ -44,6 +44,18 @@ tooltip 寫出缺哪一個 —— 可按卻一定失敗，是把問題推到最�
 
 `Update Jira` 走 comment 而不是描述：一份 log 的東西插進整張單描述的最上面，
 會把那張單的重點擠下去。整批匯出的結果視窗那顆 `Update to Jira` 才是改描述。
+
+留言的內容由 `scripts/log_info/log_info_comment_jira.py` **最上面的模板**決定，
+預設長這樣：
+
+```
+本次測試結果: FAIL
+所使用的 FW Version 是: EDFM10.3-000057
+log: sample_fail.log      ← 連到剛上傳的那個附件
+```
+
+順序是**先上傳再留言**：留言裡要放附件的網址，而那個網址要上傳完才知道。
+上傳失敗就不留言 —— 留一則指向不存在的東西的言，比沒有留言更難查。
 
 怎麼寫一個 Log Script：見
 [`scripts/log_info/log_script/README.md`](../../scripts/log_info/log_script/README.md)。
