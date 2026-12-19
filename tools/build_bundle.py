@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """把 tools 底下那四支打包成**一個** .py —— 給「只能上傳一個檔案」的系統用。
 
-    python tools/build_single_file.py
+    python tools/build_bundle.py
 
 產出 tools/add_analysis_note.py：一個檔案，把 log 丟給它就吐出要貼的那段文字。
 
@@ -25,8 +25,8 @@
 支的原始碼**原封不動**存成一個字串，執行時各自 exec 進自己的模組命名空間，再
 註冊到 sys.modules：
 
-    sys.modules["analyze_log"]           ← run_all 要的是這個名字
-    sys.modules["format_report_note"]
+    sys.modules["make_report"]           ← run_all 要的是這個名字
+    sys.modules["make_note"]
 
 所以每一支在單一檔裡看到的命名空間，和它單獨被 import 時**一模一樣**：來源不
 必改一個字，撞名也不可能發生。`from script_utils import …` 不被攔，直接走到機
@@ -62,27 +62,27 @@ OUT_NAME = "add_analysis_note.py"
 # 要內嵌的來源，**順序就是相依順序**（被依賴的排前面）。
 #   (模組名, 路徑（相對於專案根）, 在不在 script_utils 這個套件底下)
 SOURCES = (
-    ("collect_rules_from_confluence", "tools/collect_rules_from_confluence.py", False),
-    ("analyze_log", "tools/analyze_log.py", False),
-    ("format_report_note", "tools/format_report_note.py", False),
+    ("get_rules", "tools/get_rules.py", False),
+    ("make_report", "tools/make_report.py", False),
+    ("make_note", "tools/make_note.py", False),
     ("run_all", "tools/run_all.py", False),
-    ("fa_entry", "tools/fa_entry.py", False),
+    ("host_entry", "tools/host_entry.py", False),
 )
 
-# 進來就先 exec 的那幾支。現在是空的：四支都有副作用（analyze_log 一被 import
-# 就去載 rules.json），所以全部延後，誰要用了才 exec。
+# 進來就先 exec 的那幾支。現在是空的：四支都有副作用（make_report 一被 import
+# 就去載 02_rules.json），所以全部延後，誰要用了才 exec。
 EAGER = ()
 
-# 真的要用到才 exec 的那幾支。analyze_log 一被 import 就會去載 rules.json
+# 真的要用到才 exec 的那幾支。make_report 一被 import 就會去載 02_rules.json
 # （它自己那段 `if __name__ != "__main__"`），所以它一定要等第一步收完規則。
-LAZY = ("collect_rules_from_confluence", "analyze_log", "format_report_note",
+LAZY = ("get_rules", "make_report", "make_note",
         "run_all")
 
 # 腳本檔名 → 模組名。run_all 把腳本路徑交給 subprocess，內嵌版靠這張表換回模組。
 BY_SCRIPT = {
-    "collect_rules_from_confluence.py": "collect_rules_from_confluence",
-    "analyze_log.py": "analyze_log",
-    "format_report_note.py": "format_report_note",
+    "get_rules.py": "get_rules",
+    "make_report.py": "make_report",
+    "make_note.py": "make_note",
 }
 
 # 產出檔最上面那個設定區：變數名 → 它住在哪一支的設定區。
@@ -97,50 +97,50 @@ SETTINGS = (
      "頁面階層第一層的頁面名稱（固定不變的那一層，產品）", True),
     ("PATH_LEVEL_2_WHEN_MISSING", "run_all",
      "log 裡沒有 APP Release Version 時，第二層用這個字串", True),
-    ("TITLE_FORMAT", "collect_rules_from_confluence",
+    ("TITLE_FORMAT", "get_rules",
      "路徑的某一層在頁面上叫什麼標題。path＝整條串起來（一定唯一）、"
      "name＝只有這一層自己的名字", True),
-    ("TITLE_PREFIX_LEVELS", "collect_rules_from_confluence",
+    ("TITLE_PREFIX_LEVELS", "get_rules",
      "path 的例外：{層號: (前綴要帶的層號, ...)}。列到的那幾層唯一性就變成靠"
      "假設的，見那一支的設定區", True),
-    ("TITLE_JOIN", "collect_rules_from_confluence",
+    ("TITLE_JOIN", "get_rules",
      "前綴和這一層的名字之間用什麼串", True),
-    ("REQUIRED_DEPTH", "collect_rules_from_confluence",
+    ("REQUIRED_DEPTH", "get_rules",
      "前幾層一定要有。走不到的那一層以下不收，前面幾層照收。要讓第二層也能"
      "往下退就填 0（填 None 等於不覆寫，見上面）", True),
-    ("CONFLUENCE_URL", "collect_rules_from_confluence",
+    ("CONFLUENCE_URL", "get_rules",
      "Confluence 站台根網址，例如 https://wiki.example.com"),
-    ("CONFLUENCE_TOKEN", "collect_rules_from_confluence",
+    ("CONFLUENCE_TOKEN", "get_rules",
      "Confluence 的 personal access token（和 Jira 的 PAT 不能互用）"),
-    ("ROOT_PAGE", "collect_rules_from_confluence",
+    ("ROOT_PAGE", "get_rules",
      "版本頁（v1.0、v2.0…）的共同父頁面，數字 id 或網址。--all 要從這裡起步"),
-    ("SPACE_KEY", "collect_rules_from_confluence",
+    ("SPACE_KEY", "get_rules",
      "空間代號。只在沒填 ROOT_PAGE、改用「空間＋標題」找第一層時用到"),
-    ("NOTE_LINK_FORMAT", "collect_rules_from_confluence",
+    ("NOTE_LINK_FORMAT", "get_rules",
      "測項說明裡的超連結寫成什麼樣子。預設是 Jira 的 [顯示文字|網址]；"
      "填 \"\" 就只留顯示文字，網址丟掉", True),
-    ("MAIN_SECTIONS", "analyze_log",
+    ("MAIN_SECTIONS", "make_report",
      "判 main 時 prompt 裡放 log 的哪幾段。預設只有 main；額外資訊的規則指到"
      "前面那段欄位時改成 (\"front_info\", \"main\")", True),
-    ("HOST_OUT_DIR", "fa_entry",
+    ("HOST_OUT_DIR", "host_entry",
      "那個系統上，四個產物寫到哪。空字串＝每次跑開一個臨時資料夾（腳本自己"
      "旁邊可能唯讀，而且同時跑兩個單號會互相蓋掉）", True),
-    ("HOST_VERBOSE", "fa_entry",
+    ("HOST_VERBOSE", "host_entry",
      "那個系統上要不要打開 DEBUG（等於命令列的 -v）", True),
-    ("HOST_EMIT_ON_FAIL", "fa_entry",
+    ("HOST_EMIT_ON_FAIL", "host_entry",
      "失敗的時候要不要 emit 一段錯誤文字（內容帶那幾行 ERROR）。"
      "False＝不 emit，只回非 0", True),
-    ("HOST_LOG_DIR", "fa_entry",
+    ("HOST_LOG_DIR", "host_entry",
      "run.log、runs.jsonl 與四個產物放哪。底下再分 <日期>/<時間>-<單號> 兩層。"
      "留空＝跟著 HOST_OUT_DIR；兩個都空就用臨時資料夾（會被系統清掉，"
      "建議填一個固定路徑）"),
-    ("HOST_FILE_VERBOSE", "fa_entry",
+    ("HOST_FILE_VERBOSE", "host_entry",
      "run.log 要不要連 DEBUG 一起寫。True＝prompt 全文、AI 的原始回覆都留下來；"
      "送給那個系統的那一路不受影響（由 HOST_VERBOSE 決定）", True),
-    ("AI_CONNECTION", "analyze_log",
+    ("AI_CONNECTION", "make_report",
      "AI 連線字串，格式 provider:endpoint:shareCode"),
-    ("AI_API_KEY", "analyze_log", "AI 的 API key"),
-    ("AI_FAIL_REPORT", "analyze_log",
+    ("AI_API_KEY", "make_report", "AI 的 API key"),
+    ("AI_FAIL_REPORT", "make_report",
      "AI 那一通打不通（逾時、連不上）時要不要照樣產出報告。True＝照樣產出，"
      "判定那一筆寫「AI 分析失敗」、回傳 0；False＝回傳 1，什麼都不產出", True),
 )
@@ -162,22 +162,22 @@ HEADER = '''#!/usr/bin/env python3
 
     python @@OUT@@ mylog.log
     python @@OUT@@ mylog.log --out-dir ./out
-    python @@OUT@@ mylog.log --skip-collect  # 用現成的 rules.json
+    python @@OUT@@ mylog.log --skip-collect  # 用現成的 02_rules.json
     python @@OUT@@ mylog.log --phase pre     # 指定判哪一段
 
 依序做四件事，和分開跑那三支腳本完全一樣（第一步在這個行程裡做）：
 
-    1. 解析 log，順手組出去 Confluence 的那四層路徑  →  log.json
-    2. 照那條路徑走頁面階層收規則                    →  rules.json
-    3. 組 prompt、問 AI、四道守門、組報告            →  report.json
-    4. 把報告排成要貼的那一段文字                    →  note.txt
+    1. 解析 log，順手組出去 Confluence 的那四層路徑  →  01_log.json
+    2. 照那條路徑走頁面階層收規則                    →  02_rules.json
+    3. 組 prompt、問 AI、四道守門、組報告            →  03_report.json
+    4. 把報告排成要貼的那一段文字                    →  04_note.txt
 
 那四層是：固定的 PATH_LEVEL_1（產品）、log 裡的 APP Release Version（沒有就用
 PATH_LEVEL_2_WHEN_MISSING）、Category、Pattern Name。兩個都在下面的設定區。
 
 那個系統（fa_helper 匯入得到的環境）上不吃命令列，`python @@OUT@@` 就跑：log
 路徑向 fa.log_file() 要、訊息走 fa.log()、結果走 fa.emit()。轉接在內嵌的
-fa_entry 裡，對接的那五個函式與幾個開關都在它的「對接區」。
+host_entry 裡，對接的那五個函式與幾個開關都在它的「對接區」。
 
 跑得動要兩件事：
 
@@ -187,11 +187,11 @@ fa_entry 裡，對接的那五個函式與幾個開關都在它的「對接區�
 
 ===========================================================================
  這個檔案是**產生物，不要手改**。
- 它由 tools/build_single_file.py 把下面這幾支的原始碼原封不動包起來：
+ 它由 tools/build_bundle.py 把下面這幾支的原始碼原封不動包起來：
 
 @@LISTING@@
 
- 改行為請改那幾支，再跑一次 `python tools/build_single_file.py`。
+ 改行為請改那幾支，再跑一次 `python tools/build_bundle.py`。
  手改這個檔案的話，下一次打包就把你的修改蓋掉。
 ===========================================================================
 """
@@ -458,8 +458,8 @@ def _module(name):
     where = os.path.abspath(__file__)
 
     mod = types.ModuleType(name)
-    # __file__ 指到這個單一檔。內嵌的那幾支拿它算 _HERE，所以 rules.json、
-    # report.json、test.log 這些預設路徑就落在這個檔案旁邊 —— 正是要的。
+    # __file__ 指到這個單一檔。內嵌的那幾支拿它算 _HERE，所以 02_rules.json、
+    # 03_report.json、test.log 這些預設路徑就落在這個檔案旁邊 —— 正是要的。
     mod.__file__ = where
     mod.__doc__ = None
 
@@ -527,9 +527,9 @@ def main():
     if not _IN_PACKAGE and not _check_utils():
         return 1
 
-    # 先問 fa_entry：那個系統上要換掉 logger，而那四支一被 exec 就把
+    # 先問 host_entry：那個系統上要換掉 logger，而那四支一被 exec 就把
     # `from script_utils import logger` 綁死了，所以換要在它們之前。
-    entry = _module("fa_entry")
+    entry = _module("host_entry")
     host = entry.start()
 
     for name in _EAGER:
@@ -581,7 +581,7 @@ def _check(name, path, source):
     if QUOTE in source:
         raise SystemExit(
             "%s（%s）裡出現了 %s —— 內嵌用的就是這個引號，包不起來。\n"
-            "把那幾個字改掉，或改 build_single_file.py 的 QUOTE。" % (name, path, QUOTE))
+            "把那幾個字改掉，或改 build_bundle.py 的 QUOTE。" % (name, path, QUOTE))
     if source.rstrip("\n").endswith("\\"):
         raise SystemExit("%s（%s）最後一行以反斜線結尾，r字串不能這樣結尾" % (name, path))
     try:

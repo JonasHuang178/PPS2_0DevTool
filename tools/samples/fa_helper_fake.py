@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""假的 fa_helper，只為了在本機驗 host 模式的轉接（見 fa_entry.py）。
+"""假的 fa_helper，只為了在本機驗 host 模式的轉接（見 host_entry.py）。
 
 那個系統的 fa_helper 不在這台機器上，但 host 模式只靠「fa_helper 匯入得到」
 判斷，所以放一份同名的假貨就能把整條路徑走完一次 —— 不必為了試一行改動上傳。

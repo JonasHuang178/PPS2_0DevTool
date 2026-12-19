@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""把 analyze_log.py 產生的報告 JSON，讀成一段可以往別處貼的文字。
+"""把 make_report.py 產生的報告 JSON，讀成一段可以往別處貼的文字。
 
-輸入是 analyze_log.py 以 -o 寫出來的那個檔案，輸出是純文字，版面如下：
+輸入是 make_report.py 以 -o 寫出來的那個檔案，輸出是純文字，版面如下：
 
     [Append Analysis Note]
     *測項說明*
@@ -21,9 +21,9 @@
 
 用法：
 
-    python tools/format_report_note.py report.json
-    python tools/format_report_note.py report.json -o summary.txt
-    python tools/format_report_note.py            # 用設定區的 REPORT_JSON
+    python tools/make_note.py 03_report.json
+    python tools/make_note.py 03_report.json -o summary.txt
+    python tools/make_note.py            # 用設定區的 REPORT_JSON
 
 和報告 JSON 裡那個 "report" 欄位的差別：那是給人在終端機上看的，有 [額外資訊]
 這種標頭、有筆數；本程式組的是往別處貼的那一份，開頭是自己的標記、沒有筆數。
@@ -164,7 +164,7 @@ EXTRACT_ITEM_CONT = "{text}"
 # 一條都沒有時印什麼。不想印就設成 ""。
 EXTRACT_NONE = "* （沒有抓到額外資訊）"
 
-# 程式碼框的圍欄。句子裡有 <區段> 的規則，analyze_log.py 會把那一段圍起來
+# 程式碼框的圍欄。句子裡有 <區段> 的規則，make_report.py 會把那一段圍起來
 # （它那邊有同名的兩個設定，兩邊要一樣）。
 #
 # 圍欄那兩行、以及框裡的每一行，**不套上面的樣板也不去掉縮排** —— 框裡的東西
@@ -200,8 +200,8 @@ STRIP_TAIL_MARKS = False
 TAIL_MARKS = "。．.，,、；;：: \t\u3000"
 
 # 沒給 JSON 路徑時讀哪一份。相對於這個檔案所在的資料夾（tools/），
-# 和 analyze_log.py 的 REPORT_JSON 一致。
-REPORT_JSON = "report.json"
+# 和 make_report.py 的 REPORT_JSON 一致。
+REPORT_JSON = "03_report.json"
 
 # ===========================================================================
 
@@ -462,7 +462,7 @@ def load_report(path):
     """讀報告 JSON。讀不到或形狀不對就講清楚是哪一種，不要只丟一個堆疊。"""
     if not os.path.isfile(path):
         raise SystemExit("找不到報告 JSON：%s\n"
-                         "（那是 analyze_log.py 加 -o 寫出來的檔案）"
+                         "（那是 make_report.py 加 -o 寫出來的檔案）"
                          % path)
     try:
         with open(path, "r", encoding="utf-8") as handle:
@@ -475,16 +475,16 @@ def load_report(path):
                          % type(report).__name__)
 
     # 認不認得這份檔案，看的是 "verdict" 或 "report" —— **不能看 "extracts"**：
-    # rules.json 裡也有一個叫 extracts 的鍵（那是規則，不是抓到的訊息），拿它當
+    # 02_rules.json 裡也有一個叫 extracts 的鍵（那是規則，不是抓到的訊息），拿它當
     # 依據的話，餵錯檔案會安靜地輸出「沒有抓到任何額外資訊」，而那句話讀起來
     # 完全合理，看不出是餵錯了。
     if not any(key in report for key in ("verdict", "report")):
         if "cases" in report:
             raise SystemExit(
-                "%s 是 rules.json（規則），不是報告 JSON。\n"
-                "報告是 analyze_log.py 加 -o 寫出來的那一份。" % path)
+                "%s 是 02_rules.json（規則），不是報告 JSON。\n"
+                "報告是 make_report.py 加 -o 寫出來的那一份。" % path)
         raise SystemExit(
-            "%s 看起來不是 analyze_log.py 的報告 JSON"
+            "%s 看起來不是 make_report.py 的報告 JSON"
             "（找不到 verdict 或 report 這兩個鍵）。" % path)
 
     # extracts／verdict 是空的就當「什麼都沒抓到」，那有話可說，不算錯。
@@ -511,10 +511,10 @@ def main():
         pass
 
     parser = argparse.ArgumentParser(
-        description="把 analyze_log.py 的報告 JSON 讀成一段白話",
-        epilog="例：%(prog)s report.json -o summary.txt")
+        description="把 make_report.py 的報告 JSON 讀成一段白話",
+        epilog="例：%(prog)s 03_report.json -o summary.txt")
     parser.add_argument("report", nargs="?", metavar="報告 JSON",
-                        help="analyze_log.py 加 -o 寫出來的檔案；"
+                        help="make_report.py 加 -o 寫出來的檔案；"
                              "不給就用設定區的 REPORT_JSON")
     parser.add_argument("-o", "--out", metavar="檔案",
                         help="把這段話寫成純文字檔；不給就只印在畫面上")

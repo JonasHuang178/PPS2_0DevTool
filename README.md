@@ -114,13 +114,17 @@ PPS2_0DevTool/
 │   │                         呼叫管線上 —— 用之前先讀 tools/README.md
 │   ├── README.md             這一區的使用說明：頁面要長什麼樣、怎麼跑、出錯怎麼查
 │   │
-│   │                         Confluence 規則 log 分析，三支一條流程：
-│   ├── collect_rules_from_confluence.py
-│   │                         走頁面階層，把規則表格收成 rules.json
-│   ├── analyze_log.py        讀 rules.json，依規則分析一份 log（呼叫 AI）
-│   ├── format_report_note.py 把分析結果排成一段可以往別處貼的文字
+│   │                         add_analysis_note —— 依 Confluence 上的規則分析
+│   │                         一份 log，產出往 Jira 貼的那一段文字。四步：
+│   ├── run_all.py            驅動四步（讀 log → 收規則 → 分析 → 組文字）
+│   ├── get_rules.py          走頁面階層，把規則表格收成 02_rules.json
+│   ├── make_report.py        依規則分析一份 log（呼叫 AI），產出 03_report.json
+│   ├── make_note.py          把報告排成 04_note.txt，貼進 Jira 的就是它
+│   ├── show_log.py           切段檢視器，只印給人看、不參與分析
+│   ├── host_entry.py         轉接只跑 `python add_analysis_note.py` 的那個系統
+│   ├── build_bundle.py       把上面五支打包成單一檔 add_analysis_note.py
 │   ├── test.log              範例 log，不給路徑時分析的就是它
-│   │                         （rules.json 與 report.json 是產生物，不納入版控）
+│   │                         （四個產物與單一檔都是產生物，不納入版控）
 │   │
 │   └── make_app_icon.py      圖示資產產生腳本（與上面無關，只有換圖示時才跑）
 │

@@ -4,18 +4,18 @@
 這**不是**工具執行時會用到的東西，也不是 Qt 走的路徑 —— 它是開發與驗證用的
 命令列外殼，包著 `scripts/script_utils/pps_log_utils.py`：
 
-    python3 tools/pps_log.py test.log            切段摘要
-    python3 tools/pps_log.py test.log --json     完整的 JSON
-    python3 tools/pps_log.py test.log --lines    摘要 + 每段的前後幾行
-    python3 tools/pps_log.py test.log --markers  找出長得像邊界的每一行
+    python3 tools/show_log.py test.log            切段摘要
+    python3 tools/show_log.py test.log --json     完整的 JSON
+    python3 tools/show_log.py test.log --lines    摘要 + 每段的前後幾行
+    python3 tools/show_log.py test.log --markers  找出長得像邊界的每一行
 
 拿到一份新的 log、或懷疑邊界切錯時，第一件事就是跑這支看行號對不對。
 
 `--json --text` 多帶每一段的原始行。那一份是**自足**的 —— 分析那一步不必再回頭
 讀 log 檔 —— 而它就是分析流程的**第一步**（見 tools/README.md 第 1 節）：
 
-    python3 tools/pps_log.py mylog.log --json --text > log.json
-    python3 tools/analyze_log.py --log-json log.json -o report.json
+    python3 tools/show_log.py mylog.log --json --text > 01_log.json
+    python3 tools/make_report.py --log-json 01_log.json -o 03_report.json
 
 兩步之間只傳 JSON，解析 log 的規則就只有這一支（和它底下的 pps_log_utils.py）
 在碰 —— 分析那一支看到的是已經切好的段落，不是一份它得自己再猜一次的文字。
@@ -334,7 +334,7 @@ def main():
                         help="印出完整的 JSON，而不是摘要")
     parser.add_argument("--text", action="store_true",
                         help="搭配 --json：每一段多帶 text（那一段的原始行）。"
-                             "analyze_log.py --log-json 吃的就是這一份")
+                             "make_report.py --log-json 吃的就是這一份")
     parser.add_argument("--lines", action="store_true",
                         help="摘要之後，再印出每一段的前後幾行，核對邊界")
     parser.add_argument("--markers", action="store_true",

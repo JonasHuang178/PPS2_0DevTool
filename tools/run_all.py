@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """一個 log，四步跑完：讀 log → 收規則 → 分析 → 組成貼上用的文字。
 
-    1. pps_log_utils.parse_file(log)            →  log.json
+    1. pps_log_utils.parse_file(log)            →  01_log.json
        （切好段、帶每一段的原文；解析結果同時決定下一步要走哪一條路徑）
-    2. collect_rules_from_confluence.py <路徑>  →  rules.json
-    3. analyze_log.py --log-json log.json
-                      --rules rules.json        →  report.json
-    4. format_report_note.py report.json        →  note.txt
+    2. get_rules.py <路徑>  →  02_rules.json
+    3. make_report.py --log-json 01_log.json
+                      --rules 02_rules.json        →  03_report.json
+    4. make_note.py 03_report.json        →  04_note.txt
 
 第一步在這個行程裡做 —— 它只是呼叫共用模組，沒有設定區也沒有全域狀態。後面
 三步各開一個行程。
@@ -33,7 +33,7 @@ Confluence 上第三層以下的頁面不存在是另一回事，那由收集腳
 
     python tools/run_all.py mylog.log
     python tools/run_all.py mylog.log --out-dir ./out
-    python tools/run_all.py mylog.log --skip-collect  # 用現成的 rules.json
+    python tools/run_all.py mylog.log --skip-collect  # 用現成的 02_rules.json
     python tools/run_all.py mylog.log --phase pre     # 指定判哪一段
     python tools/run_all.py mylog.log --path "v1.0, ssd, feat, p1"
                                                       # 不照 log 組，用這一條
@@ -42,7 +42,7 @@ Confluence 上第三層以下的頁面不存在是另一回事，那由收集腳
 跑那一支完全一樣。這一支只在每一步前面加一行標題，最後把產出的位置列出來。
 
 **為什麼是三個獨立的行程，不是 import 進來呼叫**：那三支各自有自己的設定區、
-自己的 argparse、自己的全域狀態（規則、案例表），而且 analyze_log.py 在同一個
+自己的 argparse、自己的全域狀態（規則、案例表），而且 make_report.py 在同一個
 行程裡只載一次規則。串成一個行程要嘛複製它們的 main()、要嘛去動它們的全域變數，
 兩種都會讓「單獨跑那一支」和「串起來跑」慢慢長出差異 —— 而那種差異只會在出事
 的時候才被發現。開三個行程換到的是：這一支永遠不可能和它們不一致。
@@ -116,9 +116,9 @@ PATH_SEPARATOR = ","
 # ---------------------------------------------------------------------------
 
 # 三支腳本的檔名。和這一支放在同一個資料夾。
-COLLECT_SCRIPT = "collect_rules_from_confluence.py"
-ANALYZE_SCRIPT = "analyze_log.py"
-FORMAT_SCRIPT = "format_report_note.py"
+COLLECT_SCRIPT = "get_rules.py"
+ANALYZE_SCRIPT = "make_report.py"
+FORMAT_SCRIPT = "make_note.py"
 
 # 收規則那一步除了路徑以外還要帶的參數。平常空的；要改成不挑路徑、整棵收完，
 # 就填 ["--all"]（那時路徑不會送出去）。
@@ -126,10 +126,10 @@ COLLECT_ARGS = []
 
 # 四個產出的檔名。後三個和那三支腳本設定區裡的預設同名，所以之後想單獨再跑一
 # 次其中一支，不給參數也讀得到同一份。
-LOG_NAME = "log.json"
-RULES_NAME = "rules.json"
-REPORT_NAME = "report.json"
-NOTE_NAME = "note.txt"
+LOG_NAME = "01_log.json"
+RULES_NAME = "02_rules.json"
+REPORT_NAME = "03_report.json"
+NOTE_NAME = "04_note.txt"
 
 # 產出寫到哪個資料夾。空字串＝這個檔案所在的資料夾（tools/），也就是那三支
 # 腳本的預設位置。命令列的 --out-dir 優先。
@@ -293,7 +293,7 @@ def run_step(index, total, title, argv, ok_codes, warn_codes):
 
     子行程的 stdout／stderr 直接繼承，不收進來再印 —— 收進來就得決定什麼時候
     印、要不要分流，而那三支是「診斷走 stderr、產出走 stdout」的，攔一手就會
-    把那個分法弄壞（例如 analyze_log.py --dry-run 的 prompt 走 stdout）。
+    把那個分法弄壞（例如 make_report.py --dry-run 的 prompt 走 stdout）。
     """
     logger.info(STEP_BANNER.format(index=index, total=total, title=title))
     # 標題要在子行程的輸出之前出現。logging 每寫一筆就 flush，所以 stderr
@@ -325,7 +325,7 @@ def _produced(path, what):
     這一關擋的是「沒判失敗但沒寫出檔案」：那三支寫檔失敗時有幾條路是印一行
     警告、照樣回 0（報告已經印在畫面上了，對它們來說不算失敗），而警告碼 1
     本來就是照樣往下走。沒有這一關的話，下一步會去讀一個不存在的檔，而錯誤
-    訊息會變成「找不到 report.json」，離成因兩步遠。
+    訊息會變成「找不到 03_report.json」，離成因兩步遠。
     """
     if os.path.isfile(path):
         return True
@@ -361,7 +361,7 @@ def main():
     parser.add_argument("--phase", metavar="段落",
                         choices=("pre", "main", "post"),
                         help="指定分析哪一段（pre／main／post）；"
-                             "不給就讓 analyze_log.py 自己挑")
+                             "不給就讓 make_report.py 自己挑")
     parser.add_argument("--path", metavar="四層路徑",
                         help="不照 log 的解析結果組路徑，直接用這一條，"
                              '逗號分隔，例如 "v1.0, ssd, feat, p1"')
@@ -430,7 +430,7 @@ def main():
     if missing and not args.path:
         logger.error("組不出路徑：%s —— 這幾層沒有退路。" % "、".join(missing))
         logger.error("這份 log 的結果區塊裡應該有一行「Category, Pattern Name」。"
-                     "先用 analyze_log.py <log> --facts 看看解析到了什麼。")
+                     "先用 make_report.py <log> --facts 看看解析到了什麼。")
         return 2
 
     if args.path:

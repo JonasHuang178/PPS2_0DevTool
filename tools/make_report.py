@@ -1,54 +1,54 @@
 #!/usr/bin/env python3
 """依照 Confluence 上定義的規則分析一份 log，輸出額外資訊與案例判定。
 
-規則不寫在這個檔案裡，而是讀 collect_rules_from_confluence.py 收下來的 JSON，
+規則不寫在這個檔案裡，而是讀 get_rules.py 收下來的 JSON，
 動態組出額外資訊規則與案例清單。一次 AI 呼叫同時完成兩件事：
 
     1. 依照額外資訊規則，在 log 裡找出指定的值。
     2. 依照案例清單，判定這份 log 命中哪一個案例。
 
-用法 —— 預設是兩步，log 先由 pps_log.py 切好段：
+用法 —— 預設是兩步，log 先由 show_log.py 切好段：
 
-    python tools/pps_log.py mylog.log --json --text > log.json
-    python tools/analyze_log.py --log-json log.json -o report.json
+    python tools/show_log.py mylog.log --json --text > 01_log.json
+    python tools/make_report.py --log-json 01_log.json -o 03_report.json
 
-切段的規則（邊界長什麼樣、哪一行算哪一段）只有 pps_log.py 和它底下的
+切段的規則（邊界長什麼樣、哪一行算哪一段）只有 show_log.py 和它底下的
 script_utils/pps_log_utils.py 在碰，所以這支看到的是已經切好的段落。
 --text 不能省：沒有每一段的原文就組不出 prompt，也沒辦法把 AI 的回答拿去跟
 log 比對（見下面的「值的來源檢查」）。
 
     # 兩份 JSON 合起來：切好的 log + 收下來的規則
-    python tools/analyze_log.py --log-json log.json
-    python tools/analyze_log.py --log-json log.json -o report.json
+    python tools/make_report.py --log-json 01_log.json
+    python tools/make_report.py --log-json 01_log.json -o 03_report.json
 
     # 指定判定哪一段（不給就自動挑）
-    python tools/analyze_log.py --log-json log.json --phase pre
+    python tools/make_report.py --log-json 01_log.json --phase pre
 
     # 只看切段和 prompt，不呼叫 AI
-    python tools/analyze_log.py --log-json log.json --dry-run
+    python tools/make_report.py --log-json 01_log.json --dry-run
 
     # 只把 log 裡讀到的東西印成 JSON（判定、每一段的原文），不讀規則
-    python tools/analyze_log.py --log-json log.json --facts
+    python tools/make_report.py --log-json 01_log.json --facts
 
 一步也可以跑 —— 給 log 的路徑，這支就自己切段。結果和兩步**逐位元組相同**
 （兩條路在 main() 裡匯合成同樣的 doc、log 原文、log 路徑）。臨時看一份 log 比較
-快，但不會留下 log.json，報告上也看不出配的是哪一份切段結果：
+快，但不會留下 01_log.json，報告上也看不出配的是哪一份切段結果：
 
     # 不給 log 來源就用設定區的 LOG_FILENAME
-    python tools/analyze_log.py
-    python tools/analyze_log.py mylog.log
-    python tools/analyze_log.py ~/logs/run42.log
+    python tools/make_report.py
+    python tools/make_report.py mylog.log
+    python tools/make_report.py ~/logs/run42.log
 
 規則那一邊：
 
     # 先去 Confluence 收規則（覆寫 RULES_JSON），再分析
-    python tools/analyze_log.py --paths "v1.0, ssd, feat, p1" --log-json log.json
-    python tools/analyze_log.py --paths "v1.0, ssd" --paths "v2.0, sd"
+    python tools/make_report.py --paths "v1.0, ssd, feat, p1" --log-json 01_log.json
+    python tools/make_report.py --paths "v1.0, ssd" --paths "v2.0, sd"
 
     # 臨時讀別的規則檔，不連線、不動 RULES_JSON
-    python tools/analyze_log.py --rules other_rules.json --log-json log.json
+    python tools/make_report.py --rules other_02_rules.json --log-json 01_log.json
 
---paths 會轉交給 collect_rules_from_confluence.py：路徑的寫法、層數檢查
+--paths 會轉交給 get_rules.py：路徑的寫法、層數檢查
 （PATH_DEPTH）、走不到時的處置（STRICT_PATHS）都由那一支決定。這裡只多做一件
 事 —— 收集腳本回 2（什麼都沒產出）時就不分析。少收一頁的規則拿去分析不會報錯，
 只會得到一個看不出異常的錯答案。
@@ -90,7 +90,7 @@ log 的三個階段
 算哪一段，都寫在它的 SECTION_RULES 裡。邊界是**階段標記**（`----> Start Test....`
 ／`----> Run Pattern....`／`----> Exit Test....`，各自還有一個加上 Pass 或 Fail
 的結束標記）；72 個 `=` 的分隔線**不是邊界**，只是內容。要看一份 log 被切成什麼
-樣，跑 tools/pps_log.py。
+樣，跑 tools/show_log.py。
 
 中間整段沒跑到是**正常的** —— pre 判定 FAIL 就不會有 main。那種 log 是完整的，
 少的那一段在 skipped_sections 裡，不是 truncated_at。
@@ -156,7 +156,7 @@ AI 那一通呼叫失敗（逾時、連不上、回來的形狀重問完還是�
 輸入的規則 JSON
 ---------------
 
-collect_rules_from_confluence.py 的輸出：
+get_rules.py 的輸出：
 
     {
       "extracts": [{"id", "item", "how", "what", "multiple",
@@ -245,14 +245,14 @@ LOG_FILENAME = "test.log"
 
 # 規則 JSON 寫在哪、從哪讀，相對於這個檔案所在的資料夾（tools/）。**寫死**。
 #
-# 預設值和 collect_rules_from_confluence.py 的 OUTPUT_JSON 是同一個地方，所以
+# 預設值和 get_rules.py 的 OUTPUT_JSON 是同一個地方，所以
 # 兩支接得上，不用各自改。
 #
 #   不給 --paths  →  直接讀這個檔（規則是上一次收下來的）
 #   給了 --paths  →  先去 Confluence 收，**覆寫**這個檔，再讀它
 #
 # 命令列的 --rules 可以臨時指到別的檔（例如比對兩份規則的差別）。
-RULES_JSON = "rules.json"
+RULES_JSON = "02_rules.json"
 
 # 要不要把報告再寫成一個 JSON 檔。**空字串＝不寫**，只印在 stdout（原本的行為）。
 #
@@ -275,7 +275,7 @@ REPORT_JSON = ""
 # SPACE_KEY、PATH_DEPTH、STRICT_PATHS 一整組，在這裡再放一份，兩邊遲早會不一樣，
 # 而「規則少收了一頁」是不會報錯的 —— 分析照跑，只是答案悄悄變了。要寫死路徑就
 # 寫在那一支的 PATHS 裡，這裡不給 --paths 的時候也就不會去連線。
-COLLECTOR = "collect_rules_from_confluence.py"
+COLLECTOR = "get_rules.py"
 
 # 讀不到 JSON（不存在、壞掉、空的、沒有任何規則）時就直接失敗 —— 沒有開關，
 # 因為這個檔案裡沒有別的規則可以退回。判斷依據只有一個來源：Confluence。
@@ -299,8 +299,8 @@ SINGLE_VERDICT = True
 # script_utils/pps_log_utils.py —— 邊界長什麼樣、結束那一行算哪一段，都寫在它的
 # SECTION_RULES 裡，這個檔案不重寫一份。要看一份 log 被切成什麼樣，跑：
 #
-#     python tools/pps_log.py <log>            切段摘要
-#     python tools/pps_log.py <log> --markers  某一段切不開時看邊界差在哪
+#     python tools/show_log.py <log>            切段摘要
+#     python tools/show_log.py <log> --markers  某一段切不開時看邊界差在哪
 #
 # （那一支是從 claude/add-log-info-tab 拿過來的，只多了一個 --text）
 #
@@ -399,7 +399,7 @@ PASS_VERDICTS = ("PASS",)
 
 # --- 吃現成的 log JSON -----------------------------------------------------
 #
-# --log-json 吃的是 pps_log.py --json --text 產的那一份（也就是
+# --log-json 吃的是 show_log.py --json --text 產的那一份（也就是
 # pps_log_utils.parse_text() 的回傳值，含每一段的原始行）。
 #
 # 這張清單是「最少要有哪些鍵」。少了就擋下來，而不是一路跑到「AI 什麼都沒抓
@@ -504,7 +504,7 @@ VALUE_PLACEHOLDER_INDEXED = "<取到的內容%d>"
 
 # 取到的是**一整個區段**（程式碼、暫存器傾印、設定檔那幾行）時用這一組佔位字
 # 串。和 <取到的內容> 的差別只在排版：區段會被圍在程式碼框裡，框裡的每一行原樣
-# 保留縮排、不加項目符號（format_report_note.py 認同一組圍欄字串）。
+# 保留縮排、不加項目符號（make_note.py 認同一組圍欄字串）。
 #
 # 寫法和 <取到的內容> 一樣：<區段1> 是第一段，不帶序號的 <區段> 等於第一段。
 # 同一條規則可以兩種混用 —— 例如 "錯在 <取到的內容1>：<換行><區段2>"。
@@ -521,7 +521,7 @@ SECTION_PLACEHOLDER_INDEXED = "<區段%d>"
 # 開頭想帶參數也行（{code:java}、{code:title=Dump}），結尾仍然是 {code}。要整段
 # 不上色就兩邊都換成 {noformat}。
 #
-# **兩邊要一起改**：format_report_note.py 也有同名的兩個設定，它靠它們認出哪幾
+# **兩邊要一起改**：make_note.py 也有同名的兩個設定，它靠它們認出哪幾
 # 行在框裡（框裡的行不加項目符號、縮排留著）。
 CODE_FENCE_OPEN = "{code}"
 CODE_FENCE_CLOSE = "{code}"
@@ -530,7 +530,7 @@ CODE_FENCE_CLOSE = "{code}"
 #
 # Confluence 的表格格子裡是可以按 shift+enter 換行的，但那個換行在這條路上活不
 # 下來：收集腳本把格子裡的換行當成「第 1. 第 2. 段」的界線（_BREAK），而
-# analyze_log 組 prompt 時又會把每個欄位收成一行（_one_line）—— 規則文字是
+# make_report 組 prompt 時又會把每個欄位收成一行（_one_line）—— 規則文字是
 # 「一行一欄位」的格式，值裡有換行會被當成下一個欄位。所以換行要用一個**記號**
 # 帶過來，由這裡換回真的換行。
 #
@@ -560,7 +560,7 @@ MULTI_VALUE_JOIN = "、"
 # 規則文字的格式
 #
 # 這個檔案裡**沒有**任何一條額外資訊、也沒有任何一個案例 —— 判斷依據全部來自
-# Confluence：collect_rules_from_confluence.py 收成 JSON，rules_text_from_json()
+# Confluence：get_rules.py 收成 JSON，rules_text_from_json()
 # 再把它組成下面這種文字。讀不到那份 JSON 就直接失敗（見 load_rules）。
 #
 # 以前這裡有一份內建的頂著，讀不到就退回去用。拿掉它是因為那條路生出來的是
@@ -633,7 +633,7 @@ UNKNOWN_CASE = {
 # （PROMPT_TEMPLATE_EXTRACTS_ONLY），verdict 這一筆由程式填。兩份清單都空的時候
 # 連 AI 都不呼叫。
 #
-# **「是什麼事」要寫在 root_cause 裡**，因為 format_report_note.py 預設只印
+# **「是什麼事」要寫在 root_cause 裡**，因為 make_note.py 預設只印
 # root_cause 與 action 這兩行（case_name 與 evidence 預設關著）—— 只寫在
 # case_name 裡的話，貼進票裡的那一段會變成兩行空話。
 #
@@ -652,7 +652,7 @@ NO_CASES_CASE = {
 # 報告。
 #
 #   True （預設）  照樣產出，判定那一筆寫 AI_FAILED_CASE，**回傳 0** —— 所以
-#                  run_all.py 會往下跑完，note.txt 照樣寫得出來
+#                  run_all.py 會往下跑完，04_note.txt 照樣寫得出來
 #   False          回傳 1，什麼都不產出（舊行為）
 #
 # 為什麼預設照樣產出：log 裡有一整串**不用問 AI 就知道**的事 —— 整次過不過、跑
@@ -661,7 +661,7 @@ NO_CASES_CASE = {
 # 常正是那些。
 #
 # 代價講明白：**回 0 之後，從回傳值上看不出 AI 掛過**。看得出來的地方有三個 ——
-# note.txt 上那一筆判定、stderr 上那行 ERROR、以及報告 JSON 裡的 case_id。靠回
+# 04_note.txt 上那一筆判定、stderr 上那行 ERROR、以及報告 JSON 裡的 case_id。靠回
 # 傳值判成敗的流程要留意這一點，不能接受就設成 False。
 AI_FAIL_REPORT = True
 
@@ -959,7 +959,7 @@ SUMMARY_EXTRACT_LINE = "  {index}. {text}"
 
 # 一筆的句子自己帶了換行時（「輸出」那一格寫了 <換行>，見 LINE_BREAK_MARK），
 # 第二行之後縮這麼多 —— 不縮的話第二行會貼在行首，在終端機上看起來像另一個區塊的
-# 標頭。寬度對著 "  1. " 排。往別處貼的那一份（format_report_note.py）不受這個
+# 標頭。寬度對著 "  1. " 排。往別處貼的那一份（make_note.py）不受這個
 # 影響，那邊的版面在那支的設定區。
 SUMMARY_EXTRACT_INDENT = "     "
 
@@ -1410,7 +1410,7 @@ NO_EXTRACTS_WHY = ""
 RULES_SOURCE = ""          # summary 與 stderr 都會印，免得悄悄用了舊規則
 NOTES = []                 # Confluence 上「測項說明」那一段，只印在報告上
 
-# 這次判定的是哪一段，以及為什麼是那一段。報告與 report.json 都會印 —— 自動
+# 這次判定的是哪一段，以及為什麼是那一段。報告與 03_report.json 都會印 —— 自動
 # 判斷挑錯段落時，那句「為什麼」是唯一看得出成因的地方。
 SECTION = ""               # "pre"／"main"／"post"，空的表示沒有切段
 SECTION_WHY = ""
@@ -1422,7 +1422,7 @@ SECTION_RANGE = (0, 0)     # 在整份 log 裡的行號，從 1 開始的閉區�
 LOG_JSON_SOURCE = ""
 
 # log 自己講的整次判定（doc["test_result"]）。空 dict 表示還沒切段。
-# 報告與 report.json 都會印 —— 它是 log 直接講的事實，和案例判定（推論）
+# 報告與 03_report.json 都會印 —— 它是 log 直接講的事實，和案例判定（推論）
 # 分開列，讀報告的人才分得出哪一個是哪一個。
 TEST_RESULT = {}
 
@@ -1519,7 +1519,7 @@ def collect_rules(paths):
 if __name__ != "__main__":
     # 被 import 當模組用的話，照設定區那一份先載起來，維持原本的行為。
     # 直接跑的時候改由 main() 決定 —— 要先去 Confluence 收的話，這裡就載早了，
-    # 會先噴一次「讀不到 rules.json」的訊息，而那個檔案一秒後就被產出來。
+    # 會先噴一次「讀不到 02_rules.json」的訊息，而那個檔案一秒後就被產出來。
     #
     # 這裡**不讓它把行程帶走**：import 失敗的話，呼叫端連「要先收規則」這句話
     # 都來不及說。規則就留空（EXTRACTS／CASES 是空字串），由呼叫端自己決定要
@@ -1636,11 +1636,11 @@ def log_text_from_doc(doc, where):
         lines = section.get("text")
         if lines is None:
             raise ValueError(
-                "%s 的 %s 段沒有 text —— 這份 JSON 是 `pps_log.py --json` 產的，"
+                "%s 的 %s 段沒有 text —— 這份 JSON 是 `show_log.py --json` 產的，"
                 "少了 `--text`。\n"
                 "沒有原文就組不出 prompt，也沒辦法把 AI 的回答拿去跟 log 比對，"
                 "所以不能只靠行號跑。\n"
-                "重跑一次：pps_log.py <log> --json --text" % (where, name))
+                "重跑一次：show_log.py <log> --json --text" % (where, name))
 
         first, last = span
         if last - first + 1 != len(lines):
@@ -1666,7 +1666,7 @@ def log_text_from_doc(doc, where):
         logger.warn("%s 第 %s%s 行不屬於任何區段，--text 沒有帶它們的原文；"
                     "那幾行以佔位字串代替，行號不受影響。"
                     % (where, shown, " 等" if len(holes) > 10 else ""))
-        logger.warn("要那幾行的原文，改走一步的路：analyze_log.py <log>（直接讀 log 檔）。")
+        logger.warn("要那幾行的原文，改走一步的路：make_report.py <log>（直接讀 log 檔）。")
         for number in holes:
             slots[number - 1] = GAP_PLACEHOLDER % number
 
@@ -1674,7 +1674,7 @@ def log_text_from_doc(doc, where):
 
 
 def load_log_doc(path):
-    """讀 pps_log.py --json --text 產的 log JSON，回 (doc, log 原文, log 的路徑)。
+    """讀 show_log.py --json --text 產的 log JSON，回 (doc, log 原文, log 的路徑)。
 
     log 的路徑取自 JSON 裡的 source.path，只用在報告上顯示 —— **不會**回頭去
     讀那個檔案。整份 JSON 自足是這條路的重點：產 JSON 和跑分析可以不在同一台
@@ -1693,7 +1693,7 @@ def load_log_doc(path):
 
     if not isinstance(doc, dict):
         raise SystemExit("%s 最外層不是物件（是 %s）—— --log-json 吃的是 "
-                         "pps_log.py --json --text 的輸出"
+                         "show_log.py --json --text 的輸出"
                          % (where, type(doc).__name__))
 
     # --facts 產的那一份形狀不一樣（扁平的摘要），而它也有 sections，所以不特別
@@ -1703,15 +1703,15 @@ def load_log_doc(path):
     if ("decision" in doc or "fail_scan" in doc
             or ("verdict" in doc and "source" not in doc)):
         raise SystemExit(
-            "%s 看起來是 `analyze_log.py --facts` 產的摘要，不是 --log-json "
+            "%s 看起來是 `make_report.py --facts` 產的摘要，不是 --log-json "
             "吃的那一份。\n"
             "--facts 是給別人接的輸出；要餵回來分析請用："
-            "pps_log.py <log> --json --text" % where)
+            "show_log.py <log> --json --text" % where)
 
     missing = [key for key in LOG_JSON_REQUIRED if key not in doc]
     if missing:
         raise SystemExit(
-            "%s 少了 %s —— --log-json 吃的是 pps_log.py --json --text 的輸出"
+            "%s 少了 %s —— --log-json 吃的是 show_log.py --json --text 的輸出"
             % (where, "、".join(missing)))
 
     version = doc.get("schema_version")
@@ -1808,7 +1808,7 @@ def unreadable_sections(doc):
             why = "verdict 是空的（結束標記沒帶 %s／%s 後綴？）" % (
                 SECTION_VERDICT_PASS, SECTION_VERDICT_FAIL)
         else:
-            why = "這份 JSON 沒有 verdict 這個鍵（舊版的 pps_log.py 產的）"
+            why = "這份 JSON 沒有 verdict 這個鍵（舊版的 show_log.py 產的）"
         unreadable.append((name, why))
     return unreadable
 
@@ -1843,11 +1843,11 @@ def pick_section(doc, wanted=""):
                 raise SystemExit(
                     "這份 log 裡沒有 %s 這一段 —— 它整段沒跑到（log 是完整的）。\n"
                     "最可能的成因是前一段判定 FAIL，所以這一步根本沒開始。\n"
-                    "（五段的行號範圍與各段判定可以用 tools/pps_log.py 看）"
+                    "（五段的行號範圍與各段判定可以用 tools/show_log.py 看）"
                     % wanted)
             raise SystemExit(
                 "這份 log 裡沒有 %s 這一段 —— log 在 %s 就中斷了。\n"
-                "（五段的行號範圍可以用 tools/pps_log.py 看）"
+                "（五段的行號範圍可以用 tools/show_log.py 看）"
                 % (wanted, doc["truncated_at"] or "?"))
         return wanted, "--phase 指定"
 
@@ -1866,10 +1866,10 @@ def pick_section(doc, wanted=""):
                 "判斷哪一段失敗只看 JSON 裡各段自己的判定（sections.%s.verdict），"
                 "不掃 log 原文，所以讀不到就不猜。\n"
                 "可以做的三件事：\n"
-                "  1. 這份 JSON 重產一次：pps_log.py <log> --json --text\n"
-                "     （舊版的 pps_log.py 還沒有這個鍵）\n"
+                "  1. 這份 JSON 重產一次：show_log.py <log> --json --text\n"
+                "     （舊版的 show_log.py 還沒有這個鍵）\n"
                 "  2. 看一下那一段的結束標記長怎樣："
-                "pps_log.py <log> --markers\n"
+                "show_log.py <log> --markers\n"
                 "  3. 真的要分析就手動指定：--phase %s"
                 % (name, blocked, name, name))
 
@@ -1886,7 +1886,7 @@ def pick_section(doc, wanted=""):
                 "期望的邊界是這幾個階段標記：%s，而且要一字不差、區分大小寫"
                 "（每一個還有一個加上 Pass 或 Fail 的結束標記）。\n"
                 "分隔線（%s）。\n"
-                "（tools/pps_log.py <log> --markers 會印出檔案裡長得像邊界的每"
+                "（tools/show_log.py <log> --markers 會印出檔案裡長得像邊界的每"
                 "一行，並指出差在哪裡）"
                 % ("／".join(SECTION_NAMES),
                    "、".join("「%s」" % one for one in stage_markers()),
@@ -2032,7 +2032,7 @@ def collect_facts(doc, log_path):
 def print_test_result(doc):
     """把 log 自己講的判定印在診斷那幾行裡。
 
-    和 tools/pps_log.py 的「測試結果」那一段看到的是同一份資料，排版壓成兩行
+    和 tools/show_log.py 的「測試結果」那一段看到的是同一份資料，排版壓成兩行
     —— 這裡是診斷，要看完整的就跑那一支。
     """
     result = doc.get("test_result") or {}
@@ -2103,7 +2103,7 @@ def section_lines(doc, name):
 def print_sections(doc, chosen="", why=""):
     """印出五段的行號範圍，以及這次挑中哪一段。
 
-    版面刻意和 tools/pps_log.py 的摘要接近 —— 兩邊看到的是同一份切割，排版也
+    版面刻意和 tools/show_log.py 的摘要接近 —— 兩邊看到的是同一份切割，排版也
     一樣的話，拿兩邊的輸出互相核對才不用重新讀一次。
     """
     # 「整段沒跑到」和「檔案斷在這裡」要分開講：pre 判定 FAIL 的 log 沒有
@@ -2724,7 +2724,7 @@ def render_test_result():
                or SUMMARY_TEST_RESULT_NO_VERDICT)
 
     # 算不出時長就換一句樣板，不要印一個空的括號 —— 空括號看起來像資料漏了，
-    # 而實際上是 log 裡那一行的時間格式變了（原文仍在 report.json 裡）。
+    # 而實際上是 log 裡那一行的時間格式變了（原文仍在 03_report.json 裡）。
     if not result.get("duration"):
         return _fill(SUMMARY_TEST_RESULT_NO_TIME, "SUMMARY_TEST_RESULT_NO_TIME",
                      verdict=verdict)
@@ -2928,7 +2928,7 @@ def build_report_json(data, report, log_path):
         "rules_source": RULES_SOURCE,
         # 這一次**有幾條額外資訊規則**，不是抓到幾筆。接手的程式要分得出
         # 「這次沒命中」（有規則、extracts 是空的）和「根本沒有額外資訊規則」
-        # —— format_report_note.py 的「額外資訊」那一區就靠它決定要不要整區
+        # —— make_note.py 的「額外資訊」那一區就靠它決定要不要整區
         # 不印。沒有這個鍵的舊報告照原本的行為走。
         "extract_rules": len(EXTRACT_RULES),
         # 判定的是哪一段。接手的程式要能分出「這份報告在講 pre」和「在講
@@ -3000,10 +3000,10 @@ def main():
     parser = argparse.ArgumentParser(
         description="把切好段的 log JSON 和 Confluence 收下來的規則 JSON "
                     "合起來分析",
-        epilog='例：pps_log.py mylog.log --json --text > log.json'
-               ' && %(prog)s --log-json log.json -o report.json')
+        epilog='例：show_log.py mylog.log --json --text > 01_log.json'
+               ' && %(prog)s --log-json 01_log.json -o 03_report.json')
     parser.add_argument("--log-json", metavar="JSON",
-                        help="【預設的跑法】吃 pps_log.py --json --text 產的"
+                        help="【預設的跑法】吃 show_log.py --json --text 產的"
                              "那一份：裡面已經切好段、帶著每一段的原文，"
                              "所以這一步不再讀 log 檔")
     parser.add_argument("log", nargs="?", metavar="log 路徑",

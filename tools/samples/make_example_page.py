@@ -5,11 +5,11 @@
 每一個範例的「額外資訊表格」在這裡是一份資料（EXAMPLES），這一支把它組成
 Confluence 的 storage HTML，然後走真的那條路：
 
-    表格 → collect_rules_from_confluence.parse_rules()（problems 必須是空的）
-         → analyze_log.rules_text_from_json() → _render_rows()（AI 的回覆手填）
-         → format_report_note.build_text() → note.txt
+    表格 → get_rules.parse_rules()（problems 必須是空的）
+         → make_report.rules_text_from_json() → _render_rows()（AI 的回覆手填）
+         → make_note.build_text() → 04_note.txt
 
-所以範例集裡的 note.txt 和真的跑一次長得一樣；規則的格式錯了（編號跳號、少了
+所以範例集裡的 04_note.txt 和真的跑一次長得一樣；規則的格式錯了（編號跳號、少了
 預設輸出、合併儲存格…）這一支會直接失敗，不會產出一份看起來對的文件。
 
 改範例就改 EXAMPLES / OVERRIDE，然後：
@@ -25,9 +25,9 @@ import io, json, os, sys
 TOOLS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, TOOLS)
 
-import collect_rules_from_confluence as collect
-import analyze_log as analyze
-import format_report_note as fmt
+import get_rules as collect
+import make_report as analyze
+import make_note as fmt
 
 EXTRACT_HEAD = [u"編號", u"項目名稱", u"怎麼找", u"要取什麼", u"多筆處理",
                 u"輸出條件", u"輸出"]
@@ -62,7 +62,7 @@ def storage(note, extract_rows, case_rows):
 
 
 def load(note, extract_rows, case_rows):
-    """表格 → 載進 analyze_log 的規則。回 problems（應該是空的）。"""
+    """表格 → 載進 make_report 的規則。回 problems（應該是空的）。"""
     got = collect.parse_rules(storage(note, extract_rows, case_rows))
     data = {"extracts": got["extracts"], "cases": got["cases"],
             "notes": [{"text": got["note"], "path": ""}] if got["note"] else [],
@@ -76,7 +76,7 @@ def load(note, extract_rows, case_rows):
 
 
 def note_text(ai_rows, case_id, evidence, notes):
-    """手填的 AI 回覆 → note.txt。"""
+    """手填的 AI 回覆 → 04_note.txt。"""
     out = []
     for index, row in enumerate(ai_rows):
         out.extend(analyze._render_rows(row, index))
@@ -419,7 +419,7 @@ def one(example, rows_key="rows", extra_tables=()):
         out += [u"**這一頁（實際用到的那一份）**", u""]
     out += [table(example[rows_key]), u""]
 
-    out += [u"### ③ 預期的 note.txt", u""]
+    out += [u"### ③ 預期的 04_note.txt", u""]
     for label, ai_rows, (case_id, evidence) in example["outcomes"]:
         if label:
             out += [u"**%s**" % label, u""]
@@ -434,12 +434,12 @@ def one(example, rows_key="rows", extra_tables=()):
 
 PREFACE = u'''# 額外資訊表格的範例集
 
-每一個範例都是四段：**① log 的內容 → ② 額外資訊表格 → ③ 預期的 note.txt →
+每一個範例都是四段：**① log 的內容 → ② 額外資訊表格 → ③ 預期的 04_note.txt →
 ④ 說明**。
 
 **③ 不是手寫的。** 每一個範例的 ② 都被組成 Confluence 的 storage，餵進
-`collect_rules_from_confluence.py`（`problems` 必須是空的），收出來的 JSON 再交給
-`analyze_log.py` 組句子、`format_report_note.py` 排版 —— 和真的跑一次完全同一條
+`get_rules.py`（`problems` 必須是空的），收出來的 JSON 再交給
+`make_report.py` 組句子、`make_note.py` 排版 —— 和真的跑一次完全同一條
 路。唯一手填的是 AI 那一步（哪幾條條件成立、取到什麼值），因為那一步要連線。
 
 每一頁的「測項說明」都用同一句，案例清單都只有一個 `CASE-003`，這樣 note 上的

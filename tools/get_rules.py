@@ -5,18 +5,18 @@
 底下所有規則頁的表格收成一個集合，然後寫出 JSON。
 
     # 從 ROOT_PAGE 一路往下收完，不挑 —— 不帶參數就是這個
-    python tools/collect_rules_from_confluence.py            # 寫到 OUTPUT_JSON
-    python tools/collect_rules_from_confluence.py -o out.json   # 改寫到別的檔
+    python tools/get_rules.py            # 寫到 OUTPUT_JSON
+    python tools/get_rules.py -o out.json   # 改寫到別的檔
 
     # 只收某一支：用階層路徑（命令列優先於設定區的 PATHS）
-    python tools/collect_rules_from_confluence.py "v1.0, ssd, feat, p1"
-    python tools/collect_rules_from_confluence.py "v1.0, ssd, feat"      # p1 + p2
-    python tools/collect_rules_from_confluence.py "v1.0"                 # 整個 v1.0
-    python tools/collect_rules_from_confluence.py "v1.0, ssd" "v2.0, sd" # 兩支一起收
+    python tools/get_rules.py "v1.0, ssd, feat, p1"
+    python tools/get_rules.py "v1.0, ssd, feat"      # p1 + p2
+    python tools/get_rules.py "v1.0"                 # 整個 v1.0
+    python tools/get_rules.py "v1.0, ssd" "v2.0, sd" # 兩支一起收
 
-    python tools/collect_rules_from_confluence.py --file page.xml  # 單頁，存下來的 storage
-    python tools/collect_rules_from_confluence.py --page 123456    # 單頁，用 id
-    python tools/collect_rules_from_confluence.py "v1.0" -o rules.json
+    python tools/get_rules.py --file page.xml  # 單頁，存下來的 storage
+    python tools/get_rules.py --page 123456    # 單頁，用 id
+    python tools/get_rules.py "v1.0" -o 02_rules.json
 
 PATHS 有填就收那幾支，清空（或下 --all）就從 ROOT_PAGE 一路往下全收。
 
@@ -25,8 +25,8 @@ PATH_DEPTH 規定每一條路徑必須是幾層（預設 4，也就是 "v1.0, ss
 一條路徑走不到就**整個判失敗**、不產生 JSON、回傳 2 —— 少收一頁的 JSON 拿去
 跑分析只會得到安靜的錯答案。
 
-JSON 寫到設定區的 OUTPUT_JSON（預設 tools/rules.json，正好是
-analyze_log.py 的 RULES_JSON 預設值）；命令列的 -o 優先，
+JSON 寫到設定區的 OUTPUT_JSON（預設 tools/02_rules.json，正好是
+make_report.py 的 RULES_JSON 預設值）；命令列的 -o 優先，
 OUTPUT_JSON 清空就回到印在 stdout。
 
 回傳值：0 全部正常、1 有格式問題但 JSON 照產（或寫不進檔案、已改走
@@ -117,7 +117,7 @@ Pre-process 與 Post-process）。那種頁面只有「案例清單」一個區�
 案例的順序就是優先順序，所以**收集的順序會影響判定結果** —— 路徑給的順序
 就是優先順序。
 
-輸出的 JSON 直接對應 analyze_log.py 需要的欄位，由該程式讀取；本程式只負責
+輸出的 JSON 直接對應 make_report.py 需要的欄位，由該程式讀取；本程式只負責
 收集與寫檔，不碰分析那一端。
 """
 
@@ -149,7 +149,7 @@ ROOT_PAGE = ""
 SPACE_KEY = "ENG"
 
 # 命令列沒給路徑時要收的路徑，**寫死在這裡**，一條一個字串。
-# 這樣測試時直接 `python tools/collect_rules_from_confluence.py` 就好，不必每次
+# 這樣測試時直接 `python tools/get_rules.py` 就好，不必每次
 # 都把路徑打一遍；要臨時換別的就在命令列給，命令列優先。
 #
 #   PATHS = []                                  ROOT_PAGE 底下**全部**收（預設）
@@ -317,12 +317,12 @@ SECTION_NOTE = "測項說明"
 
 # 測項說明裡的超連結寫成什麼樣子。
 #
-# note.txt 是貼進 Jira 的 comment 的，而 Jira 的連結寫法是 [顯示文字|網址]，
+# 04_note.txt 是貼進 Jira 的 comment 的，而 Jira 的連結寫法是 [顯示文字|網址]，
 # 所以在這裡就換成那個形狀 —— JSON 裡存的已經是最終要貼出去的字。
 #
-# 為什麼不留到 format_report_note 再換：網址**只有解析 storage 的這一刻存在**。
+# 為什麼不留到 make_note 再換：網址**只有解析 storage 的這一刻存在**。
 # 要把它帶到後面，note 就得從一個字串改成「文字 + 連結清單」，而那會一路動到
-# JSON 的形狀、analyze_log 的讀取、報告與終端機摘要四個地方。
+# JSON 的形狀、make_report 的讀取、報告與終端機摘要四個地方。
 #
 # 設成 "" 就不換，只留顯示文字（網址丟掉，和加這個設定之前一樣）。
 NOTE_LINK_FORMAT = "[{text}|{url}]"
@@ -392,12 +392,12 @@ _NUMBERED = re.compile(r"^(\d+)\s*[.、)）]\s*(.+)$", re.S)
 # JSON 寫到哪個檔。命令列的 -o 優先；兩邊都沒給才印在 stdout。
 #
 # 相對路徑是**相對於本腳本所在的資料夾**（也就是 tools/），不是執行時的工作
-# 指令 —— 這樣從哪個目錄跑都會寫到同一個地方，而且和 analyze_log.py
+# 指令 —— 這樣從哪個目錄跑都會寫到同一個地方，而且和 make_report.py
 # 的 RULES_JSON 預設值對得上，兩支不用各自改。命令列給的 -o 則照一般習慣，
 # 相對於執行時的工作目錄。
 #
-# 設成 "" 或 None 就回到印在 stdout（還是可以自己接 > rules.json）。
-OUTPUT_JSON = "rules.json"
+# 設成 "" 或 None 就回到印在 stdout（還是可以自己接 > 02_rules.json）。
+OUTPUT_JSON = "02_rules.json"
 
 # 自簽憑證的地端服務要設 False，否則 SSL 驗證會先失敗。
 VERIFY_SSL = False
@@ -437,7 +437,7 @@ _LINK_BREAKERS = "|]"
 def absolute_url(url):
     """連結的網址 → 貼到別的系統上也點得到的網址。不能用就回 ""。
 
-    note.txt 最後是貼在 Jira 上的，和 Confluence 不是同一個站 —— 相對路徑
+    04_note.txt 最後是貼在 Jira 上的，和 Confluence 不是同一個站 —— 相對路徑
     貼過去是死的，而死連結在票上和好的長得一模一樣，點下去才知道。
     """
     url = (url or "").strip()
@@ -1741,7 +1741,7 @@ def main():
 
     parser = argparse.ArgumentParser(
         description="把 Confluence 規則頁的表格收集成一份 JSON",
-        epilog='例：%(prog)s "v1.0, ssd, feat, p1" -o rules.json')
+        epilog='例：%(prog)s "v1.0, ssd, feat, p1" -o 02_rules.json')
     parser.add_argument("paths", nargs="*", metavar="路徑",
                         help='頁面階層的路徑，逗號分隔，例如 "v1.0, ssd, feat"')
     parser.add_argument("--all", action="store_true",
@@ -1862,7 +1862,7 @@ def main():
 
     out_path = output_path(args.out)
     if out_path:
-        # 先把目錄補出來 —— OUTPUT_JSON 寫成 "out/rules.json" 時，少了這一步
+        # 先把目錄補出來 —— OUTPUT_JSON 寫成 "out/02_rules.json" 時，少了這一步
         # 會在跑完所有請求之後才因為 FileNotFoundError 整個白跑。
         folder = os.path.dirname(out_path)
         if folder and not os.path.isdir(folder):

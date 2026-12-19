@@ -45,15 +45,15 @@ PPS2_0DevTool.json
 
 # --- 從 Confluence 收下來的規則（產生物）---
 # confluence_rules_parse_demo.py 的輸出，內容是公司內部的測試規則，不追蹤。
-tools/rules.json
+tools/02_rules.json
 
 # --- 分析的產出（run_all.py 的預設位置就是 tools/）---
 # 內容是某一份 log 的分析結果，一次一次換，不追蹤。
-tools/report.json
-tools/note.txt
-tools/log.json
+tools/03_report.json
+tools/04_note.txt
+tools/01_log.json
 
-# --- build_single_file.py 打包出來的單一檔（產生物）---
+# --- build_bundle.py 打包出來的單一檔（產生物）---
 # 內容就是 tools/ 底下那四支來源，手改會在下一次打包被蓋掉。要用就重新打包。
 tools/add_analysis_note.py
 

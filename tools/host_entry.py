@@ -11,7 +11,7 @@ fa.log()；結果不能走 stdout，得交給它的 fa.emit()。
     1. fa_helper 匯入得到，就是「在那個系統上」      → host 模式
     2. 把 script_utils.logger 換成轉去 fa.log() 的同名模組
     3. 組出 run_all 要的 sys.argv（log 路徑 + --out-dir）
-    4. 跑完把 note.txt 讀起來交給 fa.emit()
+    4. 跑完把 04_note.txt 讀起來交給 fa.emit()
 
 本機跑（`python add_analysis_note.py mylog.log`）匯入不到 fa_helper，這一支就什麼都
 不做，照原本的命令列流程走 —— 同一個檔案兩種環境，不必各維護一份，也不必在
@@ -44,13 +44,13 @@ import types
 # 匯入得到這個名字就算「在那個系統上」。匯入不到就是本機，照命令列走。
 HOST_MODULE = "fa_helper"
 
-# 四個產物（log.json、rules.json、report.json、note.txt）寫到哪。
+# 四個產物（01_log.json、02_rules.json、03_report.json、04_note.txt）寫到哪。
 # 空字串＝每一次跑都開一個臨時資料夾。
 #
 # 名字和 run_all 的 OUT_DIR 刻意不同：單一檔最上面那個設定區一個名字只能
 # 搬到一支去。刻意不用 run_all 的預設（腳本自己旁邊）：那個系統上的腳本資料夾可能是唯讀
 # 的，而且同一支可能同時跑好幾個單號 —— 共用一個資料夾的話，每一步都會先刪掉
-# 舊檔再寫，兩個單號互相蓋掉對方的 rules.json，而且沒有人會喊。
+# 舊檔再寫，兩個單號互相蓋掉對方的 02_rules.json，而且沒有人會喊。
 HOST_OUT_DIR = ""
 
 # 跑完要不要把那個臨時資料夾刪掉。
@@ -77,10 +77,10 @@ HOST_VERBOSE = False
 # 版面是三層 —— <HOST_LOG_DIR>/<日期>/<時間>-<單號>/
 #
 #     /var/log/add_analysis_note/20261219/104233-FA-1234/run.log
-#                                              /log.json
-#                                              /rules.json
-#                                              /report.json
-#                                              /note.txt
+#                                              /01_log.json
+#                                              /02_rules.json
+#                                              /03_report.json
+#                                              /04_note.txt
 #
 # 日期自己一層的好處：runs.jsonl 跟著那一天走，而且要清掉舊的 log 時刪一整天
 # 只要刪一個資料夾（這支自己不刪，見檔尾）。
@@ -359,7 +359,7 @@ def _install_logger():
 class _ToLog(object):
     """頂掉 sys.stdout：那個系統的結果通道是 emit()，不是 stdout。
 
-    不直接丟掉：format_report_note 會把那段文字 print 出來（分開跑的時候
+    不直接丟掉：make_note 會把那段文字 print 出來（分開跑的時候
     stdout 就是結果通道），丟掉的話出事時連它組出什麼都看不到。
     """
 
@@ -518,7 +518,7 @@ def run(run_all):
         _write_runs_index(_run_record(started, issue_key, log_path or "",
                                       out_dir, 1,
                                       getattr(run_all, "REPORT_NAME",
-                                              "report.json")))
+                                              "03_report.json")))
         _close_run_log()
         return 1
 
@@ -554,7 +554,7 @@ def run(run_all):
     except (TypeError, ValueError):
         code = 1
 
-    note_name = getattr(run_all, "NOTE_NAME", "note.txt")
+    note_name = getattr(run_all, "NOTE_NAME", "04_note.txt")
     note = _read(os.path.join(out_dir, note_name)) if code == 0 else ""
 
     if code == 0 and note:
@@ -571,7 +571,7 @@ def run(run_all):
 
     _write_runs_index(_run_record(
         started, issue_key, log_path, out_dir, code,
-        getattr(run_all, "REPORT_NAME", "report.json")))
+        getattr(run_all, "REPORT_NAME", "03_report.json")))
 
     if temporary and CLEAN_UP:
         _close_run_log()
@@ -603,7 +603,7 @@ def _run_record(started, issue_key, log_path, out_dir, code, report_name):
 
 
 def _report_fields(out_dir, report_name):
-    """從 report.json 挖幾個好查的欄位。讀不到就回空的 —— 不是錯。"""
+    """從 03_report.json 挖幾個好查的欄位。讀不到就回空的 —— 不是錯。"""
     try:
         with open(os.path.join(out_dir, report_name), "r",
                   encoding="utf-8") as handle:
