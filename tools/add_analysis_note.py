@@ -39,9 +39,11 @@
        共用模組層不在這個檔案裡 —— 那一層是給所有功能用的，裝一份就好。
     2. pip install requests。沒裝不會在匯入階段爆，會跑到第 2 步才說。
 
-**憑證建議放旁邊的 add_analysis_note.conf，不要填在下面的設定區**（優先序：
-設定檔 → 設定區）。那個系統上這個 .py 多半是大家都讀得到的，而設定檔可以
-chmod 600。範本見 samples/add_analysis_note.conf.example。
+**憑證和那台機器自己的設定，建議放旁邊的 add_analysis_note.conf**，不要填在下面
+的設定區（優先序：設定檔 → 設定區）。那個系統上這個 .py 多半是大家都讀得到的，
+而設定檔可以 chmod 600。設定檔管得到的有：Confluence 要去哪裡找那幾頁
+（網址、token、ROOT_PAGE／SPACE_KEY、四層的標題規則）、AI 的連線字串與 key、
+還有 host 模式那幾個開關。範本見 samples/add_analysis_note.conf.example。
 
 這個檔案以前是打包器從六支來源產生出來的。現在它就是來源
 本身 —— 編輯的檔案和上傳的檔案是同一個，沒有建置步驟。六支原本的分界用底下
@@ -79,6 +81,7 @@ UTILS_PATH = ""
 # 外部設定檔。留空＝這個檔案旁邊的 add_analysis_note.conf（沒有就不讀，不是錯誤）。
 #
 # 優先序：設定檔 → 這個設定區。所以下面照樣可以填，設定檔不在的時候就是它說了算。
+# 它蓋得到哪些名字、值會被轉成什麼型別，看下面的 _CONFIG_KEYS。
 CONFIG_PATH = ""
 
 # --- 頁面階層 ------------------------------------------------------------
@@ -297,22 +300,63 @@ HOST_FILE_VERBOSE = True
 
 _CONFIG_NAME = "add_analysis_note.conf"
 
-# AI_CONNECTION 是 provider:端點:shareCode，三段裡只有第三段是憑證。設定檔可以
-# 只給這一段，省得把端點也抄一份過去（抄兩份遲早有一份是舊的）。
-_SHARE_CODE_KEY = "AI_SHARE_CODE"
-
 # 值兩端成對的引號要去掉。
 _QUOTES = ("'", '"')
 
-# 設定檔可以蓋掉的名字就是上面那個設定區裡的，外加 AI_SHARE_CODE。
-_CONFIG_KEYS = (
-    "PATH_LEVEL_1", "PATH_LEVEL_2_WHEN_MISSING", "REQUIRED_DEPTH",
-    "TITLE_FORMAT", "TITLE_PREFIX_LEVELS", "TITLE_JOIN",
-    "CONFLUENCE_URL", "CONFLUENCE_TOKEN", "ROOT_PAGE", "SPACE_KEY",
-    "NOTE_LINK_FORMAT", "AI_CONNECTION", "AI_API_KEY", "AI_FAIL_REPORT",
-    "MAIN_SECTIONS", "HOST_OUT_DIR", "HOST_VERBOSE", "HOST_EMIT_ON_FAIL",
-    "HOST_LOG_DIR", "HOST_FILE_VERBOSE", _SHARE_CODE_KEY,
-)
+
+def _as_bool(value):
+    """設定檔裡的 true／false。**不能直接拿字串當真假值** —— 非空字串一律是真，
+    所以 `HOST_VERBOSE = False` 會變成「開著」，而且不會有任何一行警告。"""
+    low = value.strip().lower()
+    if low in ("1", "true", "yes", "on"):
+        return True
+    if low in ("0", "false", "no", "off"):
+        return False
+    raise ValueError("要 true 或 false（也收 yes／no、on／off、1／0）")
+
+
+def _as_int(value):
+    return int(value.strip())
+
+
+def _as_tuple(value):
+    """逗號隔開的幾個字串，例如 MAIN_SECTIONS = front_info, main。"""
+    parts = tuple(piece.strip() for piece in value.split(",") if piece.strip())
+    if not parts:
+        raise ValueError("至少要給一個值")
+    return parts
+
+
+# 設定檔可以蓋掉的名字 → 怎麼把那一行的字串變成該有的型別。
+# None＝本來就是字串，原樣用。
+#
+# 設定區裡的 TITLE_PREFIX_LEVELS 不在這張表裡：它的值是 {4: (2, 3)} 這種巢狀
+# 結構，一行一個「名字 = 值」表達不了，硬塞只會變成另一套要學的小語法。它也是
+# 整組設定裡最少動的一個 —— 要改就改設定區。
+_CONFIG_KEYS = {
+    # --- Confluence：要去哪裡找那幾頁 ---
+    "CONFLUENCE_URL": None,
+    "CONFLUENCE_TOKEN": None,
+    "ROOT_PAGE": None,
+    "SPACE_KEY": None,
+    "PATH_LEVEL_1": None,
+    "PATH_LEVEL_2_WHEN_MISSING": None,
+    "TITLE_FORMAT": None,
+    "TITLE_JOIN": None,
+    "REQUIRED_DEPTH": _as_int,
+    "NOTE_LINK_FORMAT": None,
+    # --- AI ---
+    "AI_CONNECTION": None,
+    "AI_API_KEY": None,
+    "AI_FAIL_REPORT": _as_bool,
+    "MAIN_SECTIONS": _as_tuple,
+    # --- 那個系統上 ---
+    "HOST_OUT_DIR": None,
+    "HOST_VERBOSE": _as_bool,
+    "HOST_EMIT_ON_FAIL": _as_bool,
+    "HOST_LOG_DIR": None,
+    "HOST_FILE_VERBOSE": _as_bool,
+}
 
 _config = None          # None＝還沒讀；dict＝讀過了（檔案不在就是空的）
 
@@ -373,36 +417,24 @@ def _read_config():
         if value == "":
             # 空值＝沒設定，和 script_utils.system_utils.get_env_var 同一條規矩。
             continue
+        convert = _CONFIG_KEYS[key]
+        if convert is not None:
+            try:
+                value = convert(value)
+            except ValueError as exc:
+                # 轉不過去就**不收這一行**，退回設定區的值。塞一個字串進去的話
+                # 症狀會離現場很遠（"2" > 1 是 TypeError、非空字串一律為真）。
+                print("⚠️ %s 第 %d 行的 %s 值看不懂（%s）：%s —— 這一個用設定區的值"
+                      % (path, number, key, exc, line), file=sys.stderr)
+                continue
         _config[key] = value
 
     return _config
 
 
 def _apply_config():
-    """把設定檔的值蓋到設定區上面。
-
-    AI_SHARE_CODE 不在這裡套 —— 它要用 ai_utils 拆連線字串，而 ai_utils 一被
-    import 就把 logger 綁死了，必須等 host 模式換完 logger 之後（見 glue2 那
-    一段的順序）。
-    """
-    for key, value in _read_config().items():
-        if key != _SHARE_CODE_KEY:
-            globals()[key] = value
-
-
-def _apply_share_code():
-    """設定檔只給 shareCode 時，接到 AI_CONNECTION 的第三段上。
-
-    自己不切 —— 用 ai_utils 那一支。同一串字在兩個地方各拆一次，規則遲早分岔，
-    而分岔的症狀是「分析成功、模型查不到」（那支的 docstring 就寫著這件事）。
-    """
-    global AI_CONNECTION
-    share_code = _read_config().get(_SHARE_CODE_KEY)
-    if not share_code:
-        return
-    provider, url, _ = ai_utils.split_connection(AI_CONNECTION)
-    head = "%s:%s" % (provider, url) if provider else url
-    AI_CONNECTION = "%s:%s" % (head, share_code)
+    """把設定檔的值蓋到設定區上面。型別已經在 _read_config 轉好了。"""
+    globals().update(_read_config())
 
 
 # ===========================================================================
@@ -1028,9 +1060,6 @@ _HOST_MODE = start()
 from script_utils import logger            # noqa: E402  （換完 logger 才 import）
 from script_utils import ai_utils          # noqa: E402
 from script_utils import pps_log_utils     # noqa: E402
-
-# 要 ai_utils 才拆得了連線字串，所以設定檔的 shareCode 等到這裡才套。
-_apply_share_code()
 
 # ===========================================================================
 # 第 1 步：讀 log —— 切段與檢視（原 show_log.py）

@@ -4,18 +4,28 @@
 #
 #     chmod 600 add_analysis_note.conf
 #
-# 為什麼要它：那個系統上的 add_analysis_note.py 多半是大家都讀得到的，而且上傳過去的
-# 那一份還躺在它的資料庫和備份裡 —— chmod 磁碟上那一份也管不到那一層。
+# 為什麼要它：那個系統上的 add_analysis_note.py 多半是大家都讀得到的，而且上傳
+# 過去的那一份還躺在它的資料庫和備份裡 —— chmod 磁碟上那一份也管不到那一層。
 #
-# 優先序：這個檔案 → add_analysis_note.py 的設定區 → 內嵌來源的預設值。
+# 優先序：這個檔案 → add_analysis_note.py 的設定區。
 # 所以設定區照樣可以填，這個檔案不在的時候就是它說了算。
 #
 # 格式：一行一個「名字 = 值」，# 開頭是註解，只切第一個 =。
-# 值裡有 =、:、%、空白都沒關係；成對的引號會去掉；空值＝沒設定。
+# 值裡有 =、:、% 都沒關係；空值＝沒設定。
+#
+# 值的前後空白會被去掉。**要保留前後空白就用引號框起來**（成對的引號在 strip
+# 之後才去掉），例如 TITLE_JOIN = " / "。
+#
+# 名字打錯、值的型別看不懂（例如 true/false 那幾個填了別的字），都會喊一聲並
+# 略過那一行，退回設定區的值 —— 不會悄悄生效。
 #
 # ⚠️ 這個檔案不進版控（見 .gitignore）。
+# 底下每一個都可以整行刪掉，刪掉就是「用設定區的值」。
 
-# --- Confluence ------------------------------------------------------------
+# ===========================================================================
+# Confluence：去哪裡找那幾頁
+# ===========================================================================
+
 # 站台根網址，不要帶 /display 或 /rest/api。
 CONFLUENCE_URL   = https://wiki.example.com
 
@@ -28,13 +38,72 @@ CONFLUENCE_URL   = https://wiki.example.com
 # Confluence／Jira 上就等於「你」。
 CONFLUENCE_TOKEN = PUT_YOUR_CONFLUENCE_PAT_HERE
 
-# --- AI --------------------------------------------------------------------
-# AI_CONNECTION 是 provider:端點:shareCode，三段裡只有第三段是憑證。
-# 只填 shareCode 就好，provider 和端點留在 add_analysis_note.py 裡 —— 端點抄兩份，
-# 遲早有一份是舊的。
-AI_SHARE_CODE    = PUT_YOUR_SHARE_CODE_HERE
+# 起點二選一：
+#   ROOT_PAGE   版本頁（v1.0、v2.0…）的共同父頁面，數字 id 或網址
+#   SPACE_KEY   沒有共同父頁時，用「空間 + 第一層標題」查
+# 兩個都填的話 ROOT_PAGE 優先。
+# ROOT_PAGE      = 123456
+SPACE_KEY        = ENG
+
+# 第一層頁面的名稱（固定不變的那一層，產品）。**要和頁面標題一字不差。**
+PATH_LEVEL_1     = validation
+
+# log 裡沒有 APP Release Version 時，第二層用這個字串。
+PATH_LEVEL_2_WHEN_MISSING = develop
+
+# 某一層在頁面上叫什麼標題：
+#   path   整條串起來（一定唯一）
+#   name   只有這一層自己的名字
+TITLE_FORMAT     = path
+
+# TITLE_FORMAT = path 時，前綴和這一層的名字之間用什麼串。
+# **前後的空白要用引號框起來**：值會先 strip，成對的引號才在那之後去掉。
+# 不框的話 " / " 會變成 "/"，而那會讓每一層的標題都對不上。
+TITLE_JOIN       = " / "
+
+# 前幾層一定要有。走不到的那一層以下不收，前面幾層照收。
+# 整數，不是 true/false。
+REQUIRED_DEPTH   = 2
+
+# 測項說明裡的超連結寫成什麼樣子。預設是 Jira 的 [顯示文字|網址]；
+# 填空字串（整行刪掉改在設定區設 ""）就只留顯示文字。
+NOTE_LINK_FORMAT = [{text}|{url}]
+
+# ===========================================================================
+# AI
+# ===========================================================================
+
+# 連線字串，格式 provider:端點:shareCode。整串都在這裡 —— shareCode 不另外設。
+AI_CONNECTION    = openai:https://ai.example.com/api/external/v1/chat:PUT_YOUR_SHARE_CODE_HERE
 
 AI_API_KEY       = PUT_YOUR_API_KEY_HERE
 
-# 要連端點一起換的時候才填這個（填了就蓋掉上面的 AI_SHARE_CODE 之外的兩段）：
-# AI_CONNECTION  = openai:https://ai.example.com/api/external/v1/chat:你的shareCode
+# AI 那一通打不通（逾時、連不上）時要不要照樣產出報告。
+# true＝照樣產出，判定那一筆寫「AI 分析失敗」、回傳 0；false＝回傳 1，什麼都不產。
+AI_FAIL_REPORT   = true
+
+# 判 main 時 prompt 裡放 log 的哪幾段，逗號隔開。
+# 額外資訊的規則指到前面那段的欄位時，改成 front_info, main。
+MAIN_SECTIONS    = main
+
+# ===========================================================================
+# 那個系統上（host 模式）
+# ===========================================================================
+
+# run.log、runs.jsonl 與四個產物放哪。底下再分 <日期>/<時間>-<單號> 兩層。
+# **建議填一個固定路徑** —— 留空會用臨時資料夾，而「出事之後才想去看」的時候
+# 它多半已經被系統清掉了。
+HOST_LOG_DIR     = /var/log/add_analysis_note
+
+# 四個產物另外放別的地方時才填；留空＝跟著 HOST_LOG_DIR。
+# HOST_OUT_DIR   =
+
+# 要不要把 DEBUG 也送到那個系統的畫面上。那個系統只有一種等級，開了會被淹掉，
+# 所以實務上永遠是 false —— 要看 DEBUG 去翻 run.log（見 HOST_FILE_VERBOSE）。
+HOST_VERBOSE     = false
+
+# run.log 要不要連 DEBUG 一起寫。true＝prompt 全文、AI 的原始回覆都留下來。
+HOST_FILE_VERBOSE = true
+
+# 失敗的時候要不要 emit 一段錯誤文字（內容帶那幾行 ERROR）。
+HOST_EMIT_ON_FAIL = true

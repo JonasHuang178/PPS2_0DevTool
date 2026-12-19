@@ -353,7 +353,7 @@ python add_analysis_note.py                 # 沒有參數，和那個系統一�
 `HOST_LOG_DIR`、`HOST_FILE_VERBOSE`；`HOST_MODULE`、`CLEAN_UP`、
 `FAIL_TEXT`、`LEVEL_MARKS` 在 host 轉接那一段 的對接區。
 
-### 憑證不要填在這個檔案裡：旁邊的 `add_analysis_note.conf`
+### 憑證和那台機器的設定：旁邊的 `add_analysis_note.conf`
 
 那個系統上的 `add_analysis_note.py` 多半是大家都讀得到的，而且上傳過去的那一份還躺在它的
 資料庫和備份裡 —— `chmod` 磁碟上那一份也管不到那一層。所以把值**移出檔案**：
@@ -364,29 +364,62 @@ add_analysis_note.conf      ← chmod 600，只有跑它的那個帳號讀得到
 script_utils/
 ```
 
-設定檔長這樣（`#` 開頭是註解）：
+設定檔長這樣（`#` 開頭是註解，整行刪掉就是「用設定區的值」）：
 
 ```
+# Confluence：去哪裡找那幾頁
 CONFLUENCE_URL   = https://wiki.example.com
 CONFLUENCE_TOKEN = 你的 Confluence PAT
-AI_SHARE_CODE    = 你的 shareCode
+SPACE_KEY        = ENG
+PATH_LEVEL_1     = validation
+REQUIRED_DEPTH   = 2
+
+# AI
+AI_CONNECTION    = openai:https://你的端點/api/external/v1/chat:你的shareCode
 AI_API_KEY       = 你的 key
+
+# 那台機器自己的
+HOST_LOG_DIR     = /var/log/add_analysis_note
+HOST_VERBOSE     = false
 ```
 
 ```bash
 chmod 600 add_analysis_note.conf
 ```
 
-**優先序：設定檔 → 單一檔的設定區 → 內嵌來源的預設值。** 所以設定區照樣可以填，
-設定檔不在的時候就是它說了算 —— 本機試跑不必為了它多準備一個檔案。
+**優先序：設定檔 → 設定區。** 所以設定區照樣可以填，設定檔不在的時候就是它說了
+算 —— 本機試跑不必為了它多準備一個檔案。
+
+完整的清單在 [`samples/add_analysis_note.conf.example`](samples/add_analysis_note.conf.example)，
+每一個都附了說明。認得的名字分三組：
+
+| 組 | 名字 |
+|---|---|
+| Confluence 要去哪裡找那幾頁 | `CONFLUENCE_URL`、`CONFLUENCE_TOKEN`、`ROOT_PAGE`、`SPACE_KEY`、`PATH_LEVEL_1`、`PATH_LEVEL_2_WHEN_MISSING`、`TITLE_FORMAT`、`TITLE_JOIN`、`REQUIRED_DEPTH`、`NOTE_LINK_FORMAT` |
+| AI | `AI_CONNECTION`、`AI_API_KEY`、`AI_FAIL_REPORT`、`MAIN_SECTIONS` |
+| 那個系統上 | `HOST_OUT_DIR`、`HOST_LOG_DIR`、`HOST_VERBOSE`、`HOST_FILE_VERBOSE`、`HOST_EMIT_ON_FAIL` |
 
 | | |
 |---|---|
-| 檔名／位置 | 單一檔旁邊的 `add_analysis_note.conf`。要放別處就填最上面的 `CONFIG_PATH` |
-| 認得的名字 | 設定區裡的**任何一個**（表格那一列列的那些），外加 `AI_SHARE_CODE` |
-| `AI_SHARE_CODE` | 只換 `AI_CONNECTION` 的第三段，provider 和端點原封不動 —— 三段裡只有它是憑證，不必把端點也抄一份過去（抄兩份遲早有一份是舊的）|
-| 格式 | 一行一個 `名字 = 值`，只切第一個 `=`。值裡有 `=`、`:`、`%`、空白都沒關係；成對的引號會去掉 |
+| 檔名／位置 | `add_analysis_note.py` 旁邊的 `add_analysis_note.conf`。要放別處就填最上面的 `CONFIG_PATH` |
+| 格式 | 一行一個 `名字 = 值`，只切第一個 `=`。值裡有 `=`、`:`、`%` 都沒關係 |
+| 前後空白 | 會被去掉。**要保留就用引號框起來**（成對的引號在 strip 之後才去掉），例如 `TITLE_JOIN = " / "` —— 不框的話 `" / "` 變成 `"/"`，每一層的標題就都對不上了 |
 | 空值 | 等於沒設定，落回設定區（和 `get_env_var` 同一條規矩）|
+| `AI_CONNECTION` | **整串寫在這裡**（`provider:端點:shareCode`）。shareCode 不另外設一個名字 —— 一件事只有一個地方可以改 |
+| `TITLE_PREFIX_LEVELS` | **設定檔管不到**。它的值是 `{4: (2, 3)}` 這種巢狀結構，一行一個「名字 = 值」表達不了，硬塞只會變成另一套要學的小語法。它也是整組裡最少動的一個 —— 要改就改設定區 |
+
+**值會轉成該有的型別**，不是一律當字串：
+
+| 型別 | 哪幾個 | 收什麼 |
+|---|---|---|
+| 整數 | `REQUIRED_DEPTH` | `2` |
+| 真假 | `AI_FAIL_REPORT`、`HOST_VERBOSE`、`HOST_FILE_VERBOSE`、`HOST_EMIT_ON_FAIL` | `true`／`false`，也收 `yes`／`no`、`on`／`off`、`1`／`0` |
+| 一串 | `MAIN_SECTIONS` | 逗號隔開，例如 `front_info, main` |
+| 字串 | 其餘 | 原樣 |
+
+> 為什麼要轉：**非空字串一律是真**。不轉的話 `HOST_VERBOSE = false` 會變成
+> 「開著」，DEBUG 全部灌到那個系統的畫面上，而且不會有任何一行警告。
+> `REQUIRED_DEPTH` 更直接 —— `"2" > 1` 是 `TypeError`，炸的地方離設定檔很遠。
 
 喊話的情形（都走 stderr，所以在 `run.log` 裡看不到，命令列下才看得見）：
 
@@ -395,7 +428,9 @@ chmod 600 add_analysis_note.conf
   `PUT_YOUR_...` 去打 API，症狀是一個看不懂的 401。
 * 同群組／其他人也**讀得到** —— 喊一聲。放寬權限等於白搬一趟。
 * 某一行**沒有 `=`**、或名字**不認得** —— 各喊一聲，那一行略過，其餘照吃。
-  （打錯名字不會悄悄沒效果，這一點和設定區搬不過去時的那聲警告是同一個用意。）
+  （打錯名字不會悄悄沒效果。）
+* 值的**型別轉不過去**（`HOST_VERBOSE = 開`、`REQUIRED_DEPTH = 兩層`）—— 喊一聲，
+  **那一個**退回設定區的值，其餘照吃。
 
 > 不用 `configparser`：它預設把值裡的 `%` 當插值語法，而 API key 裡有 `%` 一點都
 > 不稀奇 —— 那會變成一個看不懂的 `InterpolationSyntaxError`。也不用 JSON：這個檔
