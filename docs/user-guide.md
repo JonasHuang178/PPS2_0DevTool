@@ -159,9 +159,8 @@ SHA，沒有記它們屬於哪一個 repo，所以由整理 log 的人在對話�
 
 Export Confluence Report **目前不需要設定** —— 報告產出來讓人複製，貼進
 Confluence 頁面的 HTML 巨集。設定檔的 `Service` 底下預留了
-`Confluence_Server_URL` / `Confluence_Access_Token` / `Confluence_Verify_SSL` /
-`Confluence_Parent_Page_Id` 四個鍵，是給之後的自動上傳用的，現在沒有任何
-程式讀它們。
+`Confluence_Server_URL` / `Confluence_Access_Token` / `Confluence_Verify_SSL`
+三個鍵，是給之後的自動上傳用的，現在沒有任何程式讀它們。
 
 ### 命名風格
 

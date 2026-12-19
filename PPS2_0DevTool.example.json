@@ -12,7 +12,6 @@
       "Confluence_Server_URL": "https://confluence.example.com",
       "Confluence_Access_Token": "",
       "Confluence_Verify_SSL": "true",
-      "Confluence_Parent_Page_Id": "",
       "AI_Provider_List": [
         {
           "Provider": "openai",
