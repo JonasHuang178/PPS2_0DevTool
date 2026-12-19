@@ -278,10 +278,20 @@ HOST_OUT_DIR = ""
 # DEBUG 等級的東西。分開之後畫面乾淨、檔案齊全。
 HOST_VERBOSE = False
 
-# 失敗的時候要不要 emit 一段錯誤文字。
-#   True   emit（預設）。內容是 FAIL_TEMPLATE，帶這一次真正的 ERROR 那幾行
-#   False  不 emit，只回非 0
-HOST_EMIT_ON_FAIL = True
+# 失敗的時候要不要 emit 一段錯誤文字到票上。
+#
+#   "ai"     （預設）只有 AI 那一類的失敗才 emit —— AI 沒回應、逾時、prompt 太長
+#            （413）、限流、端點或金鑰不對。其餘一律不 emit，只回非 0
+#   "always" 任何失敗都 emit（以前的行為）
+#   "never"  一律不 emit
+#
+# 為什麼預設是 "ai"：收不到規則頁、路徑走不到、404 這一類，**原因全都在 run.log
+# 裡**（請求那一行、那一層有哪些頁面、404 的四種成因都印了），把它貼到票上只是
+# 讓看票的人讀一段他幫不上忙的訊息。AI 那一類不一樣 —— 它是「這次分析沒做成」，
+# 而等著看分析的人就在票上。
+#
+# 也收 true／false：true 等於 "always"、false 等於 "never"。
+HOST_EMIT_ON_FAIL = "ai"
 
 # run.log、runs.jsonl 和四個產物放哪。
 #   ""（預設）  跟著 HOST_OUT_DIR 走；HOST_OUT_DIR 也空的話用臨時資料夾
@@ -329,6 +339,18 @@ def _as_int(value):
     return int(value.strip())
 
 
+def _as_emit_policy(value):
+    """HOST_EMIT_ON_FAIL：ai／always／never，也收舊的 true／false。"""
+    low = value.strip().lower()
+    if low in ("ai", "always", "never"):
+        return low
+    if low in ("1", "true", "yes", "on"):
+        return "always"
+    if low in ("0", "false", "no", "off"):
+        return "never"
+    raise ValueError("要 ai、always 或 never（也收舊的 true／false）")
+
+
 def _as_tuple(value):
     """逗號隔開的幾個字串，例如 MAIN_SECTIONS = front_info, main。"""
     parts = tuple(piece.strip() for piece in value.split(",") if piece.strip())
@@ -363,7 +385,7 @@ _CONFIG_KEYS = {
     # --- 那個系統上 ---
     "HOST_OUT_DIR": None,
     "HOST_VERBOSE": _as_bool,
-    "HOST_EMIT_ON_FAIL": _as_bool,
+    "HOST_EMIT_ON_FAIL": _as_emit_policy,
     "HOST_LOG_DIR": None,
     "HOST_FILE_VERBOSE": _as_bool,
 }
@@ -628,6 +650,7 @@ LOG_ISSUE_KEY = True
 
 _fa = None          # fa_helper 本身。host 模式才有值。
 _errors = []        # 這一次跑出現過的 ERROR，失敗時要放進 emit 的文字裡。
+_ai_failures = []   # 這一次撞到的 AI 失敗（HOST_EMIT_ON_FAIL = "ai" 看這個）。
 
 _run_id = ""        # 這一次的名字。run() 一開始就定下來。
 _run_leaf = ""      # 第二層資料夾的名字。
@@ -760,6 +783,29 @@ def to_file(msg, *args):
     訊息全部洗掉。檔案沒有這個問題。
     """
     _say("debug", msg, args, to_host=False)
+
+
+def note_ai_failure(code, message):
+    """第 3 步撞到 AI 的失敗時叫這一支。
+
+    不靠「掃 _errors 裡的中文字串」判斷 —— 訊息改一個字那種判斷就失效，而失效的
+    方向是「該 emit 的沒 emit」，不會有人發現。
+    """
+    _ai_failures.append("%s：%s" % (code, message))
+
+
+def _should_emit_on_fail():
+    """這一次的失敗要不要 emit。見設定區的 HOST_EMIT_ON_FAIL。"""
+    policy = HOST_EMIT_ON_FAIL
+    if policy is True:              # 舊設定區直接填 True／False 也認
+        policy = "always"
+    elif policy is False:
+        policy = "never"
+    if policy == "always":
+        return True
+    if policy == "never":
+        return False
+    return bool(_ai_failures)       # "ai"
 
 
 def _fail_text(code):
@@ -939,6 +985,7 @@ def run(run_all):
     global _run_id, _run_leaf, _run_day
 
     del _errors[:]              # 一個行程跑一次，但測試會連跑好幾輪。
+    del _ai_failures[:]
     _log_pending[:] = []
     _close_run_log()
 
@@ -1030,8 +1077,12 @@ def run(run_all):
             _say("error", "四步都過了，但 %s 是空的或讀不到 —— 沒有東西可以 "
                           "emit，所以回非 0。", (note_name,))
             code = 1
-        if HOST_EMIT_ON_FAIL:
+        if _should_emit_on_fail():
             _fa.emit(_fail_text(code))
+        else:
+            _say("info", "這一次不 emit（HOST_EMIT_ON_FAIL = %r）—— 原因看 %s。",
+                 (HOST_EMIT_ON_FAIL, os.path.join(out_dir, RUN_LOG_NAME)
+                  if RUN_LOG_NAME else out_dir))
 
     _write_runs_index(_run_record(
         started, issue_key, log_path, out_dir, code,
@@ -6112,7 +6163,11 @@ def main_report():
                 reask=AI_REASK,
             )
         except ai_utils.AiError as exc:
-            logger.error("AI 呼叫失敗（%s）：%s" % (getattr(exc, "code", "AI"), exc))
+            ai_code = getattr(exc, "code", "AI")
+            logger.error("AI 呼叫失敗（%s）：%s" % (ai_code, exc))
+            # 記一筆給 host 那一層看：HOST_EMIT_ON_FAIL = "ai" 時，只有這一類
+            # 失敗才會把錯誤文字 emit 到票上（見那個設定的說明）。
+            note_ai_failure(ai_code, str(exc))
             if not AI_FAIL_REPORT:
                 return 1
             # 報告照出，判定那一筆寫 AI 分析失敗。log 自己講的那些事實（判定段
