@@ -51,8 +51,12 @@ tooltip 寫出缺哪一個 —— 可按卻一定失敗，是把問題推到最�
 ```
 本次測試結果: FAIL
 所使用的 FW Version 是: EDFM10.3-000057
-log: sample_fail.log      ← 連到剛上傳的那個附件
+log: [sample_fail.log|http://jira…/secure/attachment/10001/sample_fail.log]
 ```
+
+**留言欄吃的是 Jira 的 wiki markup**（所以連結寫成 `[文字|網址]`）；而描述欄
+存的是 HTML（整批匯出那顆 `Update to Jira` 送的就是一整段 HTML）。兩個欄位
+格式不同，模板旁邊的 `LINE_BREAK` 與 `LOG_LINK_FORMAT` 就是為此留的。
 
 順序是**先上傳再留言**：留言裡要放附件的網址，而那個網址要上傳完才知道。
 上傳失敗就不留言 —— 留一則指向不存在的東西的言，比沒有留言更難查。

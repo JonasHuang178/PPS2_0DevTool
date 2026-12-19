@@ -55,13 +55,17 @@ log: {log_link}"""
 
 # 模板裡的換行要換成什麼。
 #
-# 你們的 Jira 把內容存成 HTML（描述欄已經確認過），而 HTML 裡的換行不會換行
-# —— 不轉的話三行會擠成一行。如果留言那一欄其實吃的是 Jira 自己的 wiki
-# markup，把這裡改成 "\\n" 就好。
-LINE_BREAK = "<br/>\n"
+# **留言那一欄吃的是 Jira 的 wiki markup**（實際試出來的），而 wiki markup
+# 的換行就是換行，所以原樣保留。
+#
+# 注意描述欄和留言欄**不一樣**：描述存的是 HTML（整批匯出那顆 Update to
+# Jira 送的就是一整段 HTML），留言是 wiki markup。同一份內容送錯地方，看到
+# 的會是一堆標籤、或是擠成一行的字。
+LINE_BREAK = "\n"
 
-# 附件連結的寫法。改成 wiki markup 的話是 "[{name}|{url}]"。
-LOG_LINK_FORMAT = '<a href="{url}">{name}</a>'
+# 附件連結的寫法。wiki markup 的連結是 [顯示文字|網址]。
+# 改回 HTML 的話是 '<a href="{url}">{name}</a>'。
+LOG_LINK_FORMAT = "[{name}|{url}]"
 
 # 上傳失敗、或 Jira 沒回網址時，連結那一格放什麼。留檔名而不是留空 ——
 # 空白會讓人以為那一行壞了，檔名至少說得出是哪一份。

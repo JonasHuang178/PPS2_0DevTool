@@ -82,3 +82,4 @@
 | `v3.30.0` | 2026-12-19 | **Update to Jira** 做好了：結果視窗那顆按鈕問一個 issue key，把報告加在 description 最上面（不覆蓋），有打包就一併上傳附件。新增入口腳本 `log_info_update_jira.py`（action `update_jira`）、`jira_utils.add_issue_attachment()`、`http_utils.send()` 的 multipart 支援；外殼的 `showResultDialog()` 多收一個回呼 |
 | `v3.31.0` | 2026-12-19 | log 清單多了**右鍵選單**：`Create Jira`（停用，還沒做）、`Update Jira`（那一份 log 的報告以一則 comment 加到指定的單上）、`Execute Log Script`（子選單，`log_script/<名稱>/log_script.py`，一個資料夾一個腳本）。`update_jira` 多一個 `mode` 參數（`description` / `comment`）|
 | `v3.32.0` | 2026-12-19 | 右鍵的 `Update Jira` 改成自己一支 `log_info_comment_jira.py`：**把 log 檔案上傳成附件**，再依腳本最上面的模板留一則 comment（預設三行：判定 / FW 版本 / 附件連結）。原本是把 Normal 報告貼成 comment |
+| `v3.32.1` | 2026-12-19 | 留言的模板改用 **wiki markup**（實測 Jira 的 comment 欄吃的是它，不是 HTML）：換行原樣保留，連結寫成 `[檔名|網址]` |
