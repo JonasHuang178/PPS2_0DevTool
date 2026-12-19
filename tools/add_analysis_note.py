@@ -185,7 +185,17 @@ TITLE_JOIN = " / "
 # --- Confluence ------------------------------------------------
 
 # Confluence Server 的根網址。
-# ⚠️ 不要帶 /display/... 也不要帶 /rest/api，兩種都會變成 404。
+#
+# ⚠️ 不要帶 /display/… 也不要帶 /rest/api，兩種都會變成 404。
+#
+# **但 context path 要帶。** API 的位址是「這個值 + /rest/api」：
+#
+#     https://wiki.example.com            → https://wiki.example.com/rest/api
+#     https://wiki.example.com/confluence → https://wiki.example.com/confluence/rest/api
+#
+# 站台掛在子路徑下（內部部署很常見）卻沒帶那一段、或反過來多帶了，拿到的都是
+# 404 —— 而 404 的訊息看起來像「頁面不存在」，於是人往路徑的方向查。
+# 不確定的話：瀏覽器打開任何一頁，網址裡 /display 或 /pages 之前的那一段就是。
 CONFLUENCE_URL = "https://wiki.example.com"
 
 # Confluence 的 personal access token（和 Jira 的 PAT 是兩回事，不能互用）。
@@ -435,6 +445,50 @@ def _read_config():
 def _apply_config():
     """把設定檔的值蓋到設定區上面。型別已經在 _read_config 轉好了。"""
     globals().update(_read_config())
+
+
+# 出貨時就長這樣的值 —— 它們是「還沒填」，不是一個設定。
+#
+# 為什麼要特別擋：填著範本值去打 API，Confluence 回的是 **404**，而 404 的訊息
+# 看起來像「頁面不存在」，於是人往路徑的方向查。實際上根本還沒連上。
+_PLACEHOLDERS = {
+    "CONFLUENCE_URL": "https://wiki.example.com",
+    "CONFLUENCE_TOKEN": "PUT_YOUR_CONFLUENCE_PAT_HERE",
+    "SPACE_KEY": "ENG",
+    "AI_API_KEY": "PUT_YOUR_API_KEY_HERE",
+}
+
+# AI_CONNECTION 整串比對沒有用（端點本來就該換），看 shareCode 那一段就好。
+_PLACEHOLDER_IN = {
+    "AI_CONNECTION": "PUT_YOUR_SHARE_CODE_HERE",
+}
+
+
+def _still_placeholder(names):
+    """那幾個設定裡還留著範本值的，回成一串 (名字, 現在的值)。"""
+    found = []
+    for name in names:
+        value = globals().get(name)
+        if name in _PLACEHOLDERS and value == _PLACEHOLDERS[name]:
+            found.append((name, value))
+        elif name in _PLACEHOLDER_IN and _PLACEHOLDER_IN[name] in str(value):
+            found.append((name, value))
+    return found
+
+
+def _complain_placeholder(names, where):
+    """還是範本值就喊清楚並回 True —— 由呼叫端決定要不要就此停住。"""
+    found = _still_placeholder(names)
+    if not found:
+        return False
+    logger.error("下面這幾個設定還是範本裡的值，不是你的環境：")
+    for name, value in found:
+        logger.error("  %s = %r", name, value)
+    logger.error("填在 %s，或旁邊的 %s（設定檔優先）。", where, _CONFIG_NAME)
+    logger.error("⚠️ 如果你已經在設定區填好了卻還是看到這一行，"
+                 "檢查 %s 裡是不是也有同一個名字 —— 設定檔會蓋掉設定區。",
+                 _config_file())
+    return True
 
 
 # ===========================================================================
@@ -2918,6 +2972,16 @@ def main_rules():
     if (args.paths or args.all) and (args.file or args.page):
         raise SystemExit("路徑模式與單頁模式不能混用：給路徑或 --all，"
                          "或給 --file／--page")
+
+    # --file 讀的是存下來的 storage 檔，不連線，所以不必檢查。
+    if not args.file:
+        names = ["CONFLUENCE_URL", "CONFLUENCE_TOKEN"]
+        if not ROOT_PAGE:
+            # 沒有 ROOT_PAGE 才會用「空間＋標題」找第一層，這時 SPACE_KEY 才算數。
+            names.append("SPACE_KEY")
+        if _complain_placeholder(names, "設定區的「Confluence」那一段"):
+            # 回 2 而不是 1：和「什麼都沒產出」同一級，流程會停在這裡不往下跑。
+            return 2
 
     # 哪個模式？由明確到預設：
     #   命令列的路徑／--all → --file／--page → 設定區的 PATHS → 全收
@@ -5961,6 +6025,13 @@ def main_report():
     warn_verdict_mismatch(doc)
     # 這一次到底會不會問 AI。兩份清單都空的時候才完全不問 —— 只缺案例清單的
     # 話，額外資訊那一半照問（那正是使用者要的東西）。
+    # 真的要打 AI 之前才檢查範本值：--dry-run 與 --facts 都不呼叫 AI，
+    # 沒填 key 也該讓它們跑得起來。
+    if not args.dry_run and not args.facts \
+            and _complain_placeholder(("AI_CONNECTION", "AI_API_KEY"),
+                                      "設定區的「AI」那一段"):
+        return 1
+
     ask_ai = bool(EXTRACT_RULES or CASE_TABLE)
 
     # 端點／shareCode／prompt 這三行只有真的要問 AI 時才印。不問的時候印了會

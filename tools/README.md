@@ -2168,12 +2168,45 @@ python tools/add_analysis_note.py report --log-json 01_log.json
 實際上四種成因裡有三種和路徑無關：
 
 1. 那個 id 不存在（`ROOT_PAGE`／`PAGE` 還是範本裡的 `123456`？）
-2. `CONFLUENCE_URL` 的 context path 不對（少了或多了 `/confluence` 這一段）
+2. **`CONFLUENCE_URL` 的 context path 不對** —— 見下
 3. PAT 看不到那一頁 —— Confluence 對**沒有權限**的頁面回 404 不回 403
 4. PAT 是 Jira 的
 
 同一個 id 用 `--page` 再跑一次（只讀那一頁、不走階層）：讀得到就是路徑或起點
 設錯，讀不到就是上面 1～4 其中一個。
+
+#### context path 是什麼
+
+API 的位址是「`CONFLUENCE_URL` + `/rest/api`」，就這麼拼起來：
+
+| `CONFLUENCE_URL` | 實際打到的位址 |
+|---|---|
+| `https://wiki.example.com` | `https://wiki.example.com/rest/api` |
+| `https://wiki.example.com/confluence` | `https://wiki.example.com/confluence/rest/api` |
+
+**context path 就是主機名後面、`/rest/api` 前面的那一段。** 內部部署的 Confluence
+很常掛在 `/confluence` 或 `/wiki` 底下；雲端版（`*.atlassian.net`）則是 `/wiki`。
+
+少了那一段 → 打到一個不存在的位址 → 404。多帶了也一樣。而那個 404 的訊息看起來
+像「頁面不存在」，所以人會去查路徑和頁面標題 —— **其實根本還沒連上**。
+
+不確定的話：瀏覽器打開那個 wiki 的任何一頁，網址裡 `/display` 或 `/pages` **之前**
+的那一段就是。例如
+
+```
+https://wiki.example.com/confluence/display/ENG/validation
+                        └──────────┘
+                         這一段要帶
+```
+
+⚠️ **已經填對了卻還是 404？檢查旁邊的 `add_analysis_note.conf`。** 設定檔會蓋掉
+設定區，所以那裡若留著一行範例值（例如 `CONFLUENCE_URL = https://wiki.example.com`），
+你在 `.py` 裡填的真網址就被換掉了。範本現在整份都是註解掉的，就是為了這件事 ——
+只取消註解你真的要覆寫的那幾行。
+
+> 範本值現在會被擋下來：`CONFLUENCE_URL`、`CONFLUENCE_TOKEN`、`SPACE_KEY`、
+> `AI_API_KEY`、`AI_CONNECTION` 還留著出貨時那個值的話，第 2 步／第 3 步開跑前
+> 就會直接說「這幾個還是範本裡的值」並停住，不會讓它變成一個 404。
 
 ---
 
