@@ -172,6 +172,8 @@ log_script/VUC_Validation/parsing_ICV.py
 #### 預設
 
 ```python
+DEFAULT_COLOUR = "#ffd6d6"              # color 沒填時用這個
+
 HIGHLIGHT_RULES = (
     ("Result", "FAIL",  "#ffd6d6"),     # 淡紅
     ("Result", "ERROR", "#ffd6d6"),
@@ -189,21 +191,53 @@ MATCH_CASE = False
 #### 自己帶條件
 
 ```bash
-python parsing_VariadicTable_Highlight.py --log run.log \
-    --rule "Result=FAIL:#ffd6d6" \
-    --rule "Owner=TBD:#cfe3ff"
+python parsing_VariadicTable_Highlight.py --log run.log --rules my_rules.json
 ```
 
-一條規則一個 `--rule`，命令列上的順序就是優先順序。格式 `欄位=關鍵字:色
-碼` —— 欄位切第一個 `=`，色碼切**最後一個** `:`，所以關鍵字裡有冒號
-（`FAIL: timeout`）也沒問題。寫壞的那一條會指名是第幾個、壞在哪裡。
+`my_rules.json`：
+
+```json
+[
+  {"title": "Result", "keyword": "FAIL", "color": "#ffd6d6"},
+  {"title": "Owner",  "keyword": "TBD"}
+]
+```
+
+| 欄位 | | 說明 |
+|---|---|---|
+| `title` | 必填 | 要看哪一欄（表頭上的名稱） |
+| `keyword` | 必填 | 那一格要含有（或等於）什麼 |
+| `color` | 選填 | 整列的底色。省略就用腳本裡的 `DEFAULT_COLOUR` |
+
+**陣列的順序就是優先順序**，第一條符合的就算數。給了 `--rules` 就整組取代
+腳本裡的預設。
+
+`--rules` 吃檔名，也吃直接貼上來的一段 JSON（以 `[` 開頭就當 JSON）——
+條件多的時候存成檔案比較實際，還進得了版控、分得給同事；臨時試一條不用
+為它開一個檔：
+
+```bash
+python parsing_VariadicTable_Highlight.py --log run.log \
+    --rules '[{"title":"Owner","keyword":"TBD"}]'
+```
+
+寫壞的時候會指出是**第幾條的哪一格**，不是一句「格式錯誤」：
+
+```
+error: --rules：第 1 條有不認得的欄位 titel，只吃 title / keyword / color
+error: --rules：第 2 條的 keyword 是必填的字串
+error: --rules：最外層要是一個陣列 [ ... ]，現在是 dict
+```
+
+認不得的欄位會直接擋下來 —— `titel` 這種打錯要是被當成「沒填」，那條規則
+會安靜地不生效，而圖看起來一切正常。
 
 其他：`--match-mode contains|equals`、`--match-case`、`--title`（只處理某
 幾張表，逗號隔開）、`--source-path`、`-v`。
 
 命令列那一段只把參數換算成和工具一模一樣的 `inputs`，然後呼叫**同一個**
 `run()` —— 不複製任何解析或畫圖的邏輯。所以同樣的 log，工具跑出來的圖和
-`--log` 不帶 `--rule` 跑出來的圖是 byte 相同的。
+`--log` 不帶 `--rules` 跑出來的圖是 byte 相同的。
 
 #### 幾件事先講清楚
 

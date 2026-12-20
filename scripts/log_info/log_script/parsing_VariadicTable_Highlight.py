@@ -35,6 +35,7 @@
 要畫的時候回一則說得清楚的錯誤。
 """
 
+import io
 import os
 import re
 import sys
@@ -61,6 +62,9 @@ except ImportError:
 # 前面的那一條是你寫的時候就決定的優先順序。
 #
 # 欄位標題找不到（那張表沒有這一欄）就當作沒有規則，照常輸出不上色。
+# 規則沒指定底色時用這個。`--rules` 裡的 "color" 是選填的，省略就是這一個。
+DEFAULT_COLOUR = "#ffd6d6"              # 淡紅
+
 HIGHLIGHT_RULES = (
     ("Result", "FAIL",  "#ffd6d6"),     # 淡紅
     ("Result", "ERROR", "#ffd6d6"),
@@ -93,12 +97,17 @@ DESCRIPTION = """把 log 裡的 Variadic Table 抓出來存成 PNG，並把符�
 大小寫不分（`fail` 也算），表裡沒有那個欄位的話那一條就跳過。
 
 **從工具按下去就是跑這一組預設**，不用填任何東西。要換成自己的條件就在
-命令列上跑這支腳本，用 --rule 指定（可以給很多個，順序就是優先順序）：
+命令列上跑這支腳本，用 --rules 給一份 JSON（檔名或直接一段都行）：
 
-    python parsing_VariadicTable_Highlight.py --log <log 檔> \\
-        --rule "Result=FAIL:#ffd6d6" --rule "Owner=TBD:#fff0c2"
+    python parsing_VariadicTable_Highlight.py --log <log 檔> --rules my.json
 
-只要給了 --rule，上面那組預設就整組不算數。其餘行為和
+    [
+      {"title": "Result", "keyword": "FAIL", "color": "#ffd6d6"},
+      {"title": "Owner",  "keyword": "TBD"}
+    ]
+
+title 與 keyword 必填，color 省略就用腳本裡的 DEFAULT_COLOUR；陣列的順序
+就是優先順序。只要給了 --rules，上面那組預設就整組不算數。其餘行為和
 parsing_VariadicTable 相同：圖是那幾行 log 的原樣。
 
 輸出：<log 的資料夾>/output/<腳本>/<pattern 名稱>/VariadicTable_<標題>.png
@@ -715,26 +724,91 @@ def _output_path(folder, title, used):
 # 同一個 run()。解析、畫圖的邏輯一行都不複製 —— 兩個入口共用一份程式，才
 # 不會改了一邊忘了另一邊。
 
-def _parse_rule(text):
-    """把 `Result=FAIL:#ffd6d6` 換成 ("Result", "FAIL", "#ffd6d6")。
+# `--rules` 吃的 JSON 形狀。一條規則一個物件：
+#
+#     [
+#       {"title": "Result", "keyword": "FAIL", "color": "#ffd6d6"},
+#       {"title": "Owner",  "keyword": "TBD"}
+#     ]
+#
+# title 與 keyword 必填，color 選填（省略就用 DEFAULT_COLOUR）。
+RULE_REQUIRED = ("title", "keyword")
+RULE_OPTIONAL = ("color", "colour")     # 兩種拼法都認
 
-    欄位名稱切第一個 `=`，顏色切**最後一個** `:` —— 關鍵字裡有冒號
-    （`FAIL: timeout`）的時候，切第一個會把關鍵字切斷。
+
+def _parse_rules(text):
+    """把 `--rules` 的內容換成 [(欄位, 關鍵字, 底色)]，順序照 JSON 的順序。
+
+    壞掉的時候要指得出是**哪一條**的**哪一格** —— 一份十幾條的規則檔，
+    一句「格式錯誤」等於叫人自己一條一條看。
     """
-    if "=" not in text:
-        raise ValueError("少了 `=`，格式是 欄位=關鍵字:色碼")
+    import json
 
-    title, rest = text.split("=", 1)
-    if ":" not in rest:
-        raise ValueError("少了 `:`，格式是 欄位=關鍵字:色碼")
+    try:
+        data = json.loads(text)
+    except ValueError as exc:
+        raise ValueError("不是合法的 JSON：%s" % exc)
 
-    keyword, colour = rest.rsplit(":", 1)
+    if not isinstance(data, list):
+        raise ValueError("最外層要是一個陣列 [ ... ]，現在是 %s"
+                         % type(data).__name__)
+    if not data:
+        raise ValueError("陣列是空的，一條規則也沒有")
 
-    for name, value in (("欄位", title), ("關鍵字", keyword), ("色碼", colour)):
-        if not value.strip():
-            raise ValueError("%s 是空的" % name)
+    rules = []
 
-    return (title.strip(), keyword.strip(), colour.strip())
+    for index, item in enumerate(data, 1):
+        where = "第 %d 條" % index
+
+        if not isinstance(item, dict):
+            raise ValueError("%s要是一個物件 { ... }，現在是 %s"
+                             % (where, type(item).__name__))
+
+        unknown = [key for key in item
+                   if key not in RULE_REQUIRED + RULE_OPTIONAL]
+        if unknown:
+            # 打錯的欄位名稱如果被當成沒填，規則會安靜地不生效 —— 寧可在
+            # 這裡擋下來。
+            raise ValueError("%s有不認得的欄位 %s，只吃 title / keyword / color"
+                             % (where, "、".join(sorted(unknown))))
+
+        values = {}
+        for key in RULE_REQUIRED:
+            value = item.get(key)
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError("%s的 %s 是必填的字串" % (where, key))
+            values[key] = value.strip()
+
+        colour = item.get("color", item.get("colour"))
+        if colour is None:
+            colour = DEFAULT_COLOUR
+        elif not isinstance(colour, str) or not colour.strip():
+            raise ValueError("%s的 color 填了但是空的；不想指定就整個拿掉"
+                             % where)
+        else:
+            colour = colour.strip()
+
+        rules.append((values["title"], values["keyword"], colour))
+
+    return rules
+
+
+def _rules_text(source):
+    """`--rules` 給的是一段 JSON 還是一個檔名。
+
+    以 `[` 或 `{` 開頭就當成 JSON —— 條件多的時候存成檔案比較實際（還進得
+    了版控），但臨時試一條不想為它開一個檔。`{` 也算，是為了讓少寫外層
+    陣列的人看到「最外層要是一個陣列」，而不是「找不到這個檔案」。
+    """
+    if source.lstrip()[:1] in ("[", "{"):
+        return source
+
+    if not os.path.isfile(source):
+        raise ValueError("找不到這個檔案：%s（要直接給 JSON 的話，"
+                         "整段要以 [ 開頭）" % source)
+
+    with io.open(source, encoding="utf-8") as handle:
+        return handle.read()
 
 
 def _standalone_inputs(log_path, source_path):
@@ -774,19 +848,27 @@ def _main(argv=None):
     parser = argparse.ArgumentParser(
         description="把 log 裡的 Variadic Table 畫成 PNG，符合條件的整列上底色。",
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog="""不給 --rule 就用腳本裡的預設：
+        epilog="""不給 --rules 就用腳本裡的預設：
 %s
+
+--rules 的形狀（title 與 keyword 必填，color 省略就用 %s）：
+  [
+    {"title": "Result", "keyword": "FAIL", "color": "#ffd6d6"},
+    {"title": "Owner",  "keyword": "TBD"}
+  ]
 
 例：
   %%(prog)s --log run.log
-  %%(prog)s --log run.log --rule "Result=FAIL:#ffd6d6" --rule "Owner=TBD:#fff0c2"
-""" % "\n".join("  %-8s 含有 %-6s -> %s" % rule for rule in HIGHLIGHT_RULES))
+  %%(prog)s --log run.log --rules my_rules.json
+  %%(prog)s --log run.log --rules '[{"title":"Owner","keyword":"TBD"}]'
+""" % ("\n".join("  %-8s 含有 %-6s -> %s" % rule for rule in HIGHLIGHT_RULES),
+      DEFAULT_COLOUR))
 
     parser.add_argument("--log", required=True, help="要處理的 log 檔")
     parser.add_argument(
-        "--rule", action="append", metavar="欄位=關鍵字:色碼",
-        help="一條規則給一個 --rule，順序就是優先順序。"
-             "給了任何一個就整組取代腳本裡的預設")
+        "--rules", metavar="JSON 或檔名",
+        help="條件表，一段 JSON 或一個 .json 檔。陣列的順序就是優先順序。"
+             "給了就整組取代腳本裡的預設")
     parser.add_argument(
         "--match-mode", choices=("contains", "equals"), default=MATCH_MODE,
         help="關鍵字是「含有」還是「一字不差」（預設 %(default)s）")
@@ -810,14 +892,11 @@ def _main(argv=None):
     if not os.path.isfile(args.log):
         parser.error("log 檔案不存在：%s" % args.log)
 
-    if args.rule:
-        rules = []
-        for index, text in enumerate(args.rule, 1):
-            try:
-                rules.append(_parse_rule(text))
-            except ValueError as exc:
-                parser.error("第 %d 個 --rule「%s」：%s" % (index, text, exc))
-        HIGHLIGHT_RULES = tuple(rules)
+    if args.rules:
+        try:
+            HIGHLIGHT_RULES = tuple(_parse_rules(_rules_text(args.rules)))
+        except ValueError as exc:
+            parser.error("--rules：%s" % exc)
 
     MATCH_MODE = args.match_mode
     MATCH_CASE = args.match_case
