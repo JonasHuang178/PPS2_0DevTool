@@ -91,22 +91,29 @@ def FORMATS():
 # --- 畫圖 -------------------------------------------------------------------
 
 # 字型。依序找，找到哪個用哪個；全部找不到就用 Pillow 內建的點陣字（很小，
-# 但不會失敗）。
+# 但不會失敗）。要換字型就改這張清單的順序，或在最前面插一行完整路徑。
 #
-# 前兩個是**刻意配成一對**的：Liberation Mono 當初就是做成和 Courier New
-# 等寬相容的替代品（每個字的寬度一樣），所以 Windows 與 Linux 畫出來的圖
-# 尺寸一致、字形也接近。Consolas 沒有這種對應關係（它是微軟的字型，Linux
-# 上沒有等寬相容的替代品），所以降為退路。
+# 現在這一組是 **Consolas（Windows）↔ DejaVu Sans Mono（Linux）**：兩邊各自
+# 的「預設好看字型」，字形風格接近，字寬略有差異（圖的寬度會差幾個百分點）。
+#
+# 其他常見的選擇：
+#
+#   Courier New ↔ Liberation Mono   兩邊**等寬相容**，圖的尺寸完全一樣，
+#                                   但字形偏細、打字機風格
+#   JetBrains Mono / Cascadia Mono  兩邊都要自己裝；裝了之後兩邊一模一樣
+#
+# 要哪一種就把那一對搬到最前面。都找不到時會往下退，所以順序就是偏好順序。
 FONT_CANDIDATES = (
-    r"C:\Windows\Fonts\cour.ttf",                              # Courier New
+    r"C:\Windows\Fonts\consola.ttf",                           # Consolas
+    "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",      # DejaVu
+    "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
+    "/usr/share/fonts/dejavu/DejaVuSansMono.ttf",
+    r"C:\Windows\Fonts\cour.ttf",                              # 以下是退路
     "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
     "/usr/share/fonts/liberation/LiberationMono-Regular.ttf",
-    "/usr/share/fonts/liberation-mono/LiberationMono-Regular.ttf",
-    r"C:\Windows\Fonts\consola.ttf",                           # 以下是退路
-    "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
-    "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
 )
 
+# 字級。想要圖大一點就調大，版面會跟著算。
 FONT_SIZE = 16
 
 # 四周留白，以及行與行之間多出來的高度。

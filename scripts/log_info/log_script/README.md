@@ -86,14 +86,19 @@ Variadic Table (Format 1) - Retry Summary
 `NOISE_TOLERANCE`（表格中間容許夾幾行不相干的訊息）、`FORMATS`（一種格式
 一支解析函式）、字型與配色。
 
-**字型**：清單依序找，前兩個是刻意配成一對的 —— Windows 的 **Courier New**
-（`cour.ttf`）與 Linux 的 **Liberation Mono**。Liberation Mono 當初就是做成
-和 Courier New **等寬相容**的替代品（每個字的寬度一樣），所以兩邊畫出來的
-圖尺寸一致、字形也接近。其後是 Consolas 與 DejaVu Sans Mono 當退路，全部
-找不到才用 Pillow 內建的點陣字。
+**字型**：清單依序找，找到哪個用哪個，改順序就是改偏好。預設這一組是
+**Consolas（Windows）↔ DejaVu Sans Mono（Linux）** —— 兩邊各自的預設好看
+等寬字型，風格接近，字寬略有差異（圖的寬度差幾個百分點）。
 
-Consolas 沒有這種對應關係（它是微軟的字型，Linux 上沒有等寬相容的替代品），
-所以降為退路。
+其他選擇，把那一對搬到清單最前面即可：
+
+| 組合 | 特點 |
+|---|---|
+| Consolas ↔ DejaVu Sans Mono | **預設**。兩邊都現成，好看 |
+| Courier New ↔ Liberation Mono | 兩邊**等寬相容**，圖的尺寸完全一樣；字形偏細、打字機風格 |
+| JetBrains Mono / Cascadia Mono | 兩邊都要自己裝；裝了就一模一樣 |
+
+字級是 `FONT_SIZE`，版面（留白、行距）會跟著算。
 
 畫圖需要 Pillow（`pip install pillow`）。沒裝不會在匯入時爆掉，而是按下去
 之後回一則說得清楚的錯誤。

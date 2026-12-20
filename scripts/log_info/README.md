@@ -90,3 +90,4 @@
 | `v3.34.1` | 2026-12-20 | Get Variadic Table 的 PNG 改成**畫 log 原樣**（連 `[ MSG ]` 前綴，像截圖），不再自己重畫表格；字型順位改成 Courier New ↔ Liberation Mono 這組等寬相容的，讓兩個系統畫出來的圖差不多 |
 | `v3.34.2` | 2026-12-20 | 拿掉「自備字型檔」那個選項，字型只找系統的（Courier New / Liberation Mono，其後 Consolas / DejaVu）|
 | `v3.34.3` | 2026-12-20 | Get Variadic Table 找不到表格時改成輸出診斷（各區段行數、整份 log 哪幾行含關鍵字、對不對得上、比對規則），並多了 `SEARCH_SECTIONS`；去前綴改用 parser 的 `parse_entry()`（原本找最後一個 `]`，訊息裡有中括號就會切壞）|
+| `v3.34.4` | 2026-12-20 | Get Variadic Table 的預設字型換成 Consolas ↔ DejaVu Sans Mono（原本是 Courier New ↔ Liberation Mono，字形太細）；清單裡列出其他組合與取捨 |
