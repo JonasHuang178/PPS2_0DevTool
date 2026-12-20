@@ -5,6 +5,7 @@
 #include <QList>
 #include <QPair>
 #include <QString>
+#include <QStringList>
 
 QT_BEGIN_NAMESPACE
 class QListWidget;
@@ -19,8 +20,9 @@ QT_END_NAMESPACE
 // 自己寫的，名字再怎麼取也說不清楚「它會對這份 log 做什麼、產出什麼」，而
 // 按下去就直接跑了 —— 看不到說明就只能用猜的。
 //
-// 右邊那段說明直接取**腳本開頭的 docstring**，不另外維護一份清單：說明和
-// 程式在同一個檔案裡，改了程式忘了改說明的那種不一致就不會發生。
+// 右邊那段說明取腳本裡的 `DESCRIPTION`（寫給使用者看的，英文），沒有那個
+// 變數就退而取開頭的 docstring。說明和程式在同一個檔案裡，改了程式忘了改
+// 說明的那種不一致就不會發生。
 class LogScriptDialog : public QDialog
 {
     Q_OBJECT
@@ -39,8 +41,12 @@ private slots:
     void onSelectionChanged();
 
 private:
-    // 取一支 .py 開頭的 docstring。沒有就回一句說明它沒有。
+    // 一支 .py 的說明：先找 DESCRIPTION，再退回開頭的 docstring。
     static QString describe(const QString &path);
+
+    // `NAME = "…"` 的值（三引號可跨行）；找不到回空字串。
+    static QString valueOf(const QStringList &lines, const QString &name);
+    static QString firstDocstring(const QStringList &lines);
 
     QList<QPair<QString, QString> > m_scripts;
 

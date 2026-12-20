@@ -37,7 +37,7 @@
 |---|---|
 | `Create Jira` | 問一次「要建嗎」，然後建一張新的 issue（標題、描述、專案、類型由模板決定），並把 log 上傳成附件 |
 | `Update Jira` | 問一個 issue key，把那一份 **log 檔案上傳成附件**，再留一則 comment（內容由模板產生，裡面帶著附件的連結）。描述不動 |
-| `Execute Log Script` | 跳出一個清單：左邊是 `scripts/log_info/log_script/` 底下的每一支 `.py`，右邊顯示那一支開頭的說明，按 Execute 跑。輸出顯示在共用的結果視窗裡 |
+| `Execute Log Script` | 跳出一個清單：左邊是 `scripts/log_info/log_script/` 底下的每一支 `.py`，右邊顯示那一支的 `DESCRIPTION`，按 Execute 跑。輸出顯示在共用的結果視窗裡 |
 
 設定檔沒有 Jira（`Jira_Server_URL` / `Jira_Access_Token`）時，前兩項停用，
 tooltip 寫出缺哪一個 —— 可按卻一定失敗，是把問題推到最後一步才爆。

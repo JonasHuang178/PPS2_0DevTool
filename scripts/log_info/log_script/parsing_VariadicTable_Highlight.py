@@ -36,6 +36,17 @@ import sys
 from script_utils import logger
 
 
+# 對話框右邊顯示的說明。**英文**，寫給使用者看的 —— 上面那段 docstring
+# 是寫給改這支腳本的人看的。
+DESCRIPTION = """Copy of parsing_VariadicTable - not customised yet.
+
+Same behaviour as parsing_VariadicTable for now: extracts Variadic Tables from
+the main section and saves each one as a PNG that looks like the log itself.
+
+Output: <log folder>/output/<script>/<pattern name>/VariadicTable_<title>.png
+"""
+
+
 # ===========================================================================
 # 要改行為，改這一段
 # ===========================================================================

@@ -7,6 +7,7 @@
 #include <QListWidget>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QRegExp>
 #include <QTextStream>
 #include <QVBoxLayout>
 
@@ -21,13 +22,21 @@ const int kDialogHeight = 520;
 // 兩次開啟之間記得的是「清單在左邊那一條」。
 const int kListWidth = 380;
 
-// docstring 的界線。只認最前面那一段 —— 腳本後面的函式各有各的 docstring，
-// 收進來的話右邊會變成整份原始碼。
-const char *kTripleDouble = "\"\"\"";
-const char *kTripleSingle = "'''";
+// 右邊那一欄顯示的說明，取自腳本裡的這個變數：
+//
+//     DESCRIPTION = """What this script does."""
+//
+// 用一個專門的變數而不是整段 docstring：docstring 是寫給改這支腳本的人看
+// 的（規則、取捨、邊角案例，而且本專案一律用中文），這裡要的是給**使用者**
+// 看的一句話。兩者混用的話，對話框右邊會變成一篇設計說明。
+const char *kDescriptionName = "DESCRIPTION";
 
-// 讀多少行就放棄找 docstring。開頭的註解與 import 不會有那麼長。
-const int kScanLines = 60;
+// 找不到那個變數時退而取開頭的 docstring —— 總比一片空白好。
+const char *kTripleDouble = "\"\"\"";
+const char *kTripleSingle = "\x27\x27\x27";
+
+// 讀多少行就放棄。說明一定在檔案開頭那一帶。
+const int kScanLines = 80;
 
 } // namespace
 
@@ -119,18 +128,72 @@ QString LogScriptDialog::describe(const QString &path)
         return QString("讀不到這一支：%1").arg(path);
 
     QTextStream in(&file);
-    in.setCodec("UTF-8");       // 說明多半是中文
+    in.setCodec("UTF-8");
 
+    QStringList lines;
+    int scanned = 0;
+    while (!in.atEnd() && scanned < kScanLines) {
+        lines << in.readLine();
+        ++scanned;
+    }
+    file.close();
+
+    QString text = valueOf(lines, QString(kDescriptionName));
+    if (text.isEmpty())
+        text = firstDocstring(lines);
+
+    return text.isEmpty()
+            ? QString("這一支沒有寫 %1，右邊沒有東西可以顯示。\n\n%2")
+              .arg(QString(kDescriptionName), path)
+            : text;
+}
+
+QString LogScriptDialog::valueOf(const QStringList &lines, const QString &name)
+{
+    // 只認「等號後面直接接一段字串字面值」這一種寫法（單引號、雙引號、
+    // 三引號都收，三引號可以跨行）。運算式與串接看不出值，與其猜一個不如
+    // 退回 docstring。
+    const QRegExp head(QString("^\\s*%1\\s*=\\s*(QUOTES)(.*)$").arg(name)
+                       .replace(QString("QUOTES"),
+                                QString("%1|%2|\"|\x27")
+                                .arg(QString(kTripleDouble),
+                                     QString(kTripleSingle))));
+
+    for (int i = 0; i < lines.size(); ++i) {
+        if (head.indexIn(lines.at(i)) < 0)
+            continue;
+
+        const QString quote = head.cap(1);
+        const QString rest = head.cap(2);
+
+        const int end = rest.indexOf(quote);
+        if (end >= 0)
+            return rest.left(end).trimmed();        // 同一行就收尾
+
+        QStringList body;
+        body << rest;
+        for (int j = i + 1; j < lines.size(); ++j) {
+            const int at = lines.at(j).indexOf(quote);
+            if (at >= 0) {
+                body << lines.at(j).left(at);
+                return body.join(QString("\n")).trimmed();
+            }
+            body << lines.at(j);
+        }
+        return body.join(QString("\n")).trimmed();  // 沒收尾（檔案被截斷）
+    }
+    return QString();
+}
+
+QString LogScriptDialog::firstDocstring(const QStringList &lines)
+{
     QString quote;
     QStringList body;
-    int scanned = 0;
 
-    while (!in.atEnd() && scanned < kScanLines) {
-        QString line = in.readLine();
-        ++scanned;
+    for (int i = 0; i < lines.size(); ++i) {
+        QString line = lines.at(i);
 
         if (quote.isEmpty()) {
-            // 還沒進到 docstring：找開頭那一段的起點。
             const int at = line.indexOf(QString(kTripleDouble)) >= 0
                     ? line.indexOf(QString(kTripleDouble))
                     : line.indexOf(QString(kTripleSingle));
@@ -140,12 +203,9 @@ QString LogScriptDialog::describe(const QString &path)
             quote = line.mid(at, 3);
             line = line.mid(at + 3);
 
-            // 單行的 docstring（開頭與結尾在同一行）。
             const int end = line.indexOf(quote);
-            if (end >= 0) {
-                body << line.left(end);
-                break;
-            }
+            if (end >= 0)
+                return line.left(end).trimmed();
             body << line;
             continue;
         }
@@ -157,10 +217,5 @@ QString LogScriptDialog::describe(const QString &path)
         }
         body << line;
     }
-    file.close();
-
-    const QString text = body.join(QString("\n")).trimmed();
-    return text.isEmpty()
-            ? QString("這一支沒有寫說明（開頭的 docstring）。\n\n%1").arg(path)
-            : text;
+    return body.join(QString("\n")).trimmed();
 }
