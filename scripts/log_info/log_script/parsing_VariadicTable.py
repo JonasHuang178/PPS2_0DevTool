@@ -33,7 +33,14 @@ import os
 import re
 import sys
 
-from script_utils import logger
+try:
+    from script_utils import logger
+except ImportError:
+    # 自己在命令列上跑的時候，scripts/ 還不在 path 上（從工具進來的時候
+    # 入口腳本已經放好了）。
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__)))))
+    from script_utils import logger
 
 
 # 對話框右邊顯示的說明。寫給**使用者**看的 —— 上面那段 docstring 是寫給改
@@ -53,8 +60,14 @@ DESCRIPTION = """把 log 裡的 Variadic Table 抓出來，每一張存成一張
 圖是那幾行 log 的原樣（連 [ MSG ] 前綴一起），像把那一段畫面截下來。
 
 圖好看，但沒辦法搜尋、也沒辦法比較兩次跑出來差在哪，所以同一批行也存一份
-純文字，可以 grep、可以 diff、可以貼進 Jira。只要圖的話，把腳本最上面的
-OUTPUTS 改成 ("png",)。
+純文字，可以 grep、可以 diff、可以貼進 Jira。
+
+從工具按下去是整份 log 的表格全部產一遍。只要其中幾張、或只要圖的話，在
+命令列上跑這支腳本：
+
+    python parsing_VariadicTable.py --log <log 檔> --tables my.json --png-only
+
+    [{"title": "Retry Summary"}, {"title": "Power Cycle Result"}]
 
 輸出：<log 的資料夾>/output/<腳本>/<pattern 名稱>/ 底下的
 VariadicTable_<標題>.png 與同名的 .txt
@@ -623,3 +636,191 @@ def _write_text(path, lines):
     """
     with io.open(path, "w", encoding=TEXT_ENCODING, newline="") as handle:
         handle.write(TEXT_NEWLINE.join(lines) + TEXT_NEWLINE)
+
+
+# ===========================================================================
+# 自己在命令列上跑（工具不會走到這一段）
+# ===========================================================================
+#
+# 工具按下去是「整份 log 裡的表格全部產一遍」。要只產其中幾張就從這裡進
+# 來，用 --tables 指定。腳本裡的 TITLE_FILTER 不用動，所以別人從工具按下去
+# 的結果不會被你的設定改掉。
+#
+# 這一段只做一件事：把命令列參數換算成和工具一模一樣的 `inputs`，然後呼叫
+# 同一個 run()。解析、畫圖的邏輯一行都不複製 —— 兩個入口共用一份程式，才
+# 不會改了一邊忘了另一邊。
+
+# `--tables` 吃的 JSON 形狀。一張要擷取的表一個物件：
+#
+#     [
+#       {"title": "Retry Summary"},
+#       {"title": "Power Cycle Result"}
+#     ]
+#
+# title 必填，比對不分大小寫、前後空白不計。沒列到的表會在結果裡標成
+# 「跳過（不在指定的標題裡）」，而不是安靜地消失。
+TABLE_REQUIRED = ("title",)
+TABLE_OPTIONAL = ()
+
+
+def _parse_tables(text):
+    """把 `--tables` 的內容換成要擷取的標題清單，順序照 JSON 的順序。
+
+    壞掉的時候要指得出是**哪一條**的**哪一格** —— 一份十幾條的清單，一句
+    「格式錯誤」等於叫人自己一條一條看。
+    """
+    import json
+
+    try:
+        data = json.loads(text)
+    except ValueError as exc:
+        raise ValueError("不是合法的 JSON：%s" % exc)
+
+    if not isinstance(data, list):
+        raise ValueError("最外層要是一個陣列 [ ... ]，現在是 %s"
+                         % type(data).__name__)
+    if not data:
+        raise ValueError("陣列是空的，一張表也沒指定")
+
+    titles = []
+
+    for index, item in enumerate(data, 1):
+        where = "第 %d 條" % index
+
+        if not isinstance(item, dict):
+            raise ValueError("%s要是一個物件 { ... }，現在是 %s"
+                             % (where, type(item).__name__))
+
+        unknown = [key for key in item
+                   if key not in TABLE_REQUIRED + TABLE_OPTIONAL]
+        if unknown:
+            # 打錯的欄位名稱如果被當成沒填，那一條會安靜地不生效 —— 寧可
+            # 在這裡擋下來。
+            raise ValueError("%s有不認得的欄位 %s，只吃 title"
+                             % (where, "、".join(sorted(unknown))))
+
+        title = item.get("title")
+        if not isinstance(title, str) or not title.strip():
+            raise ValueError("%s的 title 是必填的字串" % where)
+
+        titles.append(title.strip())
+
+    return titles
+
+
+def _tables_text(source):
+    """`--tables` 給的是一段 JSON 還是一個檔名。
+
+    以 `[` 或 `{` 開頭就當成 JSON —— 條件多的時候存成檔案比較實際（還進得
+    了版控），但臨時試一張不想為它開一個檔。`{` 也算，是為了讓少寫外層陣
+    列的人看到「最外層要是一個陣列」，而不是「找不到這個檔案」。
+    """
+    if source.lstrip()[:1] in ("[", "{"):
+        return source
+
+    if not os.path.isfile(source):
+        raise ValueError("找不到這個檔案：%s（要直接給 JSON 的話，"
+                         "整段要以 [ 開頭）" % source)
+
+    with io.open(source, encoding="utf-8") as handle:
+        return handle.read()
+
+
+def _standalone_inputs(log_path, source_path):
+    """組一份和 log_info_run_log_script.py 給的同形狀的 inputs。"""
+    from log_info import export_document
+
+    document, _ok, _failed = export_document.build_document(
+        [log_path], source_path)
+
+    name = os.path.splitext(os.path.basename(os.path.abspath(__file__)))[0]
+
+    return {
+        "log":            document["logs"][0],
+        "log_path":       log_path,
+        "source_path":    document["source_path"],
+        # 這支腳本不用這兩個服務，所以不去碰設定檔 —— 命令列上跑不該需要
+        # 使用者的 Jira token。
+        "jira":           None,
+        "gitlab":         None,
+        "script_name":    name,
+        "script_relpath": name,
+        "script_path":    os.path.abspath(__file__),
+    }
+
+
+def _main(argv=None):
+    # 下面會換掉 OUTPUTS，再呼叫同一個 run()。run() 自己不知道這個值是寫死
+    # 的還是從命令列來的，所以兩個入口跑出來的結果一定一致。
+    global OUTPUTS
+
+    import argparse
+
+    parser = argparse.ArgumentParser(
+        description="把 log 裡的 Variadic Table 抓出來，存成 PNG 與純文字。",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""不給 --tables 就整份 log 裡的表格全部產一遍。
+
+--tables 的形狀（title 必填，大小寫不計）：
+  [
+    {"title": "Retry Summary"},
+    {"title": "Power Cycle Result"}
+  ]
+
+例：
+  %(prog)s --log run.log
+  %(prog)s --log run.log --tables my_tables.json
+  %(prog)s --log run.log --tables '[{"title":"Retry Summary"}]' --png-only
+""")
+
+    parser.add_argument("--log", required=True, help="要處理的 log 檔")
+    parser.add_argument(
+        "--tables", metavar="JSON 或檔名",
+        help="要擷取哪幾張表，一段 JSON 或一個 .json 檔。不給就全部")
+    parser.add_argument(
+        "--png-only", action="store_true",
+        help="只產 PNG，不產純文字（預設兩種都產）")
+    parser.add_argument(
+        "--title", default=TITLE_FILTER, metavar="標題",
+        help="--tables 的簡寫：只處理這幾張表，逗號隔開。兩個都給時 --tables 算數")
+    parser.add_argument(
+        "--source-path", metavar="資料夾",
+        help="log 的根目錄（預設是 log 所在的資料夾）")
+    parser.add_argument("-v", "--verbose", action="store_true",
+                        help="印出 debug 訊息")
+
+    args = parser.parse_args(argv)
+
+    if args.verbose:
+        logger.set_verbose(True)
+
+    if not os.path.isfile(args.log):
+        parser.error("log 檔案不存在：%s" % args.log)
+
+    wanted = args.title
+    if args.tables:
+        try:
+            wanted = ",".join(_parse_tables(_tables_text(args.tables)))
+        except ValueError as exc:
+            parser.error("--tables：%s" % exc)
+
+    if args.png_only:
+        OUTPUTS = ("png",)
+
+    log_path = os.path.abspath(args.log)
+    inputs = _standalone_inputs(
+        log_path, args.source_path or os.path.dirname(log_path))
+    inputs["argument"] = wanted
+
+    try:
+        print(run(inputs))
+    except RuntimeError as exc:
+        # 畫不出來（多半是沒裝 Pillow）。訊息本身已經說了該做什麼。
+        sys.stderr.write("%s\n" % exc)
+        return 1
+
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(_main())

@@ -108,7 +108,9 @@ DESCRIPTION = """把 log 裡的 Variadic Table 抓出來存成 PNG，並把符�
     ]
 
 title 與 keyword 必填，color 省略就用腳本裡的 DEFAULT_COLOUR；陣列的順序
-就是優先順序。只要給了 --rules，上面那組預設就整組不算數。其餘行為和
+就是優先順序。只要給了 --rules，上面那組預設就整組不算數。
+
+只要其中幾張表的話，--tables 給一份 [{"title": "Retry Summary"}]。其餘行為和
 parsing_VariadicTable 相同：圖是那幾行 log 的原樣。
 
 輸出：<log 的資料夾>/output/<腳本>/<pattern 名稱>/ 底下，一張表兩個檔案
@@ -863,6 +865,82 @@ def _rules_text(source):
         return handle.read()
 
 
+# `--tables` 吃的 JSON 形狀。一張要擷取的表一個物件：
+#
+#     [
+#       {"title": "Retry Summary"},
+#       {"title": "Power Cycle Result"}
+#     ]
+#
+# title 必填，比對不分大小寫、前後空白不計。沒列到的表會在結果裡標成
+# 「跳過（不在指定的標題裡）」，而不是安靜地消失。
+TABLE_REQUIRED = ("title",)
+TABLE_OPTIONAL = ()
+
+
+def _parse_tables(text):
+    """把 `--tables` 的內容換成要擷取的標題清單，順序照 JSON 的順序。
+
+    壞掉的時候要指得出是**哪一條**的**哪一格** —— 一份十幾條的清單，一句
+    「格式錯誤」等於叫人自己一條一條看。
+    """
+    import json
+
+    try:
+        data = json.loads(text)
+    except ValueError as exc:
+        raise ValueError("不是合法的 JSON：%s" % exc)
+
+    if not isinstance(data, list):
+        raise ValueError("最外層要是一個陣列 [ ... ]，現在是 %s"
+                         % type(data).__name__)
+    if not data:
+        raise ValueError("陣列是空的，一張表也沒指定")
+
+    titles = []
+
+    for index, item in enumerate(data, 1):
+        where = "第 %d 條" % index
+
+        if not isinstance(item, dict):
+            raise ValueError("%s要是一個物件 { ... }，現在是 %s"
+                             % (where, type(item).__name__))
+
+        unknown = [key for key in item
+                   if key not in TABLE_REQUIRED + TABLE_OPTIONAL]
+        if unknown:
+            # 打錯的欄位名稱如果被當成沒填，那一條會安靜地不生效 —— 寧可
+            # 在這裡擋下來。
+            raise ValueError("%s有不認得的欄位 %s，只吃 title"
+                             % (where, "、".join(sorted(unknown))))
+
+        title = item.get("title")
+        if not isinstance(title, str) or not title.strip():
+            raise ValueError("%s的 title 是必填的字串" % where)
+
+        titles.append(title.strip())
+
+    return titles
+
+
+def _tables_text(source):
+    """`--tables` 給的是一段 JSON 還是一個檔名。
+
+    以 `[` 或 `{` 開頭就當成 JSON —— 條件多的時候存成檔案比較實際（還進得
+    了版控），但臨時試一張不想為它開一個檔。`{` 也算，是為了讓少寫外層陣
+    列的人看到「最外層要是一個陣列」，而不是「找不到這個檔案」。
+    """
+    if source.lstrip()[:1] in ("[", "{"):
+        return source
+
+    if not os.path.isfile(source):
+        raise ValueError("找不到這個檔案：%s（要直接給 JSON 的話，"
+                         "整段要以 [ 開頭）" % source)
+
+    with io.open(source, encoding="utf-8") as handle:
+        return handle.read()
+
+
 def _standalone_inputs(log_path, source_path):
     """組一份和 log_info_run_log_script.py 給的同形狀的 inputs。"""
     from log_info import export_document
@@ -903,6 +981,9 @@ def _main(argv=None):
         epilog="""不給 --rules 就用腳本裡的預設：
 %s
 
+--tables 挑要哪幾張表，--rules 設底色。--tables 的形狀：
+  [{"title": "Retry Summary"}]
+
 --rules 的形狀（title 與 keyword 必填，color 省略就用 %s）：
   [
     {"title": "Result", "keyword": "FAIL", "color": "#ffd6d6"},
@@ -922,6 +1003,9 @@ def _main(argv=None):
         help="條件表，一段 JSON 或一個 .json 檔。陣列的順序就是優先順序。"
              "給了就整組取代腳本裡的預設")
     parser.add_argument(
+        "--tables", metavar="JSON 或檔名",
+        help="要擷取哪幾張表，一段 JSON 或一個 .json 檔。不給就全部")
+    parser.add_argument(
         "--png-only", action="store_true",
         help="只產 PNG，不產純文字（預設兩種都產）")
     parser.add_argument(
@@ -932,7 +1016,7 @@ def _main(argv=None):
         help="比對時分大小寫（預設不分）")
     parser.add_argument(
         "--title", default=TITLE_FILTER, metavar="標題",
-        help="只處理這幾張表，逗號隔開（預設全部）")
+        help="--tables 的簡寫：只處理這幾張表，逗號隔開。兩個都給時 --tables 算數")
     parser.add_argument(
         "--source-path", metavar="資料夾",
         help="log 的根目錄（預設是 log 所在的資料夾）")
@@ -959,10 +1043,17 @@ def _main(argv=None):
     if args.png_only:
         OUTPUTS = ("png",)
 
+    wanted = args.title
+    if args.tables:
+        try:
+            wanted = ",".join(_parse_tables(_tables_text(args.tables)))
+        except ValueError as exc:
+            parser.error("--tables：%s" % exc)
+
     log_path = os.path.abspath(args.log)
     inputs = _standalone_inputs(
         log_path, args.source_path or os.path.dirname(log_path))
-    inputs["argument"] = args.title
+    inputs["argument"] = wanted
 
     try:
         print(run(inputs))

@@ -104,3 +104,4 @@
 | `v3.40.1` | 2026-12-20 | `log_script/` 的每一支腳本各有一份同名的 `.md`（用法、條件、可改的常數、產出位置）；`log_script/README.md` 收斂成機制說明與索引 |
 | `v3.40.2` | 2026-12-20 | `parsing_VariadicTable_Highlight.md` 改成完整獨立的一份（原本只寫與另一支的差異）；`log_script/README.md` 加上「每一份都要能單獨看完」的規範 |
 | `v3.41.0` | 2026-12-20 | 兩支 Variadic Table 腳本除了 PNG，也把同一批行存一份同名的 `.txt`（可 grep、可 diff、可貼 Jira）。由 `OUTPUTS` 決定產哪些，預設兩種都產；Highlight 多一個 `--png-only`。只留 `"text"` 時連 Pillow 都不用裝 |
+| `v3.42.0` | 2026-12-20 | `parsing_VariadicTable.py` 也有命令列入口了（`--log` / `--tables` / `--png-only` / `--title` / `--source-path` / `-v`）。新的 `--tables` 吃一份 JSON（`[{"title": "..."}]`）指定要擷取哪幾張表，兩支腳本都有；Highlight 的 `--rules` 維持管底色 |

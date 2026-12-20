@@ -31,11 +31,12 @@ python parsing_VariadicTable_Highlight.py --log run.log --rules my_rules.json
 | 參數 | 預設 | 做什麼 |
 |---|---|---|
 | `--log` | 必填 | 要處理的 log 檔 |
-| `--rules` | 腳本裡的預設 | 條件表，一段 JSON 或一個 `.json` 檔 |
+| `--rules` | 腳本裡的預設 | 底色條件表，一段 JSON 或一個 `.json` 檔 |
+| `--tables` | 全部 | 要擷取哪幾張表，一段 JSON 或一個 `.json` 檔 |
 | `--png-only` | 關 | 只產 PNG，不產純文字 |
 | `--match-mode` | `contains` | `contains`（含有）或 `equals`（一字不差）|
 | `--match-case` | 關 | 比對時分大小寫 |
-| `--title` | 全部 | 只處理這幾張表，逗號隔開 |
+| `--title` | 全部 | `--tables` 的簡寫，逗號隔開 |
 | `--source-path` | log 所在的資料夾 | log 的根目錄 |
 | `-v` | — | 印出 debug 訊息 |
 
@@ -77,6 +78,46 @@ Variadic Table (Format 1) - Retry Summary
 
 最後一行不是框線，就表示 log 在這張表中間斷了。內容照樣留著，只是標記
 出來。
+
+## 要哪幾張表：`--tables`
+
+```bash
+python parsing_VariadicTable_Highlight.py --log run.log --tables my_tables.json
+```
+
+`my_tables.json`：
+
+```json
+[
+  {"title": "Retry Summary"},
+  {"title": "Power Cycle Result"}
+]
+```
+
+| 欄位 | | 說明 |
+|---|---|---|
+| `title` | 必填 | 表的標題。大小寫不計、前後空白不計 |
+
+不給 `--tables` 就整份 log 裡的表格全部產一遍。沒列到的表會在結果裡標成
+「跳過（不在指定的標題裡）」，而不是安靜地消失 —— 標題打錯時看得出來。
+
+`--tables` 吃檔名，也吃直接貼上來的一段 JSON（以 `[` 開頭就當 JSON）：
+
+```bash
+python parsing_VariadicTable_Highlight.py --log run.log \
+    --tables '[{"title":"Retry Summary"}]'
+```
+
+`--title` 是它的簡寫（`--title "Retry Summary,Power Cycle Result"`），兩
+個都給時 `--tables` 算數。
+
+寫壞的時候會指出是**第幾條的哪一格**：
+
+```
+error: --tables：第 1 條有不認得的欄位 titel，只吃 title
+error: --tables：第 1 條的 title 是必填的字串
+error: --tables：最外層要是一個陣列 [ ... ]，現在是 dict
+```
 
 ## 條件（底色）
 

@@ -14,10 +14,71 @@ log 裡本來就有的」這種疑問。
 
 ## 怎麼跑
 
-工具裡：選一份 log 按右鍵 → `Execute Log Script` → 選這一支 → Execute。
-不用填任何東西。
+### 從工具
 
-這一支沒有命令列入口（Highlight 那一支才有，因為它的條件需要客製）。
+選一份 log 按右鍵 → `Execute Log Script` → 選這一支 → Execute。
+不用填任何東西，整份 log 裡的表格全部產一遍。
+
+### 自己在命令列上
+
+要只產其中幾張表、或只要圖時走這裡。腳本裡的常數不用動，所以別人從工具
+按下去的結果不會被你的設定改掉。
+
+```bash
+python parsing_VariadicTable.py --log run.log --tables my_tables.json
+```
+
+| 參數 | 預設 | 做什麼 |
+|---|---|---|
+| `--log` | 必填 | 要處理的 log 檔 |
+| `--tables` | 全部 | 要擷取哪幾張表，一段 JSON 或一個 `.json` 檔 |
+| `--png-only` | 關 | 只產 PNG，不產純文字 |
+| `--title` | 全部 | `--tables` 的簡寫，逗號隔開 |
+| `--source-path` | log 所在的資料夾 | log 的根目錄 |
+| `-v` | — | 印出 debug 訊息 |
+
+命令列那一段只把參數換算成和工具一模一樣的 `inputs`，然後呼叫**同一個**
+`run()` —— 不複製任何解析或畫圖的邏輯。
+
+### 要哪幾張表：`--tables`
+
+```bash
+python parsing_VariadicTable.py --log run.log --tables my_tables.json
+```
+
+`my_tables.json`：
+
+```json
+[
+  {"title": "Retry Summary"},
+  {"title": "Power Cycle Result"}
+]
+```
+
+| 欄位 | | 說明 |
+|---|---|---|
+| `title` | 必填 | 表的標題。大小寫不計、前後空白不計 |
+
+不給 `--tables` 就整份 log 裡的表格全部產一遍。沒列到的表會在結果裡標成
+「跳過（不在指定的標題裡）」，而不是安靜地消失 —— 標題打錯時看得出來。
+
+`--tables` 吃檔名，也吃直接貼上來的一段 JSON（以 `[` 開頭就當 JSON）：
+
+```bash
+python parsing_VariadicTable.py --log run.log \
+    --tables '[{"title":"Retry Summary"}]'
+```
+
+`--title` 是它的簡寫（`--title "Retry Summary,Power Cycle Result"`），兩
+個都給時 `--tables` 算數。
+
+寫壞的時候會指出是**第幾條的哪一格**：
+
+```
+error: --tables：第 1 條有不認得的欄位 titel，只吃 title
+error: --tables：第 1 條的 title 是必填的字串
+error: --tables：最外層要是一個陣列 [ ... ]，現在是 dict
+```
 
 ## 先決條件
 
