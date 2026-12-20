@@ -93,4 +93,5 @@
 | `v3.34.4` | 2026-12-20 | Get Variadic Table 的預設字型換成 Consolas ↔ DejaVu Sans Mono（原本是 Courier New ↔ Liberation Mono，字形太細）；清單裡列出其他組合與取捨 |
 | `v3.35.0` | 2026-12-20 | Log Script 的 `inputs` 多 `script_name` / `script_dir`；Get Variadic Table 的圖改放 `<log 的資料夾>/log-script_<腳本名稱>/<pattern 名稱>/` |
 | `v3.36.0` | 2026-12-20 | Log Script 改成**一支 `.py` 一個腳本**（原本是一個資料夾一支 `log_script.py`），可再分一層子資料夾；右鍵的 `Execute Log Script` 改成開一個對話框（左邊清單、右邊顯示那一支的 docstring、底下 Execute）。`Get Variadic Table` 更名 `parsing_VariadicTable.py`，輸出資料夾跟著變成 `log-script_parsing_VariadicTable/<pattern>/` |
-| `v3.36.1` | 2026-12-20 | 刪掉兩支示範腳本（`show_summary.py`、`VUC_Validation/parsing_ICV_Training_Data.py`）；多一支 `parsing_VariadicTable_Hightlight.py`（前者的複本，待改）|
+| `v3.36.1` | 2026-12-20 | 刪掉兩支示範腳本（`show_summary.py`、`VUC_Validation/parsing_ICV_Training_Data.py`）；多一支 `parsing_VariadicTable_Highlight.py`（前者的複本，待改）|
+| `v3.36.2` | 2026-12-20 | 圖的輸出位置改成 `<log 的資料夾>/output/<腳本檔名>/<pattern 名稱>/`；版型多一個可用的 `{log}` |

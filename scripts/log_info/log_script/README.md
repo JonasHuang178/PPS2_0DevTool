@@ -6,7 +6,7 @@ log 清單上**任一份** log 按右鍵 → `Execute Log Script` → 跳出清�
 ```
 log_script/
 ├── parsing_VariadicTable.py
-├── parsing_VariadicTable_Hightlight.py
+├── parsing_VariadicTable_Highlight.py
 └── <你的分類>/                          可以再分一層資料夾
     └── <你的腳本>.py
 ```
@@ -60,7 +60,7 @@ def run(inputs):
 | 檔案 | 做什麼 |
 |---|---|
 | `parsing_VariadicTable.py` | 把 main 區段裡的 Variadic Table 抓出來，每一張畫成一張 PNG |
-| `parsing_VariadicTable_Hightlight.py` | 上面那一支的複本，待改 |
+| `parsing_VariadicTable_Highlight.py` | 上面那一支的複本，待改 |
 
 ### parsing_VariadicTable
 
@@ -89,13 +89,19 @@ Variadic Table (Format 1) - Retry Summary
 輸出位置：
 
 ```
-<log 的資料夾>/log-script_<腳本檔名>/<pattern 名稱>/VariadicTable_<標題>.png
+<log 的資料夾>/output/<腳本檔名>/<pattern 名稱>/VariadicTable_<標題>.png
 ```
 
-分這兩層是為了「同一個資料夾裡有好幾份 log」：不分的話，兩支腳本、兩隻
-pattern 的產出會混在一起，而檔名裡看不出是誰產的。路徑裡的空白一律換成
-底線；pattern 名稱讀不出來時用 `unknown-pattern`。同一個標題出現第二次會
-加序號，不覆蓋前一張。
+一個 `output/` 收所有腳本的產出，底下再依腳本、依 pattern 分 —— 同一個資料
+夾裡放了好幾份 log 時，不分的話幾支腳本的圖會混在一起，而檔名裡看不出是誰
+產的；log 本身也不會被一堆 `.png` 淹掉。
+
+路徑裡的空白一律換成底線；pattern 名稱讀不出來時用 `unknown-pattern`。同一
+個標題在**同一次執行**裡出現第二次會加序號，不覆蓋前一張。
+
+**同一隻 pattern 的兩份 log**（不同 FW、或同一隻跑兩輪）會寫進同一個資料
+夾，同名的圖會被後跑的那一次覆蓋。兩份都要留的話，在 `OUTPUT_DIR` 多一層
+`{log}`（log 檔名去掉副檔名）："output/{script}/{pattern}/{log}"。
 
 腳本最上面可以改的：`SEARCH_SECTIONS`（要掃哪幾段，預設只有 `main`）、
 `TITLE_FILTER`（只產哪幾張，逗號隔開；空的 = 全部）、`NOISE_TOLERANCE`、

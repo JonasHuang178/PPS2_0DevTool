@@ -15,7 +15,7 @@
     [  MSG  ] |  2 | terry |  20 |
     [  MSG  ] --------------------                        <- 下框線
 
-圖放在 log 旁邊的 `log-script_<腳本檔名>/<pattern 名稱>/`，檔名
+圖放在 log 旁邊的 `output/<腳本檔名>/<pattern 名稱>/`，檔名
 `VariadicTable_<標題>.png`；標題裡的空白換成底線，同一個標題出現好幾次時，
 第二張之後加序號。
 
@@ -77,11 +77,16 @@ NOISE_TOLERANCE = 0
 
 # 輸出位置：log 所在資料夾底下的這幾層。
 #
-#     <log 的資料夾>/log-script_<腳本檔名>/<pattern 名稱>/VariadicTable_<標題>.png
+#     <log 的資料夾>/output/<腳本檔名>/<pattern 名稱>/VariadicTable_<標題>.png
 #
-# 分這兩層是為了「同一個資料夾裡有好幾份 log」的情況：不分的話，兩支腳本、
-# 兩隻 pattern 的產出會混在一起，而檔名裡看不出是誰產的。
-OUTPUT_DIR  = "log-script_{script}/{pattern}"
+# 一個 `output/` 收所有腳本的產出，底下再依腳本、依 pattern 分 —— 同一個
+# 資料夾裡放了好幾份 log 時，不分的話幾支腳本的圖會混在一起，而檔名裡看不
+# 出是誰產的；log 本身也不會被一堆 .png 淹掉。
+#
+# 注意：同一隻 pattern 的**兩份** log（不同 FW、或同一隻跑兩輪）會寫進同一
+# 個資料夾，同名的圖會被後跑的那一次覆蓋。要兩份都留的話，在版型裡多一層
+# `{log}`（log 檔名去掉副檔名），例如 "output/{script}/{pattern}/{log}"。
+OUTPUT_DIR  = "output/{script}/{pattern}"
 OUTPUT_NAME = "VariadicTable_{title}.png"
 
 # pattern 名稱讀不出來時（log 解析不完整）用這個，不留空資料夾名。
@@ -503,7 +508,9 @@ def _output_dir(inputs):
 
     relative = OUTPUT_DIR.format(
         script=_safe(inputs.get("script_name") or "log-script"),
-        pattern=_safe(pattern) or UNKNOWN_PATTERN)
+        pattern=_safe(pattern) or UNKNOWN_PATTERN,
+        log=_safe(os.path.splitext(
+            os.path.basename(inputs["log_path"]))[0]))
 
     folder = os.path.join(os.path.dirname(os.path.abspath(inputs["log_path"])),
                           *relative.split("/"))
