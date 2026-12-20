@@ -35,12 +35,28 @@
 
 | 項目 | 做什麼 |
 |---|---|
-| `Create Jira` | **還沒做**，停用但看得見 |
+| `Create Jira` | 問一次「要建嗎」，然後建一張新的 issue（標題、描述、專案、類型由模板決定），並把 log 上傳成附件 |
 | `Update Jira` | 問一個 issue key，把那一份 **log 檔案上傳成附件**，再留一則 comment（內容由模板產生，裡面帶著附件的連結）。描述不動 |
 | `Execute Log Script` | 子選單，列出 `scripts/log_info/log_script/` 底下的腳本。輸出顯示在共用的結果視窗裡 |
 
 設定檔沒有 Jira（`Jira_Server_URL` / `Jira_Access_Token`）時，前兩項停用，
 tooltip 寫出缺哪一個 —— 可按卻一定失敗，是把問題推到最後一步才爆。
+
+三項都只是「問一句，然後跑一支腳本」：
+
+| 選單 | 腳本 |
+|---|---|
+| `Create Jira` | `scripts/log_info/log_info_create_jira.py` |
+| `Update Jira` | `scripts/log_info/log_info_comment_jira.py` |
+| `Execute Log Script` | `scripts/log_info/log_info_run_log_script.py` + `log_script/<名稱>/` |
+
+**要改它們做什麼，改腳本就好** —— 模板、欄位、要不要附檔都在腳本最上面，
+Qt 這一側不必重新編譯。新增一個 Log Script 也只是多一個資料夾。
+
+`Create Jira` **要先填 `log_info_create_jira.py` 最上面的 `PROJECT_KEY`**，
+沒填的話按下去會得到一個說得出原因的錯誤，而不是把單建到猜的專案裡 ——
+建錯專案的單不會自己消失。建單前會問一次（它不像 Update 那樣要自己打 issue
+key，少了那道煞車）。
 
 `Update Jira` 走 comment 而不是描述：一份 log 的東西插進整張單描述的最上面，
 會把那張單的重點擠下去。整批匯出的結果視窗那顆 `Update to Jira` 才是改描述。

@@ -13,6 +13,7 @@
 | `log_info_plan_report.py` | 匯出報告前的規劃：壓縮檔建議檔名、機種版本一致性檢查（兩邊共用）|
 | `log_info_run_log_script.py` | 右鍵的 Execute Log Script：對一份 log 執行使用者自己寫的腳本 |
 | `log_info_comment_jira.py` | 右鍵的 Update Jira：把一份 log 上傳成附件，並依模板留一則 comment |
+| `log_info_create_jira.py` | 右鍵的 Create Jira：依模板建一張新的 issue，並把 log 上傳成附件 |
 | `export_jira_report/` | Jira 報告：兩支入口腳本與使用者的報告樣式（見[該目錄的 README](export_jira_report/README.md)） |
 
 **log 的版面與解析不在這個目錄裡**，在
@@ -84,3 +85,4 @@
 | `v3.32.0` | 2026-12-19 | 右鍵的 `Update Jira` 改成自己一支 `log_info_comment_jira.py`：**把 log 檔案上傳成附件**，再依腳本最上面的模板留一則 comment（預設三行：判定 / FW 版本 / 附件連結）。原本是把 Normal 報告貼成 comment |
 | `v3.32.1` | 2026-12-19 | 留言的模板改用 **wiki markup**（實測 Jira 的 comment 欄吃的是它，不是 HTML）：換行原樣保留，連結寫成 `[檔名|網址]` |
 | `v3.32.2` | 2026-12-19 | 留言裡的附件改用 wiki markup 專給附件的寫法 `[^檔名]`（不綁絕對網址）；檔名以 Jira 回的為準，不是本機的 |
+| `v3.33.0` | 2026-12-20 | 右鍵的 `Create Jira` 做好了（`log_info_create_jira.py`）：標題、描述、專案、類型、額外欄位都在腳本最上面的模板裡；建單 → 上傳 log → 補描述裡的附件連結。三個右鍵動作至此都是「問一句、跑一支腳本」，之後改行為不必重編 Qt |

@@ -129,6 +129,10 @@ private:
     void openReportDialog(const ReportDialog::Kind &kind);
 
     // 右鍵選單的三個動作。logPath 是點到的那一筆。
+    //
+    // 三個都只是「問一句，然後跑一支腳本」—— 要改它們做什麼（模板、欄位、
+    // 要不要附檔），改腳本就好，Qt 這一側不必重編。
+    void createJiraFromLog(const QString &logPath);
     void updateJiraWithLog(const QString &logPath);
     void runLogScript(const QString &logPath, const QString &scriptDir);
 

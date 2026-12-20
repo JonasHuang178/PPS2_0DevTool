@@ -8,6 +8,7 @@
 #include <QElapsedTimer>
 #include <QInputDialog>
 #include <QMenu>
+#include <QMessageBox>
 #include <QColor>
 #include <QDateTime>
 #include <QDir>
@@ -28,6 +29,7 @@ const int kPathRole = Qt::UserRole + 1;
 
 // 右鍵選單用得到的幾支腳本與資料夾。相對於執行檔目錄，和別處同一個基準
 // （見 PythonRunner::resolveScriptPath）。
+const char *kCreateJiraScript  = "scripts/log_info/log_info_create_jira.py";
 const char *kCommentJiraScript = "scripts/log_info/log_info_comment_jira.py";
 const char *kRunLogScript = "scripts/log_info/log_info_run_log_script.py";
 const char *kLogScriptRoot = "scripts/log_info/log_script";
@@ -364,11 +366,13 @@ void LogInfo::onSourceContextMenu(const QPoint &pos)
 
     QMenu menu(m_widgets.sourceView);
 
-    // 位置已經定下來、功能還沒做的動作。停用但看得見 —— 使用者因此知道
-    // 這件事工具打算支援，而不是去別的地方找。
     QAction *const create = menu.addAction(QString("Create Jira"));
-    create->setEnabled(false);
-    create->setToolTip(QString("尚未實作"));
+    create->setEnabled(reason.isEmpty());
+    if (!reason.isEmpty())
+        create->setToolTip(reason);
+    connect(create, &QAction::triggered, this, [this, logPath]() {
+        createJiraFromLog(logPath);
+    });
 
     QAction *const update = menu.addAction(QString("Update Jira"));
     update->setEnabled(reason.isEmpty());
@@ -438,6 +442,48 @@ QList<QPair<QString, QString> > LogInfo::logScripts()
         found.append(qMakePair(name, path));
     }
     return found;
+}
+
+void LogInfo::createJiraFromLog(const QString &logPath)
+{
+    const QString name = QFileInfo(logPath).fileName();
+
+    // 建單是不可逆的：按錯了那張單就在那裡了，刪單多半還要管理員權限。所以
+    // 這裡問一次。它不像 Update 那樣要打 issue key，沒有「自己打一次」當作
+    // 煞車，更需要一個明確的問句。
+    const QMessageBox::StandardButton answer = QMessageBox::question(
+                Q_NULLPTR, QString("Create Jira"),
+                QString("要用「%1」建立一張新的 Jira issue 嗎？\n\n"
+                        "標題、描述、專案與類型由 log_info_create_jira.py "
+                        "最上面的模板決定；log 會一併上傳成附件。").arg(name),
+                QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+
+    if (answer != QMessageBox::Yes)
+        return;
+
+    QJsonObject params;
+    params.insert(QString("log_path"), logPath);
+
+    QTDebug(QString("[Log Info] Create Jira：%1").arg(name));
+
+    m_shell->runFunctionScript(
+                functionName(), QString(kCreateJiraScript),
+                QString("create_jira"), params,
+                [this](const PythonRunner::PythonRunnerResult &result) {
+        if (!result.success) {
+            m_shell->showUI_ErrorMessageBox(
+                        QString("Create Jira 失敗：%1")
+                        .arg(result.message.isEmpty()
+                             ? QString("腳本沒有回傳結果") : result.message));
+            return;
+        }
+
+        const QString url = result.data.value(QString("issue_url")).toString();
+        QString text = result.message;
+        if (!url.isEmpty())
+            text += QString("\n\n%1").arg(url);
+        m_shell->showUI_InfoMessageBox(text);
+    });
 }
 
 void LogInfo::updateJiraWithLog(const QString &logPath)
