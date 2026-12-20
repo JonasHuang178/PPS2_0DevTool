@@ -22,18 +22,18 @@ log_script/
 
 ## 每一支都要有 `DESCRIPTION`
 
-對話框右邊顯示的就是腳本裡的這個變數，**用英文寫**，寫給使用者看：
+對話框右邊顯示的就是腳本裡的這個變數，寫給使用者看：
 
 ```python
-DESCRIPTION = """Extract Variadic Tables from the log and save each one as a PNG.
+DESCRIPTION = """把 log 裡的 Variadic Table 抓出來，每一張存成一張 PNG。
 
-Output: <log folder>/output/<script>/<pattern name>/VariadicTable_<title>.png
+輸出：<log 的資料夾>/output/<腳本>/<pattern 名稱>/VariadicTable_<標題>.png
 """
 ```
 
 和 docstring 分開：docstring 是寫給**改這支腳本的人**看的（規則、取捨、
-邊角案例，本專案一律用中文），`DESCRIPTION` 是寫給**按下去的人**看的。
-兩者混用的話，對話框右邊會變成一篇設計說明。
+邊角案例），`DESCRIPTION` 是寫給**按下去的人**看的 —— 它會做什麼、產出什麼、
+需要什麼。兩者混用的話，對話框右邊會變成一篇設計說明。
 
 沒寫 `DESCRIPTION` 的話會退而顯示開頭的 docstring，再沒有就顯示一句「這一支
 沒有寫 DESCRIPTION」—— 能跑，但清單上那一支等於沒有自我介紹。

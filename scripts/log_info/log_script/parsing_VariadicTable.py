@@ -34,26 +34,25 @@ import sys
 from script_utils import logger
 
 
-# 對話框右邊顯示的說明。**英文**，寫給使用者看的 —— 上面那段 docstring
-# 是寫給改這支腳本的人看的。
-DESCRIPTION = """Extract Variadic Tables from the log and save each one as a PNG.
+# 對話框右邊顯示的說明。寫給**使用者**看的 —— 上面那段 docstring 是寫給改
+# 這支腳本的人看的。
+DESCRIPTION = """把 log 裡的 Variadic Table 抓出來，每一張存成一張 PNG。
 
-Scans the main section for blocks that look like
+在 main 區段裡找這樣的區塊：
 
-    Variadic Table (Format 1) - <title>
+    Variadic Table (Format 1) - <標題>
     --------------------
     | No | name | sum |
     --------------------
     |  1 | John  |  10 |
     --------------------
 
-and renders every block verbatim - the [ MSG ] prefix included - so the image
-looks exactly like that part of the log.
+圖是那幾行 log 的原樣（連 [ MSG ] 前綴一起），像把那一段畫面截下來。
 
-Output: <log folder>/output/<script>/<pattern name>/VariadicTable_<title>.png
+輸出：<log 的資料夾>/output/<腳本>/<pattern 名稱>/VariadicTable_<標題>.png
 
-Only Format 1 is implemented; other formats are listed as skipped instead of
-being parsed with the wrong rules. Needs Pillow (pip install pillow).
+目前只支援 Format 1，其他 format 會列為「跳過」而不是用錯的規則硬解。
+需要 Pillow（pip install pillow）。
 """
 
 

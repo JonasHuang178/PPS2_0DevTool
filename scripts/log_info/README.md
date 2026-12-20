@@ -96,4 +96,5 @@
 | `v3.36.1` | 2026-12-20 | 刪掉兩支示範腳本（`show_summary.py`、`VUC_Validation/parsing_ICV_Training_Data.py`）；多一支 `parsing_VariadicTable_Highlight.py`（前者的複本，待改）|
 | `v3.36.2` | 2026-12-20 | 圖的輸出位置改成 `<log 的資料夾>/output/<腳本檔名>/<pattern 名稱>/`；版型多一個可用的 `{log}` |
 | `v3.36.3` | 2026-12-20 | Log Script 的 `inputs` 多 `script_relpath`（在 `log_script/` 底下的相對路徑）；子資料夾裡的腳本輸出跟著多一層 `output/<子資料夾>/<腳本>/<pattern>/` |
-| `v3.37.0` | 2026-12-20 | Log Script 的說明改讀腳本裡的 `DESCRIPTION`（英文，寫給使用者看；沒有就退回 docstring），兩支現成的腳本都補上 |
+| `v3.37.0` | 2026-12-20 | Log Script 的說明改讀腳本裡的 `DESCRIPTION`（寫給使用者看；沒有就退回 docstring），兩支現成的腳本都補上 |
+| `v3.37.1` | 2026-12-20 | 兩支腳本的 `DESCRIPTION` 改成中文 |

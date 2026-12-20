@@ -24,11 +24,11 @@ const int kListWidth = 380;
 
 // 右邊那一欄顯示的說明，取自腳本裡的這個變數：
 //
-//     DESCRIPTION = """What this script does."""
+//     DESCRIPTION = """這支腳本做什麼。"""
 //
 // 用一個專門的變數而不是整段 docstring：docstring 是寫給改這支腳本的人看
-// 的（規則、取捨、邊角案例，而且本專案一律用中文），這裡要的是給**使用者**
-// 看的一句話。兩者混用的話，對話框右邊會變成一篇設計說明。
+// 的（規則、取捨、邊角案例），這裡要的是給**使用者**看的那幾句：它會做
+// 什麼、產出什麼。兩者混用的話，對話框右邊會變成一篇設計說明。
 const char *kDescriptionName = "DESCRIPTION";
 
 // 找不到那個變數時退而取開頭的 docstring —— 總比一片空白好。
