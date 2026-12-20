@@ -77,7 +77,11 @@ NOISE_TOLERANCE = 0
 
 # 輸出位置：log 所在資料夾底下的這幾層。
 #
-#     <log 的資料夾>/output/<腳本檔名>/<pattern 名稱>/VariadicTable_<標題>.png
+#     <log 的資料夾>/output/<腳本>/<pattern 名稱>/VariadicTable_<標題>.png
+#
+# `<腳本>` 是它在 log_script/ 底下的相對路徑（去掉 .py）。放在子資料夾裡的
+# 腳本因此會多一層：`output/VUC_Validation/parsing_ICV/<pattern>/…` ——
+# 兩個子資料夾裡可以有同名的腳本，只用檔名的話它們會寫進同一個地方。
 #
 # 一個 `output/` 收所有腳本的產出，底下再依腳本、依 pattern 分 —— 同一個
 # 資料夾裡放了好幾份 log 時，不分的話幾支腳本的圖會混在一起，而檔名裡看不
@@ -86,6 +90,9 @@ NOISE_TOLERANCE = 0
 # 注意：同一隻 pattern 的**兩份** log（不同 FW、或同一隻跑兩輪）會寫進同一
 # 個資料夾，同名的圖會被後跑的那一次覆蓋。要兩份都留的話，在版型裡多一層
 # `{log}`（log 檔名去掉副檔名），例如 "output/{script}/{pattern}/{log}"。
+#
+# 可以用的名字：{script}（相對路徑，預設）、{script_name}（只有檔名）、
+# {pattern}、{log}。
 OUTPUT_DIR  = "output/{script}/{pattern}"
 OUTPUT_NAME = "VariadicTable_{title}.png"
 
@@ -495,6 +502,11 @@ def _wanted_titles(raw):
                if part.strip())
 
 
+def _safe_path(relative):
+    """相對路徑的每一層各自處理成安全的名字，`/` 本身留著當分隔。"""
+    return "/".join(_safe(part) for part in relative.split("/") if part)
+
+
 def _safe(title):
     """標題變成檔名：空白換底線，檔名不能用的字元換掉。"""
     name = title.replace(" ", SPACE_REPLACEMENT)
@@ -507,7 +519,9 @@ def _output_dir(inputs):
     pattern = entry["info"]["pattern"]["name"] if entry["parsed"] else ""
 
     relative = OUTPUT_DIR.format(
-        script=_safe(inputs.get("script_name") or "log-script"),
+        script=_safe_path(inputs.get("script_relpath")
+                          or inputs.get("script_name") or "log-script"),
+        script_name=_safe(inputs.get("script_name") or "log-script"),
         pattern=_safe(pattern) or UNKNOWN_PATTERN,
         log=_safe(os.path.splitext(
             os.path.basename(inputs["log_path"]))[0]))

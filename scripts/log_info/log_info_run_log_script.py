@@ -26,6 +26,9 @@ from log_info import export_document
 from log_info import report_common
 from script_utils import logger
 
+# 腳本放在哪裡。算「相對路徑」時要用到。
+LOG_SCRIPT_DIR = "log_script"
+
 REQUEST_VERSION = "2.0.0"
 ACTION          = "run_log_script"
 DESCRIPTION     = "對一份 log 執行指定的 Log Script，回傳它產出的文字"
@@ -78,8 +81,11 @@ def main():
 
     jira, gitlab = report_common.services_from_config(req["config"])
 
-    # 腳本的名字就是檔名去掉 .py —— 清單上顯示的、產出資料夾用的都是它。
+    # 腳本的名字就是檔名去掉 .py。放在子資料夾裡的話，另外給一個帶著那一層
+    # 的相對路徑 —— 兩個子資料夾裡可以有同名的腳本，只用檔名的話它們的產出
+    # 會寫進同一個地方。
     name = os.path.splitext(os.path.basename(script_path))[0]
+    relative = _relative_name(script_path) or name
 
     inputs = {
         "log":         entry,
@@ -89,8 +95,9 @@ def main():
         "gitlab":      gitlab,
         # 腳本自己的身分。要產檔案的腳本多半要用它組路徑，而從 __file__
         # 回推資料夾名稱是每一支都要寫一次的同一段。
-        "script_name": name,
-        "script_path": script_path,
+        "script_name":    name,
+        "script_relpath": relative,
+        "script_path":    script_path,
     }
 
     script_io.progress("執行 Log Script…")
@@ -112,6 +119,28 @@ def main():
             "output": output,
         },
     )
+
+
+def _relative_name(script_path):
+    """腳本相對於 log_script/ 的路徑，去掉副檔名；不在那底下時回空字串。
+
+        scripts/log_info/log_script/VUC_Validation/parsing_ICV.py
+        -> "VUC_Validation/parsing_ICV"
+
+    分隔符號一律用 `/`，Windows 上也是 —— 它會被拿去組輸出資料夾的版型
+    字串，而那個字串是人寫的，不該因為作業系統而要寫成兩種。
+    """
+    root = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                        LOG_SCRIPT_DIR)
+    try:
+        relative = os.path.relpath(os.path.abspath(script_path), root)
+    except ValueError:
+        return ""           # Windows：兩邊在不同的磁碟機上
+
+    if relative.startswith(os.pardir):
+        return ""           # 不在 log_script/ 底下（命令列直接指定的）
+
+    return os.path.splitext(relative)[0].replace(os.sep, "/")
 
 
 if __name__ == "__main__":

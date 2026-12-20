@@ -39,7 +39,8 @@ def run(inputs):
 | `log` | 那一份 log 的解析結果，**和 Export JSON 裡的每一筆同形狀**（`file` / `parsed` / `found` / `info`）|
 | `log_path` | 那一份 log 的完整路徑 |
 | `source_path` | 來源資料夾 |
-| `script_name` | 這支的檔名（去掉 `.py`）。要產檔案時拿來組路徑 |
+| `script_name` | 這支的檔名（去掉 `.py`）|
+| `script_relpath` | 它在 `log_script/` 底下的相對路徑（去掉 `.py`），例如 `VUC_Validation/parsing_ICV`。**要產檔案時用這個** —— 不同子資料夾裡的同名腳本才不會寫到同一個地方 |
 | `script_path` | 這支的完整路徑 |
 | `jira` | 查 Jira 用的小物件（沒設定時 `search()` 回空清單）|
 | `gitlab` | 組 GitLab 連結用的小物件 |
@@ -89,8 +90,18 @@ Variadic Table (Format 1) - Retry Summary
 輸出位置：
 
 ```
-<log 的資料夾>/output/<腳本檔名>/<pattern 名稱>/VariadicTable_<標題>.png
+<log 的資料夾>/output/<腳本>/<pattern 名稱>/VariadicTable_<標題>.png
 ```
+
+`<腳本>` 是它在 `log_script/` 底下的**相對路徑**（去掉 `.py`），所以放在子
+資料夾裡的腳本會多一層：
+
+```
+log_script/VUC_Validation/parsing_ICV.py
+  -> <log 的資料夾>/output/VUC_Validation/parsing_ICV/<pattern 名稱>/…
+```
+
+兩個子資料夾裡可以有同名的腳本，只用檔名的話它們會寫進同一個地方。
 
 一個 `output/` 收所有腳本的產出，底下再依腳本、依 pattern 分 —— 同一個資料
 夾裡放了好幾份 log 時，不分的話幾支腳本的圖會混在一起，而檔名裡看不出是誰
@@ -102,6 +113,9 @@ Variadic Table (Format 1) - Retry Summary
 **同一隻 pattern 的兩份 log**（不同 FW、或同一隻跑兩輪）會寫進同一個資料
 夾，同名的圖會被後跑的那一次覆蓋。兩份都要留的話，在 `OUTPUT_DIR` 多一層
 `{log}`（log 檔名去掉副檔名）："output/{script}/{pattern}/{log}"。
+
+版型裡可以用的名字：`{script}`（相對路徑，預設）、`{script_name}`（只有
+檔名）、`{pattern}`、`{log}`。
 
 腳本最上面可以改的：`SEARCH_SECTIONS`（要掃哪幾段，預設只有 `main`）、
 `TITLE_FILTER`（只產哪幾張，逗號隔開；空的 = 全部）、`NOISE_TOLERANCE`、
