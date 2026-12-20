@@ -80,13 +80,9 @@ def FORMATS():
 #
 # 前兩個是**刻意配成一對**的：Liberation Mono 當初就是做成和 Courier New
 # 等寬相容的替代品（每個字的寬度一樣），所以 Windows 與 Linux 畫出來的圖
-# 尺寸一致、字形也接近。Consolas 沒有這種對應關係 —— 它是微軟的字型，也
-# 不能跟著專案散佈。
-#
-# 要兩邊**完全**一樣，就放一個字型檔在這個資料夾裡（清單第一個就是它）。
+# 尺寸一致、字形也接近。Consolas 沒有這種對應關係（它是微軟的字型，Linux
+# 上沒有等寬相容的替代品），所以降為退路。
 FONT_CANDIDATES = (
-    os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                 "VariadicTable.ttf"),                          # 自備（最優先）
     r"C:\Windows\Fonts\cour.ttf",                              # Courier New
     "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
     "/usr/share/fonts/liberation/LiberationMono-Regular.ttf",

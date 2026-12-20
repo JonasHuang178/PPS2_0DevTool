@@ -92,9 +92,8 @@ Variadic Table (Format 1) - Retry Summary
 圖尺寸一致、字形也接近。其後是 Consolas 與 DejaVu Sans Mono 當退路，全部
 找不到才用 Pillow 內建的點陣字。
 
-Consolas 沒有這種對應關係（它是微軟的字型，也不能跟著專案散佈），所以不放
-在第一順位。要兩邊**完全**一樣，就放一個字型檔在這個資料夾裡叫
-`VariadicTable.ttf` —— 清單第一個就是它。
+Consolas 沒有這種對應關係（它是微軟的字型，Linux 上沒有等寬相容的替代品），
+所以降為退路。
 
 畫圖需要 Pillow（`pip install pillow`）。沒裝不會在匯入時爆掉，而是按下去
 之後回一則說得清楚的錯誤。
