@@ -74,9 +74,19 @@ ROW_PREFIX = "|"
 # 地方。真的會插隊就調成 2、3；不管調多少，跳過了幾行都會寫在結果裡。
 NOISE_TOLERANCE = 0
 
-# 檔名。{title} 會換成標題（空白換成 SPACE_REPLACEMENT，檔名不能用的字元換成
-# SAFE_REPLACEMENT）；同名的第二張之後會在副檔名前加 `_2`、`_3`。
-OUTPUT_NAME       = "VariadicTable_{title}.png"
+# 輸出位置：log 所在資料夾底下的這幾層。
+#
+#     <log 的資料夾>/log-script_<腳本名稱>/<pattern 名稱>/VariadicTable_<標題>.png
+#
+# 分這兩層是為了「同一個資料夾裡有好幾份 log」的情況：不分的話，兩支腳本、
+# 兩隻 pattern 的產出會混在一起，而檔名裡看不出是誰產的。
+OUTPUT_DIR  = "log-script_{script}/{pattern}"
+OUTPUT_NAME = "VariadicTable_{title}.png"
+
+# pattern 名稱讀不出來時（log 解析不完整）用這個，不留空資料夾名。
+UNKNOWN_PATTERN = "unknown-pattern"
+
+# 路徑裡的空白換成這個；檔名不能用的字元換成 SAFE_REPLACEMENT。
 SPACE_REPLACEMENT = "_"
 SAFE_REPLACEMENT  = "-"
 
@@ -168,6 +178,9 @@ def run(inputs):
                          "在 %s 區段裡找不到 Variadic Table。"
                          % "、".join(SEARCH_SECTIONS))
 
+    folder = _output_dir(inputs)
+    logger.debug("輸出到 %s", folder)
+
     out = []
     used = {}
     made = 0
@@ -193,7 +206,7 @@ def run(inputs):
             continue
 
         picture = _picture_lines(table)
-        path = _output_path(log_path, table["title"], used)
+        path = _output_path(folder, table["title"], used)
         try:
             _draw(path, picture)
         except RuntimeError as exc:
@@ -211,7 +224,7 @@ def run(inputs):
                       ("（%s）" % "、".join(note)) if note else ""))
 
     out.append("")
-    out.append("共 %d 張，輸出在：%s" % (made, os.path.dirname(log_path)))
+    out.append("共 %d 張，輸出在：%s" % (made, folder))
     return "\n".join(out)
 
 
@@ -482,7 +495,23 @@ def _safe(title):
     return re.sub(r'[\\/:*?"<>|]', SAFE_REPLACEMENT, name).strip(". ")
 
 
-def _output_path(log_path, title, used):
+def _output_dir(inputs):
+    """圖要放哪個資料夾（會順手建出來）。"""
+    entry = inputs["log"]
+    pattern = entry["info"]["pattern"]["name"] if entry["parsed"] else ""
+
+    relative = OUTPUT_DIR.format(
+        script=_safe(inputs.get("script_name") or "log-script"),
+        pattern=_safe(pattern) or UNKNOWN_PATTERN)
+
+    folder = os.path.join(os.path.dirname(os.path.abspath(inputs["log_path"])),
+                          *relative.split("/"))
+    # exist_ok：同一隻 pattern 的第二份 log 會用到同一個資料夾。
+    os.makedirs(folder, exist_ok=True)
+    return folder
+
+
+def _output_path(folder, title, used):
     """輸出路徑。同一個標題第二張之後加序號，不覆蓋前一張。"""
     name = _safe(title) or "untitled"
     used[name] = used.get(name, 0) + 1
@@ -492,4 +521,4 @@ def _output_path(log_path, title, used):
         stem, ext = os.path.splitext(filename)
         filename = "%s_%d%s" % (stem, used[name], ext)
 
-    return os.path.join(os.path.dirname(os.path.abspath(log_path)), filename)
+    return os.path.join(folder, filename)

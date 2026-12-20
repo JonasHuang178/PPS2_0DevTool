@@ -30,6 +30,8 @@ def run(inputs):
 | `log` | 那一份 log 的解析結果，**和 Export JSON 裡的每一筆同形狀**（`file` / `parsed` / `found` / `info`）|
 | `log_path` | 那一份 log 的完整路徑 |
 | `source_path` | 來源資料夾 |
+| `script_name` | 這個腳本的資料夾名稱（要產檔案時拿來組路徑）|
+| `script_dir` | 這個腳本的資料夾完整路徑 |
 | `jira` | 查 Jira 用的小物件（沒設定時 `search()` 回空清單）|
 | `gitlab` | 組 GitLab 連結用的小物件 |
 
@@ -79,8 +81,16 @@ Variadic Table (Format 1) - Retry Summary
 不想要時間戳的話把 `STRIP_TIMESTAMP` 改成 `True`，只留 `[ MSG ] …` 之後的
 部分。
 
-輸出 `VariadicTable_<標題>.png`，和 log 放在同一個資料夾，標題裡的空白換成
-底線；同一個標題出現第二次會加序號，不覆蓋前一張。
+輸出位置：
+
+```
+<log 的資料夾>/log-script_<腳本名稱>/<pattern 名稱>/VariadicTable_<標題>.png
+```
+
+分這兩層是為了「同一個資料夾裡有好幾份 log」的情況：不分的話，兩支腳本、
+兩隻 pattern 的產出會混在一起，而檔名裡看不出是誰產的。路徑裡的空白一律
+換成底線；pattern 名稱讀不出來時用 `unknown-pattern`，不會留一個空的資料夾
+名。同一個標題出現第二次會加序號，不覆蓋前一張。
 
 腳本最上面可以改的：`TITLE_FILTER`（只產哪幾張，逗號隔開；空的 = 全部）、
 `NOISE_TOLERANCE`（表格中間容許夾幾行不相干的訊息）、`FORMATS`（一種格式

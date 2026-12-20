@@ -76,12 +76,18 @@ def main():
 
     jira, gitlab = report_common.services_from_config(req["config"])
 
+    name = os.path.basename(os.path.normpath(script_dir))
+
     inputs = {
         "log":         entry,
         "log_path":    log_path,
         "source_path": document["source_path"],
         "jira":        jira,
         "gitlab":      gitlab,
+        # 腳本自己的身分。要產檔案的腳本多半要用它組路徑，而從 __file__
+        # 回推資料夾名稱是每一支都要寫一次的同一段。
+        "script_name": name,
+        "script_dir":  script_dir,
     }
 
     script_io.progress("執行 Log Script…")
@@ -93,8 +99,6 @@ def main():
         # 使用者自己的腳本出的錯。訊息裡已經指名是哪一個腳本。
         script_io.reply_fail(str(exc), code="LOG_SCRIPT_FAILED")
         return
-
-    name = os.path.basename(os.path.normpath(script_dir))
 
     script_io.reply(
         message="「%s」執行完成" % name,
