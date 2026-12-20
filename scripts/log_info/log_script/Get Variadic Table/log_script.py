@@ -3,6 +3,10 @@
 
 把 log 的 main 區段裡的 Variadic Table 抓出來，每一張畫成一張 PNG。
 
+畫出來的是**那幾行 log 的原樣**（連 `[ MSG ]` 前綴一起），像把那一段畫面
+截下來 —— 不重排、不上色、不重畫表格框線。所以圖上看到的和 log 裡的一字
+不差，拿去對照的時候不會有「這是工具畫的還是 log 裡本來就有的」這種疑問。
+
     [  MSG  ] Variadic Table (Format 1) - Retry Summary   <- 標題行
     [  MSG  ] --------------------                        <- 上框線
     [  MSG  ] | No | name | sum |                         <- 表頭
@@ -74,32 +78,43 @@ def FORMATS():
 # 字型。依序找，找到哪個用哪個；全部找不到就用 Pillow 內建的點陣字（很小，
 # 但不會失敗）。
 #
-# **要兩個平台畫出一模一樣的圖，就放一個字型檔在這個資料夾裡**（清單第一個
-# 就是它）—— 系統字型在 Windows 與 Linux 上不是同一套，字寬不同，圖的尺寸
-# 就不同。Consolas 是微軟的字型，不能跟著專案散佈，所以要自備的話挑一個授權
-# 允許散佈的（例如 DejaVu Sans Mono）。
+# 前兩個是**刻意配成一對**的：Liberation Mono 當初就是做成和 Courier New
+# 等寬相容的替代品（每個字的寬度一樣），所以 Windows 與 Linux 畫出來的圖
+# 尺寸一致、字形也接近。Consolas 沒有這種對應關係 —— 它是微軟的字型，也
+# 不能跟著專案散佈。
+#
+# 要兩邊**完全**一樣，就放一個字型檔在這個資料夾裡（清單第一個就是它）。
 FONT_CANDIDATES = (
     os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                 "DejaVuSansMono.ttf"),              # 自備（最優先）
-    r"C:\Windows\Fonts\consola.ttf",                  # Windows
-    r"C:\Windows\Fonts\cour.ttf",                     # Windows（退路）
-    "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",      # Linux
+                 "VariadicTable.ttf"),                          # 自備（最優先）
+    r"C:\Windows\Fonts\cour.ttf",                              # Courier New
     "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
+    "/usr/share/fonts/liberation/LiberationMono-Regular.ttf",
+    "/usr/share/fonts/liberation-mono/LiberationMono-Regular.ttf",
+    r"C:\Windows\Fonts\consola.ttf",                           # 以下是退路
+    "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
     "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
 )
 
-FONT_SIZE    = 16
-CELL_PADDING = 10          # 每一格文字左右（與上下）留白
-LINE_WIDTH   = 1
+FONT_SIZE = 16
 
-TITLE_FONT_SIZE = 18
-TITLE_PADDING   = 8
+# 四周留白，以及行與行之間多出來的高度。
+MARGIN      = 12
+LINE_SPACING = 4
 
-BACKGROUND  = (255, 255, 255)
-GRID_COLOR  = (150, 150, 150)
-TEXT_COLOR  = (0, 0, 0)
-HEADER_BG   = (241, 196, 13)      # 和 Jira 報告的表頭同一個黃
-TITLE_COLOR = (0, 0, 0)
+BACKGROUND = (255, 255, 255)
+TEXT_COLOR = (0, 0, 0)
+
+# 標題那一行（`Variadic Table (Format 1) - …`）要不要也畫進去。
+# 它本來就是那一段的一部分，所以預設要。
+INCLUDE_TITLE_LINE = True
+
+# 要不要把每一行開頭的時間戳拿掉，只留 `[ MSG ] …` 之後的部分。
+# 預設不拿 —— 目標是「和 log 一字不差」。
+STRIP_TIMESTAMP = False
+
+# 拿掉時間戳時，從哪裡算起：第一個 `]` 之後。
+TIMESTAMP_RE = re.compile(r"^\s*\[[^\]]*\]\s?")
 
 
 # ===========================================================================
@@ -140,9 +155,10 @@ def run(inputs):
             out.append("%s：跳過，表格裡沒有任何一列" % label)
             continue
 
+        picture = _picture_lines(table)
         path = _output_path(log_path, table["title"], used)
         try:
-            _draw(path, table["title"], header, rows)
+            _draw(path, picture)
         except RuntimeError as exc:
             return str(exc)     # 缺 Pillow 之類，整支停下來比畫一半有用
 
@@ -165,7 +181,11 @@ def run(inputs):
 # --- 找表格 -----------------------------------------------------------------
 
 def _main_lines(log_path):
-    """main 區段的每一行（已經去掉 timestamp 與 level 的訊息部分）。"""
+    """main 區段的每一行，回傳 [(原文, 訊息部分), …]。
+
+    兩個都要：**比對規則看訊息部分**（前綴長度會變，`[ WRN ]` 和 `[ MSG ]`
+    不一樣長），**畫圖用原文**（目標是和 log 一字不差）。
+    """
     from script_utils import pps_log_utils
 
     section = pps_log_utils.parse_file(log_path, include_lines=True) \
@@ -173,7 +193,7 @@ def _main_lines(log_path):
     if not section.get("present"):
         return None
 
-    return [_message_of(line) for line in (section.get("text") or [])]
+    return [(line, _message_of(line)) for line in (section.get("text") or [])]
 
 
 def _message_of(line):
@@ -187,12 +207,17 @@ def _message_of(line):
 
 
 def _find_tables(lines):
-    """掃出每一張表，回傳 [{format, title, lines, skipped, closed}, …]。"""
+    """掃出每一張表，回傳 [{format, title, raw, lines, skipped, closed}, …]。
+
+    `lines` 是 (原文, 訊息) 的清單。`raw` 是要畫進圖裡的原文（含標題那一
+    行），`lines` 是用來解析的訊息部分。
+    """
     tables = []
     index = 0
 
     while index < len(lines):
-        hit = TABLE_RE.search(lines[index])
+        raw, text = lines[index]
+        hit = TABLE_RE.search(text)
         if not hit:
             index += 1
             continue
@@ -200,6 +225,7 @@ def _find_tables(lines):
         table = {
             "format":  int(hit.group("format")),
             "title":   hit.group("title").strip(),
+            "raw":     [raw],
             "lines":   [],
             "skipped": 0,
             "closed":  False,
@@ -209,16 +235,17 @@ def _find_tables(lines):
         noise = 0
 
         while index < len(lines):
-            text = lines[index]
+            raw, text = lines[index]
 
             if SEPARATOR_RE.match(text) or text.startswith(ROW_PREFIX):
+                table["raw"].append(raw)
                 table["lines"].append(text)
                 noise = 0
                 index += 1
                 continue
 
-            # 不相干的行。容忍額度用完就收尾 —— 不相干的行不會進 lines，
-            # 所以收尾時不必再回頭修剪。
+            # 不相干的行。容忍額度用完就收尾 —— 不相干的行不會進去，所以
+            # 收尾時不必再回頭修剪。
             noise += 1
             if noise > NOISE_TOLERANCE:
                 break
@@ -234,6 +261,18 @@ def _find_tables(lines):
         tables.append(table)
 
     return tables
+
+
+def _picture_lines(table):
+    """要畫進圖裡的那幾行（log 的原文）。"""
+    lines = list(table["raw"])
+    if not INCLUDE_TITLE_LINE:
+        lines = lines[1:]
+    if STRIP_TIMESTAMP:
+        lines = [TIMESTAMP_RE.sub("", line) for line in lines]
+
+    # 右邊的空白在圖上看不出來，但會把圖撐寬。
+    return [line.rstrip() for line in lines] or [""]
 
 
 # --- Format 1 ---------------------------------------------------------------
@@ -291,7 +330,13 @@ def _font(size):
     return ImageFont.load_default()
 
 
-def _draw(path, title, header, rows):
+def _draw(path, lines):
+    """把那幾行 log 原樣畫成一張 PNG。
+
+    等寬字型 + 固定行高，所以圖上的對齊就是 log 裡的對齊 —— 表格的框線本來
+    就是用 `-` 和 `|` 排出來的，照著畫就對了。不重畫格線、不上色：那會變成
+    「工具畫的表」，而不是「log 裡的那一段」。
+    """
     try:
         from PIL import Image, ImageDraw
     except ImportError:
@@ -300,50 +345,21 @@ def _draw(path, title, header, rows):
             "python -m pip install pillow")
 
     font = _font(FONT_SIZE)
-    title_font = _font(TITLE_FONT_SIZE)
-
-    table = list(header) + list(rows)
-    columns = max(len(row) for row in table)
-
-    # 每一格補齊成一樣的欄數 —— 少一格的那一列會讓後面的格子整排錯位。
-    table = [row + [""] * (columns - len(row)) for row in table]
-
     scratch = ImageDraw.Draw(Image.new("RGB", (1, 1)))
 
-    widths = []
-    for column in range(columns):
-        widest = max(scratch.textlength(row[column], font=font)
-                     for row in table)
-        widths.append(int(widest) + CELL_PADDING * 2)
+    widest = max(scratch.textlength(line, font=font) for line in lines)
+    line_height = FONT_SIZE + LINE_SPACING
 
-    row_height = FONT_SIZE + CELL_PADDING * 2
-    title_height = (TITLE_FONT_SIZE + TITLE_PADDING * 2) if title else 0
-
-    width  = sum(widths) + LINE_WIDTH
-    height = title_height + row_height * len(table) + LINE_WIDTH
+    width  = int(widest) + MARGIN * 2
+    height = line_height * len(lines) + MARGIN * 2
 
     image = Image.new("RGB", (width, height), BACKGROUND)
     draw = ImageDraw.Draw(image)
 
-    if title:
-        draw.text((CELL_PADDING, TITLE_PADDING), title,
-                  font=title_font, fill=TITLE_COLOR)
-
-    top = title_height
-    for index, row in enumerate(table):
-        if index < len(header):
-            draw.rectangle([0, top, width - 1, top + row_height],
-                           fill=HEADER_BG)
-
-        left = 0
-        for column, text in enumerate(row):
-            draw.rectangle([left, top, left + widths[column], top + row_height],
-                           outline=GRID_COLOR, width=LINE_WIDTH)
-            draw.text((left + CELL_PADDING, top + CELL_PADDING), text,
-                      font=font, fill=TEXT_COLOR)
-            left += widths[column]
-
-        top += row_height
+    top = MARGIN
+    for line in lines:
+        draw.text((MARGIN, top), line, font=font, fill=TEXT_COLOR)
+        top += line_height
 
     image.save(path)
 

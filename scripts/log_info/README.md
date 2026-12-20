@@ -87,3 +87,4 @@
 | `v3.32.2` | 2026-12-19 | 留言裡的附件改用 wiki markup 專給附件的寫法 `[^檔名]`（不綁絕對網址）；檔名以 Jira 回的為準，不是本機的 |
 | `v3.33.0` | 2026-12-20 | 右鍵的 `Create Jira` 做好了（`log_info_create_jira.py`）：標題、描述、專案、類型、額外欄位都在腳本最上面的模板裡；建單 → 上傳 log → 補描述裡的附件連結。三個右鍵動作至此都是「問一句、跑一支腳本」，之後改行為不必重編 Qt |
 | `v3.34.0` | 2026-12-20 | 新增 Log Script **Get Variadic Table**：把 main 區段裡的 `Variadic Table (Format N) - 標題` 抓出來畫成 PNG（`VariadicTable_<標題>.png`，放 log 旁邊）。目前只實作 Format 1，其餘 format 跳過並說明。需要 Pillow |
+| `v3.34.1` | 2026-12-20 | Get Variadic Table 的 PNG 改成**畫 log 原樣**（連 `[ MSG ]` 前綴，像截圖），不再自己重畫表格；字型順位改成 Courier New ↔ Liberation Mono 這組等寬相容的，讓兩個系統畫出來的圖差不多 |

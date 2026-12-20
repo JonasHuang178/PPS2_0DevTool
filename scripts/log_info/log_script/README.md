@@ -71,6 +71,14 @@ Variadic Table (Format 1) - Retry Summary
 
 第一組（上框線與中框線之間）是表頭，其餘都是資料。
 
+**圖是那幾行 log 的原樣**，連 `[ MSG ]` 前綴一起畫進去，像把那一段畫面截
+下來 —— 不重排、不上色、不重畫框線。表格的框線本來就是用 `-` 和 `|` 排出來
+的，等寬字型照著畫就對齊了。圖上看到的和 log 裡一字不差，對照的時候不會有
+「這是工具畫的還是 log 裡本來就有的」這種疑問。
+
+不想要時間戳的話把 `STRIP_TIMESTAMP` 改成 `True`，只留 `[ MSG ] …` 之後的
+部分。
+
 輸出 `VariadicTable_<標題>.png`，和 log 放在同一個資料夾，標題裡的空白換成
 底線；同一個標題出現第二次會加序號，不覆蓋前一張。
 
@@ -78,10 +86,15 @@ Variadic Table (Format 1) - Retry Summary
 `NOISE_TOLERANCE`（表格中間容許夾幾行不相干的訊息）、`FORMATS`（一種格式
 一支解析函式）、字型與配色。
 
-**字型**：清單依序找 —— 同資料夾裡自備的 `DejaVuSansMono.ttf`、Windows 的
-`consola.ttf`、Linux 的 DejaVu / Liberation，全部找不到就用 Pillow 內建的
-點陣字。**兩邊要畫出一模一樣的圖就自備一個字型檔**：系統字型在 Windows 與
-Linux 上不是同一套，字寬不同，圖的尺寸就不同。
+**字型**：清單依序找，前兩個是刻意配成一對的 —— Windows 的 **Courier New**
+（`cour.ttf`）與 Linux 的 **Liberation Mono**。Liberation Mono 當初就是做成
+和 Courier New **等寬相容**的替代品（每個字的寬度一樣），所以兩邊畫出來的
+圖尺寸一致、字形也接近。其後是 Consolas 與 DejaVu Sans Mono 當退路，全部
+找不到才用 Pillow 內建的點陣字。
+
+Consolas 沒有這種對應關係（它是微軟的字型，也不能跟著專案散佈），所以不放
+在第一順位。要兩邊**完全**一樣，就放一個字型檔在這個資料夾裡叫
+`VariadicTable.ttf` —— 清單第一個就是它。
 
 畫圖需要 Pillow（`pip install pillow`）。沒裝不會在匯入時爆掉，而是按下去
 之後回一則說得清楚的錯誤。
