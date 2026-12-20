@@ -98,3 +98,4 @@
 | `v3.36.3` | 2026-12-20 | Log Script 的 `inputs` 多 `script_relpath`（在 `log_script/` 底下的相對路徑）；子資料夾裡的腳本輸出跟著多一層 `output/<子資料夾>/<腳本>/<pattern>/` |
 | `v3.37.0` | 2026-12-20 | Log Script 的說明改讀腳本裡的 `DESCRIPTION`（寫給使用者看；沒有就退回 docstring），兩支現成的腳本都補上 |
 | `v3.37.1` | 2026-12-20 | 兩支腳本的 `DESCRIPTION` 改成中文 |
+| `v3.38.0` | 2026-12-20 | `parsing_VariadicTable_Highlight.py` 實作完成：依腳本最上面的 `HIGHLIGHT_RULES`（欄位標題、關鍵字、底色）把符合的整列塗底色，支援兩行表頭、`contains`/`equals` 與大小寫開關 |

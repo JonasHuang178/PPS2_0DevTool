@@ -1,7 +1,13 @@
 #!/usr/bin/env python3
 """Log Script：parsing_VariadicTable_Highlight。
 
-（從 parsing_VariadicTable.py 複製過來的，目前內容一模一樣。）
+和 parsing_VariadicTable 的差別只有一件事：**符合條件的那一列會上底色**。
+條件寫在下面的 HIGHLIGHT_RULES。
+
+為什麼條件寫在腳本裡而不是讓使用者在畫面上填：欄位名稱、關鍵字、顏色這
+三樣對同一個團隊幾乎不會變，但要在畫面上填就得每次打三格、還要定義一套
+語法。要好幾種條件的話，複製這一支、改那張表、取個看得懂的檔名 —— 清單上
+一眼看得出誰是誰，而使用者只要選一支。
 
 把 log 的 main 區段裡的 Variadic Table 抓出來，每一張畫成一張 PNG。
 
@@ -36,12 +42,42 @@ import sys
 from script_utils import logger
 
 
+# --- 要標底色的條件 --------------------------------------------------------
+#
+# 一條規則三格：(欄位標題, 關鍵字, 底色)。那一列在**那一欄**的內容符合
+# 關鍵字時，整列塗上那個底色。
+#
+#     ("Result", "FAIL", "#ffd6d6")      Result 欄含有 FAIL -> 整列淡紅
+#     ("Result", "PASS", "#d9f2d9")      Result 欄含有 PASS -> 整列淡綠
+#
+# 由上往下比，**第一條符合的就算數**，後面的不再看 —— 兩條都符合時，排在
+# 前面的那一條是你寫的時候就決定的優先順序。
+#
+# 欄位標題找不到（那張表沒有這一欄）就當作沒有規則，照常輸出不上色。
+HIGHLIGHT_RULES = (
+    ("Result", "FAIL", "#ffd6d6"),
+)
+
+# 關鍵字怎麼比。
+#
+#   "contains"  那一格**含有**關鍵字（預設）。`FAIL (timeout)` 也算
+#   "equals"    整格一字不差
+MATCH_MODE = "contains"
+
+# 比對時分不分大小寫。預設不分 —— log 裡 `FAIL` 與 `Fail` 混用是常態。
+MATCH_CASE = False
+
+
 # 對話框右邊顯示的說明。寫給**使用者**看的 —— 上面那段 docstring 是寫給改
 # 這支腳本的人看的。
-DESCRIPTION = """parsing_VariadicTable 的複本，還沒有改成別的行為。
+DESCRIPTION = """把 log 裡的 Variadic Table 抓出來存成 PNG，並把符合條件的
+整列標上底色。
 
-目前的行為和 parsing_VariadicTable 完全相同：把 main 區段裡的 Variadic
-Table 抓出來，每一張存成一張和 log 長得一樣的 PNG。
+條件寫在腳本最上面的 HIGHLIGHT_RULES，預設是「Result 這一欄含有 FAIL 的
+整列塗紅」。要改欄位、關鍵字或顏色就改那一張表；不同的條件建議各複製一支
+腳本，清單上就看得出誰是誰。
+
+其餘行為和 parsing_VariadicTable 相同：圖是那幾行 log 的原樣。
 
 輸出：<log 的資料夾>/output/<腳本>/<pattern 名稱>/VariadicTable_<標題>.png
 """
@@ -231,7 +267,7 @@ def run(inputs):
             out.append("%s：跳過，表格裡沒有任何一列" % label)
             continue
 
-        picture = _picture_lines(table)
+        picture = _picture_lines(table, header, rows)
         path = _output_path(folder, table["title"], used)
         try:
             _draw(path, picture)
@@ -406,16 +442,95 @@ def _find_tables(lines):
     return tables
 
 
-def _picture_lines(table):
-    """要畫進圖裡的那幾行（log 的原文）。"""
-    lines = list(table["raw"])
+def _picture_lines(table, header, rows):
+    """要畫進圖裡的那幾行，每一行帶一個底色（沒有規則符合時是 None）。
+
+    底色是**整列**的，不是單一格 —— 圖上那一列就是 log 裡的一行，把一行的
+    一部分塗色，塗出來的範圍會落在等寬字的格線上，而那不是任何人想看的。
+    """
+    raws = list(table["raw"])
+    title_offset = 1                    # raw[0] 是標題行
+
+    # 哪幾個 raw 的索引是資料列。header 與 rows 都是從 table["lines"] 解析
+    # 出來的，而 lines 與 raw[1:] 一一對應，所以反過來標記得回去。
+    colours = [None] * len(raws)
+    column = _column_index(header)
+
+    if column is not None:
+        data_from = title_offset + _data_starts_at(table["lines"], len(header))
+        index = data_from
+        for row in rows:
+            while index < len(raws) and \
+                    not raws[index].rstrip().endswith("|") and \
+                    not _is_row(table["lines"][index - title_offset]):
+                index += 1              # 跳過分隔線
+            if index >= len(raws):
+                break
+            colours[index] = _colour_of(row, column)
+            index += 1
+
+    lines = list(zip(raws, colours))
     if not INCLUDE_TITLE_LINE:
         lines = lines[1:]
     if STRIP_TIMESTAMP:
-        lines = [TIMESTAMP_RE.sub("", line) for line in lines]
+        lines = [(TIMESTAMP_RE.sub("", text), colour) for text, colour in lines]
 
     # 右邊的空白在圖上看不出來，但會把圖撐寬。
-    return [line.rstrip() for line in lines] or [""]
+    return [(text.rstrip(), colour) for text, colour in lines] or [("", None)]
+
+
+def _is_row(text):
+    return text.startswith(ROW_PREFIX)
+
+
+def _data_starts_at(lines, header_rows):
+    """資料列從 lines 的第幾個開始（跳過上框線、表頭、中框線）。"""
+    seen_rows = 0
+    for index, text in enumerate(lines):
+        if SEPARATOR_RE.match(text):
+            continue
+        if seen_rows >= header_rows:
+            return index
+        seen_rows += 1
+    return len(lines)
+
+
+def _column_index(header):
+    """規則要看的那一欄在第幾格；那張表沒有這一欄時回 None。
+
+    只看表頭的第一列 —— 表頭佔兩行時，欄位名稱在第一行，第二行多半是單位。
+    """
+    if not header:
+        return None
+
+    titles = [cell.strip() for cell in header[0]]
+    for title, _keyword, _colour in HIGHLIGHT_RULES:
+        for index, cell in enumerate(titles):
+            if _same(cell, title):
+                return index
+    return None
+
+
+def _same(left, right):
+    return left == right if MATCH_CASE else left.lower() == right.lower()
+
+
+def _colour_of(row, column):
+    """這一列該上什麼底色；沒有規則符合時回 None。"""
+    if column >= len(row):
+        return None
+
+    value = row[column]
+    for _title, keyword, colour in HIGHLIGHT_RULES:
+        if _matches(value, keyword):
+            return colour
+    return None
+
+
+def _matches(value, keyword):
+    left, right = (value, keyword) if MATCH_CASE \
+        else (value.lower(), keyword.lower())
+    return left == right if MATCH_MODE == "equals" else right in left
 
 
 # --- Format 1 ---------------------------------------------------------------
@@ -474,11 +589,10 @@ def _font(size):
 
 
 def _draw(path, lines):
-    """把那幾行 log 原樣畫成一張 PNG。
+    """把那幾行 log 原樣畫成一張 PNG，符合規則的那幾列加上底色。
 
     等寬字型 + 固定行高，所以圖上的對齊就是 log 裡的對齊 —— 表格的框線本來
-    就是用 `-` 和 `|` 排出來的，照著畫就對了。不重畫格線、不上色：那會變成
-    「工具畫的表」，而不是「log 裡的那一段」。
+    就是用 `-` 和 `|` 排出來的，照著畫就對了。
     """
     try:
         from PIL import Image, ImageDraw
@@ -490,7 +604,7 @@ def _draw(path, lines):
     font = _font(FONT_SIZE)
     scratch = ImageDraw.Draw(Image.new("RGB", (1, 1)))
 
-    widest = max(scratch.textlength(line, font=font) for line in lines)
+    widest = max(scratch.textlength(text, font=font) for text, _c in lines)
     line_height = FONT_SIZE + LINE_SPACING
 
     width  = int(widest) + MARGIN * 2
@@ -500,8 +614,14 @@ def _draw(path, lines):
     draw = ImageDraw.Draw(image)
 
     top = MARGIN
-    for line in lines:
-        draw.text((MARGIN, top), line, font=font, fill=TEXT_COLOR)
+    for text, colour in lines:
+        if colour:
+            # 整列塗滿：左右貼齊圖的邊，不只是文字那一段 —— 只塗文字寬度的
+            # 話，長短不一的列會塗出一個鋸齒狀的色塊。
+            draw.rectangle([0, top - LINE_SPACING // 2,
+                            width, top + line_height - LINE_SPACING // 2],
+                           fill=colour)
+        draw.text((MARGIN, top), text, font=font, fill=TEXT_COLOR)
         top += line_height
 
     image.save(path)

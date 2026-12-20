@@ -78,7 +78,7 @@ def run(inputs):
 | 檔案 | 做什麼 |
 |---|---|
 | `parsing_VariadicTable.py` | 把 main 區段裡的 Variadic Table 抓出來，每一張畫成一張 PNG |
-| `parsing_VariadicTable_Highlight.py` | 上面那一支的複本，待改 |
+| `parsing_VariadicTable_Highlight.py` | 同上，但符合條件的整列會上底色（預設 `Result` 欄含 `FAIL` → 淡紅）|
 
 ### parsing_VariadicTable
 
@@ -158,3 +158,41 @@ log_script/VUC_Validation/parsing_ICV.py
 標題行的格式對不對得上，最後附上比對用的規則。報告直接指出下一步：關鍵字
 在別的區段就把那一段加進 `SEARCH_SECTIONS`；格式「對不上」就照那一行原文
 改 `TABLE_RE`。
+
+### parsing_VariadicTable_Highlight
+
+跟 `parsing_VariadicTable` 畫的是同一張圖，差別只在**符合條件的那一列會上
+底色**。條件寫在腳本最上面的一張表裡，不走 UI ——
+
+```python
+HIGHLIGHT_RULES = (
+    ("Result", "FAIL", "#ffd6d6"),
+)
+MATCH_MODE = "contains"   # 或 "equals"
+MATCH_CASE = False
+```
+
+一條規則三格：**欄位標題、關鍵字、底色**。由上往下比，第一條符合的就算
+數，所以要把特例寫在前面：
+
+```python
+HIGHLIGHT_RULES = (
+    ("Result", "FAIL",  "#ffd6d6"),
+    ("Result", "RETRY", "#fff0c2"),
+    ("Result", "PASS",  "#dcf5dc"),
+)
+```
+
+幾件事先講清楚：
+
+* 看的是**表頭的第一列**。表頭佔兩行時（第二行多半是單位）名稱在第一行。
+* 欄位名稱找不到時，那張表就整張不上色 —— 一份 log 裡好幾張表，只有一兩
+  張有 `Result` 欄是常態，不是錯誤。
+* 塗的是**整列**，而且左右貼齊圖的邊。只塗文字那一段的話，長短不一的列會
+  塗出一個鋸齒狀的色塊。
+* 底色吃 Pillow 認得的顏色字串：`#ffd6d6`、`"pink"` 都行。淡一點的顏色比
+  較好 —— 字是黑的，底色一深就看不清楚。
+
+為什麼不做成 UI 輸入？因為一條規則就三個值，而要用的人通常不只一條，又每
+次都一樣。做成輸入框等於每跑一次就重打一遍；寫在腳本裡則是改一次、以後每
+個人跑都對。真的要分兩套條件，複製一份腳本改檔名就是第二套。
