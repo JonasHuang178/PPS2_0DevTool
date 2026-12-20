@@ -44,20 +44,27 @@ Thumbs.db
 PPS2_0DevTool.json
 
 # --- 從 Confluence 收下來的規則（產生物）---
-# confluence_rules_parse_demo.py 的輸出，內容是公司內部的測試規則，不追蹤。
+# add_analysis_note.py 第 2 步的輸出，內容是公司內部的測試規則，不追蹤。
 tools/02_rules.json
 
-# --- 分析的產出（run_all.py 的預設位置就是 tools/）---
+# --- 分析的產出（add_analysis_note.py 的預設位置就是 tools/）---
 # 內容是某一份 log 的分析結果，一次一次換，不追蹤。
 tools/03_report.json
 tools/04_note.txt
 tools/01_log.json
 
+# --- get_variadic_tables.py 的產出 ---
+# 內容是公司內部那一頁的表格對應，不追蹤。
+tools/variadic_tables.json
+
 # --- 憑證（絕對不要進版控）---
-# add_analysis_note.py 旁邊的外部設定檔：Confluence PAT、AI 的 shareCode 與 key。
-# 檔名寫死在打包器的 _CONFIG_NAME；CONFIG_PATH 指到別處的那一份也別放進來。
+# tools/ 底下那些 .py 旁邊的外部設定檔，裡面有 Confluence PAT、AI 的 shareCode
+# 與 key：
+#   add_analysis_note.conf      （檔名見 add_analysis_note.py 的 _CONFIG_NAME）
+#   get_variadic_tables.conf    （檔名見 get_variadic_tables.py 的 _CONFIG_NAME）
+# CONFIG_PATH 指到別處的那一份也別放進來。
 #
 # 不寫成 *.conf —— 那會連「本來就該進版控的設定檔」一起悄悄藏掉，而症狀是
-# 「我明明 add 了」。範本 add_analysis_note.conf.example 是刻意**要**追蹤的。
+# 「我明明 add 了」。samples/ 底下的 *.conf.example 是刻意**要**追蹤的。
 add_analysis_note.conf
 tools/*.conf

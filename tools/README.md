@@ -49,8 +49,9 @@ python tools/add_analysis_note.py mylog.log        # 四步跑完
 就是上傳的檔案**，沒有建置步驟。檔案裡用橫幅分成幾段，由上而下是：設定區 → 外部
 設定檔 → script_utils 掛載 → host 轉接 → 第 1～4 步 → 流程驅動 → 命令列。
 
-`tools/` 底下另外兩個和這條流程無關：[`make_app_icon.py`](make_app_icon.py) 是圖示
-產生器，[`test.log`](test.log) 是範例 log。
+`tools/` 底下其餘幾個和這條流程無關：[`get_variadic_tables.py`](get_variadic_tables.py)
+是另一支讀 Confluence 的工具（見 [§8](#8-另一支get_variadic_tablespy)），
+[`make_app_icon.py`](make_app_icon.py) 是圖示產生器，[`test.log`](test.log) 是範例 log。
 
 ### 訊息走 stderr，產出走 stdout
 
@@ -2320,10 +2321,118 @@ Confluence。所以讀不到規則 JSON（不存在、壞掉、裡面一條規�
 |---|---|
 | `tools/02_rules.json` | 內容是公司內部的測試規則 |
 | `tools/03_report.json`、`tools/04_note.txt`、`tools/01_log.json` | 某一份 log 的分析結果，一次一次換 |
-| `tools/add_analysis_note.py` | 打包出來的單一檔。同一份程式碼有兩份在版控裡，遲早會有人改錯那一份 —— 要就跑一次 `（打包器已經刪掉）` |
+| `tools/variadic_tables.json` | 內容是公司內部那一頁的表格對應 |
+| `tools/add_analysis_note.conf`、`tools/get_variadic_tables.conf` | **憑證**。範本在 `samples/`，那兩份是刻意要追蹤的 |
+
+`add_analysis_note.py` 本身**是追蹤的**。它以前是打包出來的，現在不是 ——
+編輯的檔案就是上傳的檔案。
 
 要帶著走就自己複製一份，或用 `-o` 寫到別的地方：
 
 ```bash
 python tools/add_analysis_note.py rules --all -o ~/rules-backup.json
 ```
+
+---
+
+## 8. 另一支：`get_variadic_tables.py`
+
+和上面那條流程**沒有關係**，只是同樣住在 `tools/`、同樣讀 Confluence。它把一頁
+上的兩張表收成一份 JSON：
+
+```bash
+python tools/get_variadic_tables.py                     # 讀設定區的 PAGE_ID
+python tools/get_variadic_tables.py --page 123456789    # 臨時換一頁
+python tools/get_variadic_tables.py --file saved.xml    # 離線解析存下來的 storage
+```
+
+### 頁面要長什麼樣
+
+一個項目符號寫著表名，**下一個東西就是那張表**：
+
+```
+- Normal_Table
+
+  | # | Pattern   | Variadic Table Name |
+  | 1 | FOO_TABLE | alpha | beta        |
+  | 2 | BAR_TABLE | gamma               |
+
+- Highlight_Table
+
+  | # | Pattern  | Variadic Table Name | Rule              |
+  | 1 | HI_TABLE | one | two           | 要成立 | 只要 C   |
+```
+
+### 規矩
+
+| | |
+|---|---|
+| 分隔符號 | **`\|`**。`,` 和 `，` 當相容寫法，但**只在「Variadic Table Name」那一欄** |
+| 換行 | 只是排版，沒有語意。一格就是一串有序清單 |
+| `#` | 就是 No，**不可以重複**（撞號的那一列不收）|
+| `Pattern` | 一個字串名，不驗語法。**只能有一行** |
+| `Rule` | 項數要和 `Variadic Table Name` **一樣多** |
+| 空格子 | 跳過，不算錯 |
+| 重複的值 | 以第一個為主（同格、跨列都算，大小寫視為同一個），會留一行 WARN |
+
+**為什麼分隔符號不是逗號**：`Rule` 那一欄可能是中文句子，而中文句子裡逗號和
+頓號都很常出現 ——「溫度 > 10, 小於 20」是一條規則，不是兩條。分隔符號不能是
+「值裡面本來就會有」的字。`\|` 在表名和中文句子裡都不會自然出現。
+
+這也是為什麼逗號的相容寫法**只用在表名那一欄**：表名裡不會有逗號，規則裡會。
+
+**換行擋不住的一件事**：有人為了好看把一個名字從中間斷成兩半（`MY_LONG` 換行
+`_NAME`），那會變成兩項，而且沒有辦法偵測。換行只能斷在分隔符號旁邊。
+
+### 這三件事直接報錯、不「盡量解析」
+
+同一個標題出現兩次、版面不是「標題→表→標題→表」、出現合併儲存格。
+
+合併儲存格那一條尤其要緊：它會讓欄位整排左移，解析出來的東西**看起來合法但是
+錯的** —— 那種錯誤沒有任何徵兆，最難查。
+
+### 產物
+
+```jsonc
+{
+  "page_id": "123456789",
+  "page_title": "...",
+  "page_url": "...",
+  "normal_table": [
+    { "no": "1", "pattern": "FOO_TABLE",
+      "variadic_table_name": ["alpha", "beta"] }
+  ],
+  "highlight_table": [
+    { "no": "1", "pattern": "HI_TABLE",
+      "variadic_table_name": ["one", "two"],
+      "rule": ["要成立", "只要 C"] }
+  ],
+  "problems": []
+}
+```
+
+`Rule` 和 `Variadic Table Name` 是**兩個平行的陣列**，不是配成對的物件。頁面上
+並沒有畫出「第幾個名字配第幾條規則」，所以 JSON 照著頁面寫，要配對的人自己
+`zip`。項數不一樣會進 `problems`。
+
+`no` 是**字串**不是數字 —— 有人寫 `01` 的話要留得住。
+
+### 退出碼
+
+| | |
+|---|---|
+| 0 | 都好 |
+| 1 | JSON 產出來了，但 `problems` 不是空的 |
+| 2 | 根本沒跑成（設定還是範本值、連不上、檔案讀不開）|
+
+### 設定
+
+和 `add_analysis_note.py` 同一套「設定檔優先、設定區墊底」，但**各自一份**：
+這支讀旁邊的 `get_variadic_tables.conf`，範本在
+[`samples/get_variadic_tables.conf.example`](samples/get_variadic_tables.conf.example)。
+
+代價是**權杖有兩份**，換的時候兩個檔案都要改。
+
+`PAGE_ID` 刻意留在 `.py` 的設定區（它不是機密）；`CONFLUENCE_TOKEN` 刻意留給
+設定檔（`.py` 會進版控）。這支只讀頁面、不寫任何東西，所以**唯讀權限的服務
+帳號權杖就夠了**。
