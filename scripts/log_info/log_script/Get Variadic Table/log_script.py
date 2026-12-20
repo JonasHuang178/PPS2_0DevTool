@@ -30,6 +30,8 @@ import os
 import re
 import sys
 
+from script_utils import logger
+
 
 # ===========================================================================
 # 要改行為，改這一段
@@ -40,6 +42,19 @@ TABLE_RE = re.compile(
     r"Variadic\s+Tab(?:le|vle)\s*\(\s*Format\s*(?P<format>\d+)\s*\)"
     r"\s*-\s*(?P<title>.+?)\s*$",
     re.IGNORECASE)
+
+# 要掃 log 的哪幾段。預設只有 main —— 表格是執行當下印的。
+#
+# 找不到表格時，腳本會把**整份 log**掃一遍告訴你關鍵字出現在哪一段，照著
+# 把那一段加進來就好（例如 ("main", "post")）。
+SEARCH_SECTIONS = ("main",)
+
+# 找不到表格時，用這個寬鬆的字去整份 log 裡找線索：有這個字卻沒被認出來，
+# 就是格式對不上，報告裡會把那幾行原樣列出來。
+LOOSE_KEYWORD = "variadic"
+
+# 診斷訊息裡最多列幾行原文。
+DIAGNOSTIC_LINES = 10
 
 # 要處理哪幾張表。空字串 = 全部；多張用逗號隔開（大小寫不計、前後空白不計）。
 #
@@ -112,6 +127,9 @@ STRIP_TIMESTAMP = False
 # 拿掉時間戳時，從哪裡算起：第一個 `]` 之後。
 TIMESTAMP_RE = re.compile(r"^\s*\[[^\]]*\]\s?")
 
+# 沒有 timestamp 的行（只有 `[ MSG ] …`）要去掉的前綴：開頭連續的中括號。
+BARE_PREFIX_RE = re.compile(r"^\s*(?:\[[^\]]*\]\s*)+")
+
 
 # ===========================================================================
 
@@ -122,13 +140,26 @@ def run(inputs):
     # 畫面上之後會傳進來的那個值優先；現在還沒有，所以多半是 TITLE_FILTER。
     wanted = _wanted_titles(inputs.get("argument") or TITLE_FILTER)
 
-    lines = _main_lines(log_path)
-    if lines is None:
-        return "這份 log 沒有 main 區段，裡面不會有 Variadic Table。"
+    sections = _sections(log_path)
+
+    lines = []
+    for name in SEARCH_SECTIONS:
+        part = _section_lines(sections, name)
+        logger.debug("%s 區段 %d 行", name, len(part))
+        lines += part
+
+    if not lines:
+        return _diagnose(sections,
+                         "要掃的區段（%s）一行都沒有。"
+                         % "、".join(SEARCH_SECTIONS))
 
     tables = _find_tables(lines)
+    logger.debug("找到 %d 張 Variadic Table", len(tables))
+
     if not tables:
-        return "main 區段裡找不到 Variadic Table。"
+        return _diagnose(sections,
+                         "在 %s 區段裡找不到 Variadic Table。"
+                         % "、".join(SEARCH_SECTIONS))
 
     out = []
     used = {}
@@ -136,6 +167,9 @@ def run(inputs):
 
     for table in tables:
         label = "Format %d「%s」" % (table["format"], table["title"])
+        logger.debug("%s：%d 行，closed=%s，跳過 %d 行",
+                     label, len(table["lines"]), table["closed"],
+                     table["skipped"])
 
         if wanted and table["title"].strip().lower() not in wanted:
             out.append("%s：跳過（不在指定的標題裡）" % label)
@@ -174,32 +208,99 @@ def run(inputs):
     return "\n".join(out)
 
 
+# --- 找不到的時候 -----------------------------------------------------------
+
+def _diagnose(sections, headline):
+    """沒找到表格時，把「我看到了什麼」講清楚。
+
+    只說「找不到」對使用者沒有幫助 —— 他看得到 log 裡有那張表，需要知道的
+    是「工具是在哪一段找、那一段有幾行、關鍵字到底出現在哪裡」。
+    """
+    out = [headline, ""]
+
+    out.append("各區段的行數：")
+    for name in ("front_info", "pre", "main", "post", "back_info"):
+        section = sections.get(name) or {}
+        mark = " <- 有掃" if name in SEARCH_SECTIONS else ""
+        out.append("  %-11s %s%s"
+                   % (name,
+                      "%d 行" % len(_section_lines(sections, name))
+                      if section.get("present") else "（沒有這一段）",
+                      mark))
+
+    # 整份 log 找線索：關鍵字在哪一段、那幾行長什麼樣。
+    hits = []
+    for name in ("front_info", "pre", "main", "post", "back_info"):
+        for raw in _section_lines(sections, name, raw_only=True):
+            if LOOSE_KEYWORD in raw.lower():
+                hits.append((name, raw))
+
+    out.append("")
+    if not hits:
+        out.append("整份 log 裡連「%s」這個字都沒有出現。" % LOOSE_KEYWORD)
+        out.append("關鍵字比對的規則是：%s" % TABLE_RE.pattern)
+        return "\n".join(out)
+
+    out.append("整份 log 有 %d 行含有「%s」：" % (len(hits), LOOSE_KEYWORD))
+    for name, raw in hits[:DIAGNOSTIC_LINES]:
+        matched = "對得上" if TABLE_RE.search(_message_of(raw)) else "對不上"
+        out.append("  [%s] %s" % (name, raw.strip()[:160]))
+        out.append("      去掉前綴後：%s" % _message_of(raw)[:160])
+        out.append("      標題行的格式：%s" % matched)
+    if len(hits) > DIAGNOSTIC_LINES:
+        out.append("  …還有 %d 行" % (len(hits) - DIAGNOSTIC_LINES))
+
+    out.append("")
+    out.append("怎麼處理：")
+    out.append("  * 關鍵字出現在別的區段 -> 把那一段加進腳本最上面的 "
+               "SEARCH_SECTIONS")
+    out.append("  * 格式「對不上」-> 把上面那一行原文給我，或自己改 TABLE_RE")
+    out.append("  * 比對用的規則是：%s" % TABLE_RE.pattern)
+    return "\n".join(out)
+
+
 # --- 找表格 -----------------------------------------------------------------
 
-def _main_lines(log_path):
-    """main 區段的每一行，回傳 [(原文, 訊息部分), …]。
+def _sections(log_path):
+    """整份 log 的區段，`text` 是每一段的原文行。"""
+    from script_utils import pps_log_utils
+
+    doc = pps_log_utils.parse_file(log_path, include_lines=True)
+    logger.debug("解析 %s：%d 行", os.path.basename(log_path),
+                 doc["source"]["line_count"])
+    return doc["sections"]
+
+
+def _section_lines(sections, name, raw_only=False):
+    """一段的行。預設回 [(原文, 訊息), …]；raw_only 時只回原文。
 
     兩個都要：**比對規則看訊息部分**（前綴長度會變，`[ WRN ]` 和 `[ MSG ]`
     不一樣長），**畫圖用原文**（目標是和 log 一字不差）。
     """
-    from script_utils import pps_log_utils
-
-    section = pps_log_utils.parse_file(log_path, include_lines=True) \
-              ["sections"].get("main") or {}
+    section = sections.get(name) or {}
     if not section.get("present"):
-        return None
+        return []
 
-    return [(line, _message_of(line)) for line in (section.get("text") or [])]
+    raws = section.get("text") or []
+    return list(raws) if raw_only else [(raw, _message_of(raw)) for raw in raws]
 
 
 def _message_of(line):
     """把 `[時間][ MSG ] 內容` 的前綴去掉，只留內容。
 
-    自己做而不是用 parser 的私有函式：那一支是給解析規則用的，不保證對外。
-    規則一樣 —— 最後一個 `]` 之後就是訊息。
+    走 parser 的 parse_entry()，不是自己找最後一個 `]` —— 訊息裡本來就可能
+    有中括號（`| 1 | [OK] |`），找最後一個的話會把內容也切掉，而切掉之後
+    那一行就永遠對不上規則，症狀是「log 裡明明有，工具卻說找不到」。
+
+    沒有 timestamp 的行（有些工具只印 `[ MSG ] …`）parse_entry 認不得，
+    退而把開頭那幾組中括號去掉。
     """
-    end = line.rfind("]")
-    return (line[end + 1:] if end >= 0 else line).strip()
+    from script_utils import pps_log_utils
+
+    entry = pps_log_utils.parse_entry(line)
+    if entry:
+        return entry["message"].strip()
+    return BARE_PREFIX_RE.sub("", line).strip()
 
 
 def _find_tables(lines):

@@ -97,3 +97,28 @@ Consolas 沒有這種對應關係（它是微軟的字型，Linux 上沒有等�
 
 畫圖需要 Pillow（`pip install pillow`）。沒裝不會在匯入時爆掉，而是按下去
 之後回一則說得清楚的錯誤。
+
+#### 說「找不到」的時候
+
+找不到表格時，腳本不只回一句「找不到」，而是把**它看到了什麼**講出來：各
+區段各幾行、整份 log 哪幾行含有 `variadic`、那幾行去掉前綴之後長什麼樣、
+標題行的格式對不對得上，最後附上比對用的規則。
+
+```
+在 main 區段裡找不到 Variadic Table。
+
+各區段的行數：
+  front_info  14 行
+  pre          5 行
+  main         6 行 <- 有掃
+  post        16 行
+  ...
+
+整份 log 有 1 行含有「variadic」：
+  [post] [2026/11/19 …] [ MSG ] Variadic Table (Format 1) - In Post
+      去掉前綴後：Variadic Table (Format 1) - In Post
+      標題行的格式：對得上
+```
+
+這張報告直接指出下一步：關鍵字在別的區段就把那一段加進 `SEARCH_SECTIONS`
+（預設只掃 `main`）；格式「對不上」就看那一行原文去改 `TABLE_RE`。
