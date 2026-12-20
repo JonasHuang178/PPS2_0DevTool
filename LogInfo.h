@@ -134,10 +134,14 @@ private:
     // 要不要附檔），改腳本就好，Qt 這一側不必重編。
     void createJiraFromLog(const QString &logPath);
     void updateJiraWithLog(const QString &logPath);
-    void runLogScript(const QString &logPath, const QString &scriptDir);
+    void runLogScript(const QString &logPath, const QString &scriptPath);
 
-    // scripts/log_info/log_script/ 底下的那幾個資料夾（名稱 → 完整路徑）。
+    // scripts/log_info/log_script/ 底下的那幾支 .py（顯示名稱 → 完整路徑）。
+    // 顯示名稱含子資料夾，例如 `VUC_Validation/parsing_ICV.py`。
     static QList<QPair<QString, QString> > logScripts();
+    static void collectLogScripts(const QString &dir, const QString &prefix,
+                                  int depth,
+                                  QList<QPair<QString, QString> > *found);
 
     // 設定檔有沒有 Jira 可用。沒有的話，選單上與 Jira 有關的那幾項停用並在
     // tooltip 說明原因 —— 可按卻一定失敗，是把問題推到最後一步才爆。

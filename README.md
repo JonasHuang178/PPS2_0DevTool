@@ -97,6 +97,7 @@ PPS2_0DevTool/
 ├── PythonRunner.{h,cpp}      腳本執行管線
 ├── ProcessingDialog.{h,cpp}  處理中對話框
 ├── ReportDialog.{h,cpp}      Export Jira / Confluence Report 對話框（兩者共用）
+├── LogScriptDialog.{h,cpp}   Execute Log Script 的腳本清單對話框
 ├── debug.{h,cpp}             QTDebug/QTWarn/QTError + 300 行 ring buffer
 ├── common.{h,cpp}            formatElapsedTime()
 ├── result_code.h             Qt 端錯誤碼

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Log Script：Get Variadic Table。
+"""Log Script：parsing_VariadicTable。
 
 把 log 的 main 區段裡的 Variadic Table 抓出來，每一張畫成一張 PNG。
 
@@ -15,8 +15,9 @@
     [  MSG  ] |  2 | terry |  20 |
     [  MSG  ] --------------------                        <- 下框線
 
-檔名 `VariadicTable_<標題>.png`，和那份 log 放在同一個資料夾；標題裡的空白
-換成底線。同一個標題出現好幾次時，第二張之後加序號。
+圖放在 log 旁邊的 `log-script_<腳本檔名>/<pattern 名稱>/`，檔名
+`VariadicTable_<標題>.png`；標題裡的空白換成底線，同一個標題出現好幾次時，
+第二張之後加序號。
 
 **切到哪裡為止**：從標題那一行往下，只要還是分隔線或 `|` 開頭的列就繼續，
 **最後一條分隔線**就是結尾。不數「第幾條分隔線」—— 哪天表頭變兩列、或空表
@@ -76,7 +77,7 @@ NOISE_TOLERANCE = 0
 
 # 輸出位置：log 所在資料夾底下的這幾層。
 #
-#     <log 的資料夾>/log-script_<腳本名稱>/<pattern 名稱>/VariadicTable_<標題>.png
+#     <log 的資料夾>/log-script_<腳本檔名>/<pattern 名稱>/VariadicTable_<標題>.png
 #
 # 分這兩層是為了「同一個資料夾裡有好幾份 log」的情況：不分的話，兩支腳本、
 # 兩隻 pattern 的產出會混在一起，而檔名裡看不出是誰產的。

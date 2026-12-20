@@ -92,3 +92,4 @@
 | `v3.34.3` | 2026-12-20 | Get Variadic Table 找不到表格時改成輸出診斷（各區段行數、整份 log 哪幾行含關鍵字、對不對得上、比對規則），並多了 `SEARCH_SECTIONS`；去前綴改用 parser 的 `parse_entry()`（原本找最後一個 `]`，訊息裡有中括號就會切壞）|
 | `v3.34.4` | 2026-12-20 | Get Variadic Table 的預設字型換成 Consolas ↔ DejaVu Sans Mono（原本是 Courier New ↔ Liberation Mono，字形太細）；清單裡列出其他組合與取捨 |
 | `v3.35.0` | 2026-12-20 | Log Script 的 `inputs` 多 `script_name` / `script_dir`；Get Variadic Table 的圖改放 `<log 的資料夾>/log-script_<腳本名稱>/<pattern 名稱>/` |
+| `v3.36.0` | 2026-12-20 | Log Script 改成**一支 `.py` 一個腳本**（原本是一個資料夾一支 `log_script.py`），可再分一層子資料夾；右鍵的 `Execute Log Script` 改成開一個對話框（左邊清單、右邊顯示那一支的 docstring、底下 Execute）。`Get Variadic Table` 更名 `parsing_VariadicTable.py`，輸出資料夾跟著變成 `log-script_parsing_VariadicTable/<pattern>/` |

@@ -5,11 +5,13 @@
     python log_info_run_log_script.py --dump-config > run.json
     python log_info_run_log_script.py --request run.json
 
-清單上任一份 log 按右鍵 → Execute Log Script → 選一個腳本。腳本回傳的字串
-直接顯示在結果視窗裡。
+清單上任一份 log 按右鍵 → Execute Log Script → 跳出腳本清單 → 選一個。
+腳本回傳的字串直接顯示在結果視窗裡。
 
-機制與報告樣式同一套（見 `report_common`）：一個資料夾就是一個腳本，資料夾
-名稱就是選單上顯示的名稱，沒有另一份註冊表要維護。
+**一支 .py 就是一個腳本**，放在 `scripts/log_info/log_script/` 底下（可以再
+分一層子資料夾分類）。檔名就是清單上顯示的名稱，沒有另一份註冊表要維護 ——
+多一份註冊表就多一個「檔案加了但沒出現」的失敗方式，而那種失敗沒有任何
+錯誤訊息。
 """
 
 import os
@@ -45,8 +47,8 @@ def main():
             script_io.cfg("Gitlab_Server_URL", help="GitLab 伺服器位址"),
         ],
         params=[
-            script_io.arg("script_dir", required=True,
-                          help="Log Script 的資料夾完整路徑"),
+            script_io.arg("script_path", required=True,
+                          help="要執行的那一支 .py 的完整路徑"),
             script_io.arg("log_path", required=True,
                           help="要處理的那一份 log 的完整路徑"),
         ],
@@ -54,11 +56,11 @@ def main():
 
     logger.info("%s %s", log_info.FEATURE_NAME, log_info.FEATURE_VERSION)
 
-    script_dir = req["params"]["script_dir"]
-    log_path   = req["params"]["log_path"]
+    script_path = req["params"]["script_path"]
+    log_path    = req["params"]["log_path"]
 
-    if not os.path.isdir(script_dir):
-        script_io.reply_fail("找不到 Log Script 的資料夾：%s" % script_dir,
+    if not os.path.isfile(script_path):
+        script_io.reply_fail("找不到 Log Script：%s" % script_path,
                              code="LOG_SCRIPT_NOT_FOUND")
         return
     if not os.path.isfile(log_path):
@@ -76,7 +78,8 @@ def main():
 
     jira, gitlab = report_common.services_from_config(req["config"])
 
-    name = os.path.basename(os.path.normpath(script_dir))
+    # 腳本的名字就是檔名去掉 .py —— 清單上顯示的、產出資料夾用的都是它。
+    name = os.path.splitext(os.path.basename(script_path))[0]
 
     inputs = {
         "log":         entry,
@@ -87,14 +90,14 @@ def main():
         # 腳本自己的身分。要產檔案的腳本多半要用它組路徑，而從 __file__
         # 回推資料夾名稱是每一支都要寫一次的同一段。
         "script_name": name,
-        "script_dir":  script_dir,
+        "script_path": script_path,
     }
 
     script_io.progress("執行 Log Script…")
 
     try:
         output = report_common.run_function(report_common.LOG_SCRIPT,
-                                            script_dir, inputs)
+                                            script_path, inputs)
     except report_common.FunctionError as exc:
         # 使用者自己的腳本出的錯。訊息裡已經指名是哪一個腳本。
         script_io.reply_fail(str(exc), code="LOG_SCRIPT_FAILED")

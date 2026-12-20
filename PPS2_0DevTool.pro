@@ -17,6 +17,7 @@ SOURCES += \
     common.cpp \
     PythonRunner.cpp \
     ProcessingDialog.cpp \
+    LogScriptDialog.cpp \
     ReportDialog.cpp \
     LogInfo.cpp \
     SingleBuilding.cpp \
@@ -31,6 +32,7 @@ HEADERS += \
     version.h \
     PythonRunner.h \
     ProcessingDialog.h \
+    LogScriptDialog.h \
     ReportDialog.h \
     LogInfo.h \
     SingleBuilding.h \

@@ -98,7 +98,11 @@ CONFLUENCE = FunctionKind("Confluence Report Function",
 
 # 第三種：log 清單右鍵的 Execute Log Script。它不是報告 —— 拿到的是**一份**
 # log，回傳的字串直接顯示在結果視窗裡。
-LOG_SCRIPT = FunctionKind("Log Script", "log_script.py", entry_point="run")
+#
+# 它和前兩種的差別：報告樣式是「一個資料夾一個樣式，裡面的入口檔名固定」，
+# Log Script 則是**一支 .py 就是一個腳本**（script_name 留空表示這件事）。
+# 使用者丟一個檔案進去就多一個腳本，不必為它開一個資料夾。
+LOG_SCRIPT = FunctionKind("Log Script", "", entry_point="run")
 
 # 舊名字，留著不要讓既有的呼叫端壞掉。
 FUNCTION_SCRIPT_NAME = JIRA.script_name
@@ -232,36 +236,43 @@ def services_from_config(config):
 # export_jira_report.py
 # ---------------------------------------------------------------------------
 
-def run_function(kind, function_dir, inputs):
-    """載入 `function_dir/<kind 的入口檔>` 並呼叫 `build_report(inputs)`。
+def run_function(kind, target, inputs):
+    """載入使用者寫的那一支，呼叫它的入口函式，回傳它產出的字串。
+
+    `target` 是**資料夾**（報告樣式：裡面的入口檔名由 kind 決定）或**檔案**
+    （Log Script：一支 .py 就是一個腳本）。
 
     每次都重新載入，不留快取：使用者在工具開著的時候改那一支是常態，而快取
     會讓他以為自己的修改沒有效果。
     """
-    name   = os.path.basename(os.path.normpath(function_dir))
-    script = os.path.join(function_dir, kind.script_name)
+    if kind.script_name:
+        name   = os.path.basename(os.path.normpath(target))
+        script = os.path.join(target, kind.script_name)
+        missing = "%s「%s」缺少 %s" % (kind.label, name, kind.script_name)
+    else:
+        name   = os.path.splitext(os.path.basename(target))[0]
+        script = target
+        missing = "%s「%s」不存在：%s" % (kind.label, name, target)
 
     if not os.path.isfile(script):
-        raise FunctionError("%s「%s」缺少 %s"
-                            % (kind.label, name, kind.script_name))
+        raise FunctionError(missing)
 
     # 模組名稱帶上種類與資料夾名稱，否則兩個同名的入口檔會在 sys.modules 裡
     # 撞名，第二次載入的其實是第一次那一份。
     module_name = "report_function_%s_%s" % (
-        re.sub(r"\W", "_", kind.script_name), re.sub(r"\W", "_", name))
+        re.sub(r"\W", "_", kind.label), re.sub(r"\W", "_", name))
 
     try:
         spec   = importlib.util.spec_from_file_location(module_name, script)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
     except Exception as exc:
-        raise FunctionError("%s「%s」的 %s 匯入失敗：%s"
-                            % (kind.label, name, kind.script_name, exc))
+        raise FunctionError("%s「%s」匯入失敗：%s" % (kind.label, name, exc))
 
     entry = getattr(module, kind.entry_point, None)
     if not callable(entry):
-        raise FunctionError("%s「%s」的 %s 沒有 %s()"
-                            % (kind.label, name, kind.script_name, kind.entry_point))
+        raise FunctionError("%s「%s」沒有 %s()"
+                            % (kind.label, name, kind.entry_point))
 
     logger.info("執行 %s「%s」", kind.label, name)
 

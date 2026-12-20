@@ -1,5 +1,6 @@
 #include "LogInfo.h"
 
+#include "LogScriptDialog.h"
 #include "ReportDialog.h"
 #include "debug.h"
 #include "pps2_0devtool.h"
@@ -34,8 +35,11 @@ const char *kCommentJiraScript = "scripts/log_info/log_info_comment_jira.py";
 const char *kRunLogScript = "scripts/log_info/log_info_run_log_script.py";
 const char *kLogScriptRoot = "scripts/log_info/log_script";
 
-// 一個 Log Script 資料夾必須有的那一支。
-const char *kLogScriptEntry = "log_script.py";
+// Log Script 的副檔名。一支 .py 就是一個腳本。
+const char *kLogScriptSuffix = ".py";
+
+// 子資料夾只往下找一層：分類用的一層夠了，再深下去清單上的路徑會長到看不懂。
+const int kLogScriptDepth = 1;
 
 // 入口腳本依功能分組收在 scripts/<功能>/ 之下。
 const char *kListSourceScript = "scripts/log_info/log_info_list_source.py";
@@ -382,24 +386,23 @@ void LogInfo::onSourceContextMenu(const QPoint &pos)
         updateJiraWithLog(logPath);
     });
 
-    // 第三項是子選單：一個資料夾一個腳本，和報告樣式同一種機制。
-    QMenu *const scripts = menu.addMenu(QString("Execute Log Script"));
+    // 第三項開一個對話框讓人挑：選單只放得下名字，而腳本是使用者自己寫的，
+    // 名字說不清楚它會做什麼。對話框右邊會顯示那一支開頭的說明。
+    QAction *const scripts = menu.addAction(QString("Execute Log Script"));
     const QList<QPair<QString, QString> > found = logScripts();
-    if (found.isEmpty()) {
-        QAction *const none = scripts->addAction(QString("（沒有可用的腳本）"));
-        none->setEnabled(false);
-        none->setToolTip(PythonRunner::resolveScriptPath(
-                             QString(kLogScriptRoot)));
-    }
-    for (int i = 0; i < found.size(); ++i) {
-        const QString name = found.at(i).first;
-        const QString dir  = found.at(i).second;
-        QAction *const action = scripts->addAction(name);
-        action->setToolTip(dir);
-        connect(action, &QAction::triggered, this, [this, logPath, dir]() {
-            runLogScript(logPath, dir);
-        });
-    }
+    scripts->setEnabled(!found.isEmpty());
+    if (found.isEmpty())
+        scripts->setToolTip(QString("%1 底下沒有任何 .py")
+                            .arg(PythonRunner::resolveScriptPath(
+                                     QString(kLogScriptRoot))));
+    connect(scripts, &QAction::triggered, this, [this, logPath, found]() {
+        LogScriptDialog dialog(found, QFileInfo(logPath).fileName(), m_shell);
+        if (dialog.exec() != QDialog::Accepted)
+            return;
+        const QString path = dialog.selectedPath();
+        if (!path.isEmpty())
+            runLogScript(logPath, path);
+    });
 
     // 停用的項目預設不會顯示 tooltip，而那幾個 tooltip 正是「為什麼不能按」
     // 的唯一說明。
@@ -422,26 +425,47 @@ QList<QPair<QString, QString> > LogInfo::logScripts()
 {
     QList<QPair<QString, QString> > found;
 
-    QDir dir(PythonRunner::resolveScriptPath(QString(kLogScriptRoot)));
-    if (!dir.exists())
-        return found;
+    const QString root = PythonRunner::resolveScriptPath(QString(kLogScriptRoot));
+    collectLogScripts(root, QString(), 0, &found);
 
-    // 名稱排序，與清單一致。目錄列舉的順序是檔案系統給的，在不同機器上不一樣。
-    const QStringList names =
-            dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
-
-    for (int i = 0; i < names.size(); ++i) {
-        const QString name = names.at(i);
-        if (name.startsWith(QChar('_')))
-            continue;       // 底線開頭的是範本，不是給人選的
-
-        const QString path = dir.absoluteFilePath(name);
-        if (!QFileInfo(QDir(path).filePath(QString(kLogScriptEntry))).isFile())
-            continue;       // 缺入口檔的不列出來 —— 選單上沒有停用的空間
-
-        found.append(qMakePair(name, path));
-    }
+    // 名稱排序，與清單一致。目錄列舉的順序是檔案系統給的，在不同機器上不
+    // 一樣，而使用者記得的是「我的那一支在第幾個」。
+    std::sort(found.begin(), found.end());
     return found;
+}
+
+void LogInfo::collectLogScripts(const QString &dir, const QString &prefix,
+                                int depth,
+                                QList<QPair<QString, QString> > *found)
+{
+    QDir folder(dir);
+    if (!folder.exists())
+        return;
+
+    const QStringList files =
+            folder.entryList(QStringList() << QString("*%1")
+                             .arg(QString(kLogScriptSuffix)),
+                             QDir::Files, QDir::Name);
+    for (int i = 0; i < files.size(); ++i) {
+        const QString name = files.at(i);
+        if (name.startsWith(QChar('_')))
+            continue;       // _ 開頭的是範本與 __pycache__ 那類，不是給人選的
+
+        found->append(qMakePair(prefix + name, folder.absoluteFilePath(name)));
+    }
+
+    if (depth >= kLogScriptDepth)
+        return;
+
+    const QStringList subs =
+            folder.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+    for (int i = 0; i < subs.size(); ++i) {
+        const QString sub = subs.at(i);
+        if (sub.startsWith(QChar('_')) || sub.startsWith(QChar('.')))
+            continue;
+        collectLogScripts(folder.absoluteFilePath(sub),
+                          prefix + sub + QString("/"), depth + 1, found);
+    }
 }
 
 void LogInfo::createJiraFromLog(const QString &logPath)
@@ -528,16 +552,16 @@ void LogInfo::updateJiraWithLog(const QString &logPath)
     });
 }
 
-void LogInfo::runLogScript(const QString &logPath, const QString &scriptDir)
+void LogInfo::runLogScript(const QString &logPath, const QString &scriptPath)
 {
     QJsonObject params;
-    params.insert(QString("script_dir"), QDir::toNativeSeparators(scriptDir));
+    params.insert(QString("script_path"), QDir::toNativeSeparators(scriptPath));
     params.insert(QString("log_path"), logPath);
 
     QElapsedTimer *const timer = new QElapsedTimer;
     timer->start();
 
-    const QString name = QFileInfo(scriptDir).fileName();
+    const QString name = QFileInfo(scriptPath).completeBaseName();
 
     m_shell->runFunctionScript(
                 functionName(), QString(kRunLogScript),
