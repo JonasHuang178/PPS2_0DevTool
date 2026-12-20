@@ -41,6 +41,13 @@ const char *kLogScriptSuffix = ".py";
 // 子資料夾只往下找一層：分類用的一層夠了，再深下去清單上的路徑會長到看不懂。
 const int kLogScriptDepth = 1;
 
+// Log Script 跑完，輸出超過這麼多行就改用結果視窗。
+//
+// 腳本的產出是檔案，畫面上只要說「做完了、在哪裡」，一個訊息框就夠。但
+// 腳本也可能回一大段（找不到表格時的診斷報告就是），而訊息框不能捲動、
+// 不能選取 —— 那種長度得用結果視窗。
+const int kMessageBoxLines = 12;
+
 // 入口腳本依功能分組收在 scripts/<功能>/ 之下。
 const char *kListSourceScript = "scripts/log_info/log_info_list_source.py";
 const char *kParseScript      = "scripts/log_info/log_info_parse.py";
@@ -578,11 +585,22 @@ void LogInfo::runLogScript(const QString &logPath, const QString &scriptPath)
             return;
         }
 
-        // 輸出走共用的結果視窗，和報告同一個 —— 兩邊都是「一段要讀、可能要
-        // 複製的文字」，各開一種視窗只是讓使用者多認一個。
-        m_shell->showResultDialog(name,
-                                  result.data.value(QString("output")).toString(),
-                                  elapsedMs);
+        const QString output =
+                result.data.value(QString("output")).toString().trimmed();
+
+        // 長的那種（多半是找不到表格時的診斷）還是走結果視窗 —— 訊息框
+        // 不能捲動也不能選取，塞不下。
+        if (output.count(QChar('\n')) + 1 > kMessageBoxLines) {
+            m_shell->showResultDialog(name, output, elapsedMs);
+            return;
+        }
+
+        m_shell->showUI_InfoMessageBox(
+                    QString("「%1」執行完成（%2 秒）%3")
+                    .arg(name,
+                         QString::number(elapsedMs / 1000.0, 'f', 1),
+                         output.isEmpty()
+                         ? QString() : QString("\n\n%1").arg(output)));
     });
 }
 
