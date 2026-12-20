@@ -1,0 +1,527 @@
+#!/usr/bin/env python3
+"""Log Script：parsing_VariadicTable_Hightlight。
+
+（從 parsing_VariadicTable.py 複製過來的，目前內容一模一樣。）
+
+把 log 的 main 區段裡的 Variadic Table 抓出來，每一張畫成一張 PNG。
+
+畫出來的是**那幾行 log 的原樣**（連 `[ MSG ]` 前綴一起），像把那一段畫面
+截下來 —— 不重排、不上色、不重畫表格框線。所以圖上看到的和 log 裡的一字
+不差，拿去對照的時候不會有「這是工具畫的還是 log 裡本來就有的」這種疑問。
+
+    [  MSG  ] Variadic Table (Format 1) - Retry Summary   <- 標題行
+    [  MSG  ] --------------------                        <- 上框線
+    [  MSG  ] | No | name | sum |                         <- 表頭
+    [  MSG  ] --------------------                        <- 中框線
+    [  MSG  ] |  1 | John  |  10 |                        <- 資料列
+    [  MSG  ] |  2 | terry |  20 |
+    [  MSG  ] --------------------                        <- 下框線
+
+圖放在 log 旁邊的 `log-script_<腳本檔名>/<pattern 名稱>/`，檔名
+`VariadicTable_<標題>.png`；標題裡的空白換成底線，同一個標題出現好幾次時，
+第二張之後加序號。
+
+**切到哪裡為止**：從標題那一行往下，只要還是分隔線或 `|` 開頭的列就繼續，
+**最後一條分隔線**就是結尾。不數「第幾條分隔線」—— 哪天表頭變兩列、或空表
+少一條線，數數量的版本就會從那裡斷掉，而斷掉的結果看起來是一張正常的小表。
+
+要畫圖需要 Pillow（`pip install pillow`）。沒裝不會在匯入時爆掉，而是在真的
+要畫的時候回一則說得清楚的錯誤。
+"""
+
+import os
+import re
+import sys
+
+from script_utils import logger
+
+
+# ===========================================================================
+# 要改行為，改這一段
+# ===========================================================================
+
+# 標題行。`Table` 與（舊 log 裡的）`Tabvle` 都認，大小寫不計。
+TABLE_RE = re.compile(
+    r"Variadic\s+Tab(?:le|vle)\s*\(\s*Format\s*(?P<format>\d+)\s*\)"
+    r"\s*-\s*(?P<title>.+?)\s*$",
+    re.IGNORECASE)
+
+# 要掃 log 的哪幾段。預設只有 main —— 表格是執行當下印的。
+#
+# 找不到表格時，腳本會把**整份 log**掃一遍告訴你關鍵字出現在哪一段，照著
+# 把那一段加進來就好（例如 ("main", "post")）。
+SEARCH_SECTIONS = ("main",)
+
+# 找不到表格時，用這個寬鬆的字去整份 log 裡找線索：有這個字卻沒被認出來，
+# 就是格式對不上，報告裡會把那幾行原樣列出來。
+LOOSE_KEYWORD = "variadic"
+
+# 診斷訊息裡最多列幾行原文。
+DIAGNOSTIC_LINES = 10
+
+# 要處理哪幾張表。空字串 = 全部；多張用逗號隔開（大小寫不計、前後空白不計）。
+#
+# 畫面上之後會有地方可以輸入，到時候那個值會蓋過這一行 —— 所以這裡填的是
+# 「沒有人特別指定時要做什麼」。
+TITLE_FILTER = ""
+
+# 分隔線：訊息整段只有 `-`（三個以上）。長度隨內容變，所以不比對長度。
+SEPARATOR_RE = re.compile(r"^-{3,}$")
+
+# 資料列：以 `|` 開頭。結尾的 `|` 可有可無 —— 有些工具最後一欄後面不補。
+ROW_PREFIX = "|"
+
+# 表格中間容許夾幾行不相干的訊息（多執行緒的 log 會插隊）。
+#
+# 預設 0：格式本來就以分隔線結尾，所以「遇到不相干的行就收尾」剛好停在對的
+# 地方。真的會插隊就調成 2、3；不管調多少，跳過了幾行都會寫在結果裡。
+NOISE_TOLERANCE = 0
+
+# 輸出位置：log 所在資料夾底下的這幾層。
+#
+#     <log 的資料夾>/log-script_<腳本檔名>/<pattern 名稱>/VariadicTable_<標題>.png
+#
+# 分這兩層是為了「同一個資料夾裡有好幾份 log」的情況：不分的話，兩支腳本、
+# 兩隻 pattern 的產出會混在一起，而檔名裡看不出是誰產的。
+OUTPUT_DIR  = "log-script_{script}/{pattern}"
+OUTPUT_NAME = "VariadicTable_{title}.png"
+
+# pattern 名稱讀不出來時（log 解析不完整）用這個，不留空資料夾名。
+UNKNOWN_PATTERN = "unknown-pattern"
+
+# 路徑裡的空白換成這個；檔名不能用的字元換成 SAFE_REPLACEMENT。
+SPACE_REPLACEMENT = "_"
+SAFE_REPLACEMENT  = "-"
+
+# 哪一種 format 用哪一支解析。沒登記到的 format **跳過**並在結果裡說明 ——
+# 拿 Format 1 的規則去硬解，解出來的是一張看起來正常、實際上錯的表。
+#
+# 要支援新的格式：寫一支 parse_xxx(lines)，在這裡多一行。
+def FORMATS():
+    return {1: parse_pipe_table}
+
+
+# --- 畫圖 -------------------------------------------------------------------
+
+# 字型。依序找，找到哪個用哪個；全部找不到就用 Pillow 內建的點陣字（很小，
+# 但不會失敗）。要換字型就改這張清單的順序，或在最前面插一行完整路徑。
+#
+# 現在這一組是 **Consolas（Windows）↔ DejaVu Sans Mono（Linux）**：兩邊各自
+# 的「預設好看字型」，字形風格接近，字寬略有差異（圖的寬度會差幾個百分點）。
+#
+# 其他常見的選擇：
+#
+#   Courier New ↔ Liberation Mono   兩邊**等寬相容**，圖的尺寸完全一樣，
+#                                   但字形偏細、打字機風格
+#   JetBrains Mono / Cascadia Mono  兩邊都要自己裝；裝了之後兩邊一模一樣
+#
+# 要哪一種就把那一對搬到最前面。都找不到時會往下退，所以順序就是偏好順序。
+FONT_CANDIDATES = (
+    r"C:\Windows\Fonts\consola.ttf",                           # Consolas
+    "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",      # DejaVu
+    "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
+    "/usr/share/fonts/dejavu/DejaVuSansMono.ttf",
+    r"C:\Windows\Fonts\cour.ttf",                              # 以下是退路
+    "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
+    "/usr/share/fonts/liberation/LiberationMono-Regular.ttf",
+)
+
+# 字級。想要圖大一點就調大，版面會跟著算。
+FONT_SIZE = 16
+
+# 四周留白，以及行與行之間多出來的高度。
+MARGIN      = 12
+LINE_SPACING = 4
+
+BACKGROUND = (255, 255, 255)
+TEXT_COLOR = (0, 0, 0)
+
+# 標題那一行（`Variadic Table (Format 1) - …`）要不要也畫進去。
+# 它本來就是那一段的一部分，所以預設要。
+INCLUDE_TITLE_LINE = True
+
+# 要不要把每一行開頭的時間戳拿掉，只留 `[ MSG ] …` 之後的部分。
+# 預設不拿 —— 目標是「和 log 一字不差」。
+STRIP_TIMESTAMP = False
+
+# 拿掉時間戳時，從哪裡算起：第一個 `]` 之後。
+TIMESTAMP_RE = re.compile(r"^\s*\[[^\]]*\]\s?")
+
+# 沒有 timestamp 的行（只有 `[ MSG ] …`）要去掉的前綴：開頭連續的中括號。
+BARE_PREFIX_RE = re.compile(r"^\s*(?:\[[^\]]*\]\s*)+")
+
+
+# ===========================================================================
+
+
+def run(inputs):
+    log_path = inputs["log_path"]
+
+    # 畫面上之後會傳進來的那個值優先；現在還沒有，所以多半是 TITLE_FILTER。
+    wanted = _wanted_titles(inputs.get("argument") or TITLE_FILTER)
+
+    sections = _sections(log_path)
+
+    lines = []
+    for name in SEARCH_SECTIONS:
+        part = _section_lines(sections, name)
+        logger.debug("%s 區段 %d 行", name, len(part))
+        lines += part
+
+    if not lines:
+        return _diagnose(sections,
+                         "要掃的區段（%s）一行都沒有。"
+                         % "、".join(SEARCH_SECTIONS))
+
+    tables = _find_tables(lines)
+    logger.debug("找到 %d 張 Variadic Table", len(tables))
+
+    if not tables:
+        return _diagnose(sections,
+                         "在 %s 區段裡找不到 Variadic Table。"
+                         % "、".join(SEARCH_SECTIONS))
+
+    folder = _output_dir(inputs)
+    logger.debug("輸出到 %s", folder)
+
+    out = []
+    used = {}
+    made = 0
+
+    for table in tables:
+        label = "Format %d「%s」" % (table["format"], table["title"])
+        logger.debug("%s：%d 行，closed=%s，跳過 %d 行",
+                     label, len(table["lines"]), table["closed"],
+                     table["skipped"])
+
+        if wanted and table["title"].strip().lower() not in wanted:
+            out.append("%s：跳過（不在指定的標題裡）" % label)
+            continue
+
+        parse = FORMATS().get(table["format"])
+        if parse is None:
+            out.append("%s：跳過，沒有這個 format 的解析規則" % label)
+            continue
+
+        rows, header = parse(table)
+        if not rows and not header:
+            out.append("%s：跳過，表格裡沒有任何一列" % label)
+            continue
+
+        picture = _picture_lines(table)
+        path = _output_path(folder, table["title"], used)
+        try:
+            _draw(path, picture)
+        except RuntimeError as exc:
+            return str(exc)     # 缺 Pillow 之類，整支停下來比畫一半有用
+
+        made += 1
+        note = []
+        if table["skipped"]:
+            note.append("跳過 %d 行雜訊" % table["skipped"])
+        if not table["closed"]:
+            note.append("沒有收尾的分隔線，表格可能不完整")
+
+        out.append("%s：%d 列 -> %s%s"
+                   % (label, len(rows), os.path.basename(path),
+                      ("（%s）" % "、".join(note)) if note else ""))
+
+    out.append("")
+    out.append("共 %d 張，輸出在：%s" % (made, folder))
+    return "\n".join(out)
+
+
+# --- 找不到的時候 -----------------------------------------------------------
+
+def _diagnose(sections, headline):
+    """沒找到表格時，把「我看到了什麼」講清楚。
+
+    只說「找不到」對使用者沒有幫助 —— 他看得到 log 裡有那張表，需要知道的
+    是「工具是在哪一段找、那一段有幾行、關鍵字到底出現在哪裡」。
+    """
+    out = [headline, ""]
+
+    out.append("各區段的行數：")
+    for name in ("front_info", "pre", "main", "post", "back_info"):
+        section = sections.get(name) or {}
+        mark = " <- 有掃" if name in SEARCH_SECTIONS else ""
+        out.append("  %-11s %s%s"
+                   % (name,
+                      "%d 行" % len(_section_lines(sections, name))
+                      if section.get("present") else "（沒有這一段）",
+                      mark))
+
+    # 整份 log 找線索：關鍵字在哪一段、那幾行長什麼樣。
+    hits = []
+    for name in ("front_info", "pre", "main", "post", "back_info"):
+        for raw in _section_lines(sections, name, raw_only=True):
+            if LOOSE_KEYWORD in raw.lower():
+                hits.append((name, raw))
+
+    out.append("")
+    if not hits:
+        out.append("整份 log 裡連「%s」這個字都沒有出現。" % LOOSE_KEYWORD)
+        out.append("關鍵字比對的規則是：%s" % TABLE_RE.pattern)
+        return "\n".join(out)
+
+    out.append("整份 log 有 %d 行含有「%s」：" % (len(hits), LOOSE_KEYWORD))
+    for name, raw in hits[:DIAGNOSTIC_LINES]:
+        matched = "對得上" if TABLE_RE.search(_message_of(raw)) else "對不上"
+        out.append("  [%s] %s" % (name, raw.strip()[:160]))
+        out.append("      去掉前綴後：%s" % _message_of(raw)[:160])
+        out.append("      標題行的格式：%s" % matched)
+    if len(hits) > DIAGNOSTIC_LINES:
+        out.append("  …還有 %d 行" % (len(hits) - DIAGNOSTIC_LINES))
+
+    out.append("")
+    out.append("怎麼處理：")
+    out.append("  * 關鍵字出現在別的區段 -> 把那一段加進腳本最上面的 "
+               "SEARCH_SECTIONS")
+    out.append("  * 格式「對不上」-> 把上面那一行原文給我，或自己改 TABLE_RE")
+    out.append("  * 比對用的規則是：%s" % TABLE_RE.pattern)
+    return "\n".join(out)
+
+
+# --- 找表格 -----------------------------------------------------------------
+
+def _sections(log_path):
+    """整份 log 的區段，`text` 是每一段的原文行。"""
+    from script_utils import pps_log_utils
+
+    doc = pps_log_utils.parse_file(log_path, include_lines=True)
+    logger.debug("解析 %s：%d 行", os.path.basename(log_path),
+                 doc["source"]["line_count"])
+    return doc["sections"]
+
+
+def _section_lines(sections, name, raw_only=False):
+    """一段的行。預設回 [(原文, 訊息), …]；raw_only 時只回原文。
+
+    兩個都要：**比對規則看訊息部分**（前綴長度會變，`[ WRN ]` 和 `[ MSG ]`
+    不一樣長），**畫圖用原文**（目標是和 log 一字不差）。
+    """
+    section = sections.get(name) or {}
+    if not section.get("present"):
+        return []
+
+    raws = section.get("text") or []
+    return list(raws) if raw_only else [(raw, _message_of(raw)) for raw in raws]
+
+
+def _message_of(line):
+    """把 `[時間][ MSG ] 內容` 的前綴去掉，只留內容。
+
+    走 parser 的 parse_entry()，不是自己找最後一個 `]` —— 訊息裡本來就可能
+    有中括號（`| 1 | [OK] |`），找最後一個的話會把內容也切掉，而切掉之後
+    那一行就永遠對不上規則，症狀是「log 裡明明有，工具卻說找不到」。
+
+    沒有 timestamp 的行（有些工具只印 `[ MSG ] …`）parse_entry 認不得，
+    退而把開頭那幾組中括號去掉。
+    """
+    from script_utils import pps_log_utils
+
+    entry = pps_log_utils.parse_entry(line)
+    if entry:
+        return entry["message"].strip()
+    return BARE_PREFIX_RE.sub("", line).strip()
+
+
+def _find_tables(lines):
+    """掃出每一張表，回傳 [{format, title, raw, lines, skipped, closed}, …]。
+
+    `lines` 是 (原文, 訊息) 的清單。`raw` 是要畫進圖裡的原文（含標題那一
+    行），`lines` 是用來解析的訊息部分。
+    """
+    tables = []
+    index = 0
+
+    while index < len(lines):
+        raw, text = lines[index]
+        hit = TABLE_RE.search(text)
+        if not hit:
+            index += 1
+            continue
+
+        table = {
+            "format":  int(hit.group("format")),
+            "title":   hit.group("title").strip(),
+            "raw":     [raw],
+            "lines":   [],
+            "skipped": 0,
+            "closed":  False,
+        }
+
+        index += 1
+        noise = 0
+
+        while index < len(lines):
+            raw, text = lines[index]
+
+            if SEPARATOR_RE.match(text) or text.startswith(ROW_PREFIX):
+                table["raw"].append(raw)
+                table["lines"].append(text)
+                noise = 0
+                index += 1
+                continue
+
+            # 不相干的行。容忍額度用完就收尾 —— 不相干的行不會進去，所以
+            # 收尾時不必再回頭修剪。
+            noise += 1
+            if noise > NOISE_TOLERANCE:
+                break
+            table["skipped"] += 1
+            index += 1
+
+        # 格式以分隔線結尾。最後一行不是分隔線，表示 log 在這張表中間就斷了
+        # —— 內容照樣留著（使用者最想看的那一張，往往剛好是最後、最容易不
+        # 完整的那一張），只是標記起來。
+        table["closed"] = bool(table["lines"]) and \
+            bool(SEPARATOR_RE.match(table["lines"][-1]))
+
+        tables.append(table)
+
+    return tables
+
+
+def _picture_lines(table):
+    """要畫進圖裡的那幾行（log 的原文）。"""
+    lines = list(table["raw"])
+    if not INCLUDE_TITLE_LINE:
+        lines = lines[1:]
+    if STRIP_TIMESTAMP:
+        lines = [TIMESTAMP_RE.sub("", line) for line in lines]
+
+    # 右邊的空白在圖上看不出來，但會把圖撐寬。
+    return [line.rstrip() for line in lines] or [""]
+
+
+# --- Format 1 ---------------------------------------------------------------
+
+def parse_pipe_table(table):
+    """`| a | b |` 的表格，回傳 (資料列, 表頭列)。
+
+    兩個都是**列的清單**（每一列是儲存格的清單）。表頭做成清單而不是單一
+    列：有些表的表頭佔兩行（單位寫在第二行），只收一行的話第二行會掉到資料
+    裡。
+
+    分隔線把內容切成幾組，**第一組是表頭，其餘都是資料** —— 這個格式的表頭
+    一定會印（上框線與中框線中間那一段）。只有表頭、沒有資料列的空表也因此
+    畫得出來，而不是把表頭誤當成唯一的一列資料。
+    """
+    groups = [[]]
+    for text in table["lines"]:
+        if SEPARATOR_RE.match(text):
+            if groups[-1]:
+                groups.append([])
+            continue
+        groups[-1].append(_cells(text))
+
+    groups = [group for group in groups if group]
+    if not groups:
+        return [], []
+
+    return [row for group in groups[1:] for row in group], groups[0]
+
+
+def _cells(text):
+    """把 `|  1 | John |` 切成 ['1', 'John']。"""
+    parts = text.split("|")
+
+    # 頭尾的 `|` 會切出空字串，去掉；中間的空格是對齊用的，也去掉。
+    if parts and not parts[0].strip():
+        parts = parts[1:]
+    if parts and not parts[-1].strip():
+        parts = parts[:-1]
+    return [part.strip() for part in parts]
+
+
+# --- 畫圖 -------------------------------------------------------------------
+
+def _font(size):
+    from PIL import ImageFont
+
+    for path in FONT_CANDIDATES:
+        if os.path.isfile(path):
+            try:
+                return ImageFont.truetype(path, size)
+            except Exception:
+                continue        # 檔案在但讀不了（壞檔、不是 TTF）就試下一個
+
+    return ImageFont.load_default()
+
+
+def _draw(path, lines):
+    """把那幾行 log 原樣畫成一張 PNG。
+
+    等寬字型 + 固定行高，所以圖上的對齊就是 log 裡的對齊 —— 表格的框線本來
+    就是用 `-` 和 `|` 排出來的，照著畫就對了。不重畫格線、不上色：那會變成
+    「工具畫的表」，而不是「log 裡的那一段」。
+    """
+    try:
+        from PIL import Image, ImageDraw
+    except ImportError:
+        raise RuntimeError(
+            "要畫 PNG 需要 Pillow，但它沒有裝。請在工具用的那個 Python 裡執行："
+            "python -m pip install pillow")
+
+    font = _font(FONT_SIZE)
+    scratch = ImageDraw.Draw(Image.new("RGB", (1, 1)))
+
+    widest = max(scratch.textlength(line, font=font) for line in lines)
+    line_height = FONT_SIZE + LINE_SPACING
+
+    width  = int(widest) + MARGIN * 2
+    height = line_height * len(lines) + MARGIN * 2
+
+    image = Image.new("RGB", (width, height), BACKGROUND)
+    draw = ImageDraw.Draw(image)
+
+    top = MARGIN
+    for line in lines:
+        draw.text((MARGIN, top), line, font=font, fill=TEXT_COLOR)
+        top += line_height
+
+    image.save(path)
+
+
+# --- 檔名 -------------------------------------------------------------------
+
+def _wanted_titles(raw):
+    """把 "a, b" 變成 {"a", "b"}；空的回空集合（= 全部都要）。"""
+    return set(part.strip().lower() for part in (raw or "").split(",")
+               if part.strip())
+
+
+def _safe(title):
+    """標題變成檔名：空白換底線，檔名不能用的字元換掉。"""
+    name = title.replace(" ", SPACE_REPLACEMENT)
+    return re.sub(r'[\\/:*?"<>|]', SAFE_REPLACEMENT, name).strip(". ")
+
+
+def _output_dir(inputs):
+    """圖要放哪個資料夾（會順手建出來）。"""
+    entry = inputs["log"]
+    pattern = entry["info"]["pattern"]["name"] if entry["parsed"] else ""
+
+    relative = OUTPUT_DIR.format(
+        script=_safe(inputs.get("script_name") or "log-script"),
+        pattern=_safe(pattern) or UNKNOWN_PATTERN)
+
+    folder = os.path.join(os.path.dirname(os.path.abspath(inputs["log_path"])),
+                          *relative.split("/"))
+    # exist_ok：同一隻 pattern 的第二份 log 會用到同一個資料夾。
+    os.makedirs(folder, exist_ok=True)
+    return folder
+
+
+def _output_path(folder, title, used):
+    """輸出路徑。同一個標題第二張之後加序號，不覆蓋前一張。"""
+    name = _safe(title) or "untitled"
+    used[name] = used.get(name, 0) + 1
+
+    filename = OUTPUT_NAME.format(title=name)
+    if used[name] > 1:
+        stem, ext = os.path.splitext(filename)
+        filename = "%s_%d%s" % (stem, used[name], ext)
+
+    return os.path.join(folder, filename)

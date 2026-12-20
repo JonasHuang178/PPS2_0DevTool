@@ -6,16 +6,16 @@ log 清單上**任一份** log 按右鍵 → `Execute Log Script` → 跳出清�
 ```
 log_script/
 ├── parsing_VariadicTable.py
-├── show_summary.py
-└── VUC_Validation/                     可以再分一層資料夾分類
-    └── parsing_ICV_Training_Data.py
+├── parsing_VariadicTable_Hightlight.py
+└── <你的分類>/                          可以再分一層資料夾
+    └── <你的腳本>.py
 ```
 
 **一支 .py 就是一個腳本**，檔名就是清單上顯示的名稱 —— 沒有註冊表要維護。
 多一份註冊表就多一個「檔案加了但沒出現」的失敗方式，而那種失敗沒有任何
 錯誤訊息。
 
-- 子資料夾**只往下找一層**，清單上顯示成 `VUC_Validation/parsing_ICV.py`。
+- 子資料夾**只往下找一層**，清單上顯示成 `<子資料夾>/<腳本>.py`。
   再深下去那條路徑會長到看不懂。
 - `_` 開頭的檔案與資料夾不列出來（範本、`__pycache__` 那類）。
 
@@ -23,7 +23,7 @@ log_script/
 在同一個檔案裡，改了程式忘了改說明的那種不一致就不會發生。第一行寫這支在
 做什麼，使用者在對話框上看到的就是它。
 
-要做一個新的，**複製 `show_summary.py` 改**。
+要做一個新的，**複製一支現成的改**。
 
 ## `run(inputs)`
 
@@ -59,9 +59,8 @@ def run(inputs):
 
 | 檔案 | 做什麼 |
 |---|---|
-| `show_summary.py` | 把那一份 log 的重點整理成幾行字（也是最小的範本）|
 | `parsing_VariadicTable.py` | 把 main 區段裡的 Variadic Table 抓出來，每一張畫成一張 PNG |
-| `VUC_Validation/parsing_ICV_Training_Data.py` | 只是示範子資料夾怎麼擺 |
+| `parsing_VariadicTable_Hightlight.py` | 上面那一支的複本，待改 |
 
 ### parsing_VariadicTable
 
