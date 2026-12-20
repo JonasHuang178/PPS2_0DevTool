@@ -1,25 +1,85 @@
 # parsing_VariadicTable_Highlight.py
 
-和 [`parsing_VariadicTable.py`](parsing_VariadicTable.md) 畫的是同一張圖，
-差別只有一件事：**符合條件的那一列會上底色**。
+把 log 裡的 Variadic Table 抓出來，每一張存成一張 PNG，並把**符合條件的整
+列標上底色**。
 
-切表規則、輸出位置、字型、找不到時的診斷都一樣，那些寫在
-[`parsing_VariadicTable.md`](parsing_VariadicTable.md)，這裡只講條件。
+**圖是那幾行 log 的原樣**，連 `[ MSG ]` 前綴一起畫進去，像把那一段畫面截
+下來 —— 不重排、不重畫框線。底色是唯一加上去的東西。拿去貼報告時不會有
+「這是工具畫的還是 log 裡本來就有的」這種疑問。
+
+不要底色的話用 [`parsing_VariadicTable.py`](parsing_VariadicTable.md)；
+除了底色，兩支的行為一模一樣。
 
 ---
 
-## 兩個入口
+## 怎麼跑
 
-| 怎麼跑 | 用哪一組條件 |
-|---|---|
-| 工具的 `Execute Log Script` | 腳本裡的預設，**不用填任何東西** |
-| 自己在命令列上跑 | `--rules` 給的，預設整組不算數 |
+### 從工具
+
+選一份 log 按右鍵 → `Execute Log Script` → 選這一支 → Execute。
+**不用填任何東西**，條件用腳本裡的預設。
+
+### 自己在命令列上
+
+要換成自己的條件時走這裡。預設那組不用動，所以別人從工具按下去的結果不
+會被你的條件改掉。
+
+```bash
+python parsing_VariadicTable_Highlight.py --log run.log --rules my_rules.json
+```
+
+| 參數 | 預設 | 做什麼 |
+|---|---|---|
+| `--log` | 必填 | 要處理的 log 檔 |
+| `--rules` | 腳本裡的預設 | 條件表，一段 JSON 或一個 `.json` 檔 |
+| `--match-mode` | `contains` | `contains`（含有）或 `equals`（一字不差）|
+| `--match-case` | 關 | 比對時分大小寫 |
+| `--title` | 全部 | 只處理這幾張表，逗號隔開 |
+| `--source-path` | log 所在的資料夾 | log 的根目錄 |
+| `-v` | — | 印出 debug 訊息 |
 
 命令列那一段只把參數換算成和工具一模一樣的 `inputs`，然後呼叫**同一個**
 `run()` —— 不複製任何解析或畫圖的邏輯。同一份 log，工具跑出來的圖和
 `--log` 不帶 `--rules` 跑出來的圖是 byte 相同的。
 
-## 預設條件
+## 先決條件
+
+| | |
+|---|---|
+| Pillow | `pip install pillow`。沒裝不會在載入時爆掉，而是按下去之後回一則說得清楚的錯誤 |
+| 字型 | 系統現成的等寬字型，見下面「字型」 |
+
+## 認得的格式
+
+```
+Variadic Table (Format 1) - Retry Summary
+--------------------
+| No | name | sum |
+--------------------
+|  1 | John  |  10 |
+|  2 | terry |  20 |
+--------------------
+```
+
+| 條件 | 規則 |
+|---|---|
+| 標題行 | `Variadic Table (Format N) - <標題>`。`Table` 與舊 log 的 `Tabvle` 都收，大小寫不計 |
+| 框線 | 訊息整段只有 `-`（三個以上）。長度隨內容變，所以不比長度 |
+| 資料列 | 以 `\|` 開頭。結尾的 `\|` 可有可無 |
+| 表頭 | 上框線與中框線之間那一組（可以不只一行） |
+| 掃哪幾段 | 預設只有 `main`（表格是執行當下印的） |
+| 哪些 Format | 目前只有 Format 1；其他的會在結果裡說「跳過，沒有這個 format 的解析規則」 |
+
+**切到哪裡為止**：從標題那一行往下，只要還是框線或 `|` 開頭的列就繼續，
+**最後一條框線**就是結尾。不數「第幾條分隔線」—— 表頭變兩列、或空表少一
+段，數數量的版本會從那裡斷掉，而斷掉的結果看起來是一張正常的小表。
+
+最後一行不是框線，就表示 log 在這張表中間斷了。內容照樣留著，只是標記
+出來。
+
+## 條件（底色）
+
+### 預設
 
 ```python
 DEFAULT_COLOUR = "#ffd6d6"              # color 沒填時用這個
@@ -40,11 +100,7 @@ MATCH_CASE = False
 這一組也原樣寫在 `DESCRIPTION` 裡，所以在工具的對話框選到這一支，右邊就
 看得到現在會塗什麼 —— 不用翻程式。
 
-## 自己帶條件
-
-```bash
-python parsing_VariadicTable_Highlight.py --log run.log --rules my_rules.json
-```
+### 自己帶一份
 
 `my_rules.json`：
 
@@ -72,18 +128,6 @@ python parsing_VariadicTable_Highlight.py --log run.log \
     --rules '[{"title":"Owner","keyword":"TBD"}]'
 ```
 
-### 其他參數
-
-| 參數 | 預設 | 做什麼 |
-|---|---|---|
-| `--log` | 必填 | 要處理的 log 檔 |
-| `--rules` | 腳本裡的預設 | 條件表，JSON 或檔名 |
-| `--match-mode` | `contains` | `contains`（含有）或 `equals`（一字不差）|
-| `--match-case` | 關 | 比對時分大小寫 |
-| `--title` | 全部 | 只處理這幾張表，逗號隔開 |
-| `--source-path` | log 所在的資料夾 | log 的根目錄 |
-| `-v` | — | 印出 debug 訊息 |
-
 ### 寫壞的時候
 
 會指出是**第幾條的哪一格**，不是一句「格式錯誤」：
@@ -98,7 +142,7 @@ error: --rules：陣列是空的，一條規則也沒有
 認不得的欄位直接擋下來 —— `titel` 這種打錯要是被當成「沒填」，那條規則會
 安靜地不生效，而圖看起來一切正常。這種錯最難發現。
 
-## 比對規則
+### 怎麼比
 
 | | |
 |---|---|
@@ -115,7 +159,78 @@ error: --rules：陣列是空的，一條規則也沒有
 
 底色挑淡一點的 —— 字是黑的，底色一深就看不清楚。
 
-## 要好幾套條件
+### 要好幾套條件
 
 複製這一支、改那張 `HIGHLIGHT_RULES`、取個看得懂的檔名。工具的清單上一眼
 看得出誰是誰，而使用者只要選一支，不用記參數。
+
+## 輸出
+
+```
+<log 的資料夾>/output/<腳本>/<pattern 名稱>/VariadicTable_<標題>.png
+```
+
+`<腳本>` 是它在 `log_script/` 底下的**相對路徑**（去掉 `.py`），所以放在
+子資料夾裡的腳本會多一層：
+
+```
+log_script/VUC_Validation/parsing_ICV.py
+  -> <log 的資料夾>/output/VUC_Validation/parsing_ICV/<pattern 名稱>/…
+```
+
+兩個子資料夾裡可以有同名的腳本，只用檔名的話它們會寫進同一個地方。
+
+一個 `output/` 收所有腳本的產出，底下再依腳本、依 pattern 分 —— 同一個資
+料夾裡放了好幾份 log 時，不分的話幾支腳本的圖會混在一起，而檔名裡看不出
+是誰產的；log 本身也不會被一堆 `.png` 淹掉。
+
+| 情況 | 會怎樣 |
+|---|---|
+| 標題有空白 | 換成底線 |
+| pattern 名稱讀不出來 | 用 `unknown-pattern` |
+| 同一個標題在**同一次執行**裡出現兩次 | 第二張之後加序號，不覆蓋 |
+| 同一隻 pattern 的**兩份 log** | 寫進同一個資料夾，同名的圖會被後跑的覆蓋。兩份都要留就在 `OUTPUT_DIR` 多一層 `{log}` |
+
+## 可以改的
+
+都在腳本最上面「要改行為，改這一段」。
+
+| 常數 | 預設 | 做什麼 |
+|---|---|---|
+| `HIGHLIGHT_RULES` | 見上 | 要標底色的條件 |
+| `DEFAULT_COLOUR` | `#ffd6d6` | `--rules` 裡 `color` 沒填時用的底色 |
+| `MATCH_MODE` | `contains` | 關鍵字是「含有」還是「一字不差」 |
+| `MATCH_CASE` | `False` | 比對分不分大小寫 |
+| `SEARCH_SECTIONS` | `("main",)` | 要掃 log 的哪幾段 |
+| `TITLE_FILTER` | `""` | 只產哪幾張表，逗號隔開；空的 = 全部 |
+| `TABLE_RE` | — | 標題行的樣子 |
+| `SEPARATOR_RE` / `ROW_PREFIX` | `^-{3,}$` / `\|` | 框線與資料列怎麼認 |
+| `NOISE_TOLERANCE` | `0` | 表格中間最多容忍幾行雜訊 |
+| `FORMATS()` | `{1: parse_pipe_table}` | 一種 Format 一支解析函式 |
+| `OUTPUT_DIR` / `OUTPUT_NAME` | 見上 | 輸出位置與檔名。版型裡可以用 `{script}`、`{script_name}`、`{pattern}`、`{log}` |
+| `FONT_CANDIDATES` / `FONT_SIZE` | 見下 | 字型 |
+| `MARGIN` / `LINE_SPACING` | `12` / `4` | 版面留白 |
+| `BACKGROUND` / `TEXT_COLOR` | 白 / 黑 | 沒上底色的那幾列的顏色 |
+| `INCLUDE_TITLE_LINE` | `True` | 圖裡要不要含標題那一行 |
+| `STRIP_TIMESTAMP` | `False` | 改成 `True` 就不畫時間戳 |
+
+## 字型
+
+清單依序找，找到哪個用哪個；改順序就是改偏好。預設
+**Consolas（Windows）↔ DejaVu Sans Mono（Linux）** —— 兩邊各自現成的等寬
+字型，風格接近，字寬略有差異（圖的寬度差幾個百分點）。
+
+| 組合 | 特點 |
+|---|---|
+| Consolas ↔ DejaVu Sans Mono | **預設**。兩邊都現成，好看 |
+| Courier New ↔ Liberation Mono | 兩邊**等寬相容**，圖的尺寸完全一樣；字形偏細 |
+| JetBrains Mono / Cascadia Mono | 兩邊都要自己裝；裝了就一模一樣 |
+
+## 說「找不到」的時候
+
+不只回一句「找不到」，而是把**它看到了什麼**講出來：各區段各幾行、整份
+log 哪幾行含有 `variadic`、那幾行去掉前綴之後長什麼樣、標題行的格式對不
+對得上，最後附上比對用的規則。
+
+照著報告做：關鍵字在別的區段 → 把那一段加進 `SEARCH_SECTIONS`；格式「對
+不上」→ 照那一行原文改 `TABLE_RE`。
