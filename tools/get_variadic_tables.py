@@ -9,28 +9,35 @@
     | 1 | FOO     | alpha | beta       |      ← 格子裡用 | 分隔，順序有意義
 
     - Highlight_Table
-    | # | Pattern | Variadic Table Name | Rule |
+    | # | Pattern | Variadic Table Name | Rule              |
+    | 1 | HI      | alpha | beta       | alpha|ERROR|red   |  ← 一行一條規則
+    |   |         |                    | beta|WARN         |     底色可以不寫
 
 和 add_analysis_note.py 共用 `script_utils/confluence_table_utils`：那邊負責把
 storage 拆成「表格 × 列 × 格 × 段」，這裡只放這一頁自己的規矩。
 
 ## 這一頁的規矩
 
-* **分隔符號是 `|`**，`,` 和 `，` 當相容寫法照樣吃。
-  為什麼不是逗號：`Rule` 那一欄可能是中文句子，而中文句子裡逗號和頓號都很常
-  出現 —— 分隔符號不能是「值裡面也會有」的字。`|` 在表名和中文句子裡都不會
-  自然出現。
-* **換行只是排版**，沒有語意。所以一格是「一串有序清單」，不是「好幾組」。
-  作法是每一行各自切、再接成一串，而不是先接成一行再切 —— 後者會把行尾那個
-  分隔符號吃掉。
+* **`Variadic Table Name`：`|` 分開項目，換行只是排版。** 一格是「一串有序
+  清單」，不是「好幾組」。作法是每一行各自切、再接成一串，而不是先接成一行再
+  切 —— 後者會把行尾那個分隔符號吃掉。`,` 和 `，` 當相容寫法照樣吃。
   擋不住的一件事：有人為了好看把一個名字從中間斷成兩半（`MY_LONG` 換行
   `_NAME`），那會變成兩項，而且**沒有辦法偵測**。換行只能斷在分隔符號旁邊。
+* **`Rule`：一行一條規則，`|` 分開一條規則裡的三個欄位。**
+
+      <Variadic Table Name 裡的某個表名> | <那張表的 row 關鍵字> | <row 的底色>
+      <Variadic Table Name 裡的某個表名> | <那張表的 row 關鍵字>     ← 底色 default
+
+  同一個 `|` 在兩欄是兩個意思，兩欄的換行也是兩個意思 —— 為什麼這樣分配，見
+  設定區 RULE_SEPARATOR 上面那一段。
+  規則和表名**沒有數量關係**：規則是靠第一欄的名字指過去的，三個表名配一條
+  規則完全合理。指到不存在的名字會報錯。
 * **`#` 就是 No**，不可以重複。
 * **`Pattern` 只會有一行**，多於一行報錯。它是一個字串名，不驗語法。
-* **`Rule` 的數量要和 `Variadic Table Name` 一樣多**，不一樣報錯 —— 那通常是
-  少打了一項，現在不抓，以後會變成「規則莫名其妙套到別的表上」。
 * **空格子跳過**，不算錯。
-* **重複的值以第一個為主**（同一格、跨列都算，大小寫視為同一個）。
+* **重複的以第一個為主**（大小寫視為同一個）。表名看值本身；規則看「表名＋
+  關鍵字」這一對 —— 同一張表標兩個不同的關鍵字是正常的，同一張表同一個關鍵字
+  寫兩次才是重複。
 * 兩個區段就是 `Normal_Table` 和 `Highlight_Table`。標題出現兩次、版面順序不是
   「標題→表→標題→表」、出現合併儲存格 —— 這三件事都**不預期**，直接報錯。
 
@@ -105,18 +112,46 @@ FIELD_NAMES = "Variadic Table Name"
 FIELD_RULE = "Rule"
 
 # --- 切割 ----------------------------------------------------------------
+#
+# 兩欄的 `|` 是**兩個不同的意思**，這點填表的人最容易搞混：
+#
+#   Variadic Table Name   alpha | beta | gamma      ← 分開「項目」
+#   Rule                  alpha | ERROR | red       ← 分開一條規則的「欄位」
+#
+# 換行也是：表名那一欄的換行只是排版，規則那一欄**一行就是一條規則**。
+#
+# 為什麼這樣分配：切錯的時候，欄位數不對**抓得到**（固定 2 或 3 欄，數一下就
+# 知道），而規則之間黏在一起或斷開**抓不到**（沒有「應該有幾條」可以對照）。
+# 所以會出錯但抓得到的那一層交給符號，出錯就神不知鬼不覺的那一層交給換行 ——
+# 換行記在 storage 的結構裡（<p>、<br/>、<li>），不是記在文字裡，所以關鍵字裡
+# 不管打了什麼都污染不到隔壁那一條。
 
-# 主要的分隔符號，也是文件上要教人寫的那一個。
+# 「Variadic Table Name」那一欄，項目之間。
 SEPARATOR = "|"
+
+# 「Rule」那一欄，一條規則裡的欄位之間。
+#
+# 預設和 SEPARATOR 同一個字，但刻意分成兩個名字 —— 它們是兩個不同的概念，哪天
+# 要讓其中一個改掉的時候不會被迫兩個一起改。
+RULE_SEPARATOR = "|"
 
 # 相容寫法：用逗號寫的照樣吃，全形半形都收。
 #
-# **只用在「Variadic Table Name」那一欄，不用在「Rule」。** 原因就是選 `|` 的
-# 那個原因：規則可能是中文句子，而中文句子裡逗號很常出現 ——
-# 「溫度 > 10, 小於 20」是一條規則，不是兩條。表名裡則不會有逗號。
+# **只用在「Variadic Table Name」那一欄。** 規則那一欄不吃 —— 關鍵字十之八九是
+# 從 log 抄出來的，而 log 裡逗號到處都是（七份範例 log：`|` 出現 0 次、逗號
+# 28 次）。
 #
 # 設成 () 就完全不吃逗號。
 SEPARATOR_ALIASES = (",", "，")
+
+# 認得的底色。**只用來警告，不會擋下來** —— 列不全的話擋人家的頁面更糟。
+#
+# 這個清單真正的用處是當「關鍵字裡混進一個 `|`」的安全網：那種情況會剛好切出
+# 三欄，而第三欄會是一個不像顏色的字串。欄位數對的時候這是唯一看得出來的徵兆。
+#
+# 設成 () 就完全不檢查。#RRGGBB 一律放行。
+KNOWN_COLORS = ("red", "orange", "yellow", "green", "blue", "purple",
+                "grey", "gray", "white", "default")
 
 # --- 產物 ----------------------------------------------------------------
 
@@ -317,6 +352,94 @@ def dedupe(values, where, what, problems):
     return out
 
 
+def parse_rule(text, where, names, problems):
+    """一行 → 一條規則。解不開回 None。
+
+        <表名> | <row 關鍵字> | <底色>
+        <表名> | <row 關鍵字>              ← 底色用 default，JSON 寫 null
+
+    第一欄是**這一列 Variadic Table Name 裡的某一個名字** —— 規則是靠名字指
+    過去的，不是靠位置對應。所以一列有三個表名配一條規則完全合理，兩邊的數量
+    沒有關係。
+
+    指到不在這一列裡的名字就報錯：那條規則什麼都不會做，而且不會有任何人發現，
+    這才是這張表真正會出的錯。
+    """
+    parts = [one.strip() for one in text.split(RULE_SEPARATOR)]
+
+    if len(parts) < 2:
+        problems.append("%s的規則 %r 只有 1 欄 —— 至少要「表名 %s 關鍵字」"
+                        % (where, text, RULE_SEPARATOR))
+        return None
+    if len(parts) > 3:
+        problems.append(
+            "%s的規則 %r 切出 %d 欄，最多 3 欄（表名 %s 關鍵字 %s 底色）"
+            " —— 關鍵字裡不可以有 %s"
+            % (where, text, len(parts), RULE_SEPARATOR, RULE_SEPARATOR,
+               RULE_SEPARATOR))
+        return None
+
+    table, keyword = parts[0], parts[1]
+    color = parts[2] if len(parts) == 3 else ""
+
+    if not table:
+        problems.append("%s的規則 %r 第一欄（表名）是空的" % (where, text))
+        return None
+    if not keyword:
+        problems.append("%s的規則 %r 的關鍵字是空的" % (where, text))
+        return None
+
+    # 靠名字指過去，所以名字必須真的在。大小寫不計，和去重同一套。
+    lowered = dict((one.lower(), one) for one in names)
+    if table.lower() not in lowered:
+        problems.append(
+            "%s的規則 %r 指到的表名 %r 不在這一列的「%s」裡（這一列有：%s）"
+            % (where, text, table, FIELD_NAMES,
+               "、".join(names) if names else "(空的)"))
+        return None
+
+    # 底色只警告不擋：清單列不全的話擋人家的頁面更糟。
+    if color and KNOWN_COLORS and not color.startswith("#") \
+            and color.lower() not in KNOWN_COLORS:
+        logger.warn("%s的規則 %r 的底色 %r 不在認得的清單裡（%s）—— 照樣收下，"
+                    "但如果這不是顏色，檢查一下關鍵字裡是不是混進了 %s"
+                    % (where, text, color, "、".join(KNOWN_COLORS),
+                       RULE_SEPARATOR))
+
+    return {"table": lowered[table.lower()],
+            "keyword": keyword,
+            # 沒寫就是 null，不是字串 "default" —— 「沒寫」和「寫了 default」
+            # 要分得出來，不然哪天 default 的意思變了就追不回來。
+            "color": color or None}
+
+
+def read_rules(cell, where, names, problems):
+    """一格 → [規則, ...]。**一行一條**，空行跳過。
+
+    規則之間刻意不用符號分 —— 見 RULE_SEPARATOR 上面那段。
+    """
+    out = []
+    seen = {}
+    for line in cell:
+        text = line.strip()
+        if not text:
+            continue
+        rule = parse_rule(text, where, names, problems)
+        if rule is None:
+            continue
+
+        # 同一個表名可以有好幾條規則（一張表裡標兩種關鍵字很正常），但「同一個
+        # 表名＋同一個關鍵字」出現兩次就是同一條寫了兩遍，照規矩留第一個。
+        key = (rule["table"].lower(), rule["keyword"].lower())
+        if key in seen:
+            logger.warn("%s的規則 %r 和前面那條（%r）指到同一個表的同一個關鍵字，"
+                        "以第一個為主" % (where, text, seen[key]))
+            continue
+        seen[key] = text
+        out.append(rule)
+    return out
+
+
 def one_line(cell, where, what, problems):
     """只會有一行的格子。多於一行報錯，回 None。"""
     if not cell:
@@ -369,14 +492,9 @@ def read_table(table, where, with_rule, problems):
         one = {"no": no, "pattern": pattern, "variadic_table_name": names}
 
         if with_rule:
-            # 規則那一欄**不吃逗號**，見 SEPARATOR_ALIASES 的說明。
-            rule = dedupe(split_values(row["rule"]), at, FIELD_RULE, problems)
-            # 數量對不上就報錯。少打一項現在不抓，之後會變成規則套到別的表上。
-            if len(rule) != len(names):
-                problems.append(
-                    "%s的「%s」有 %d 項，「%s」有 %d 項 —— 兩邊要一樣多"
-                    % (at, FIELD_RULE, len(rule), FIELD_NAMES, len(names)))
-            one["rule"] = rule
+            # 規則和表名**沒有**數量關係 —— 規則是靠第一欄的表名指過去的，
+            # 不是靠位置對應。見 parse_rule。
+            one["rule"] = read_rules(row["rule"], at, names, problems)
 
         out.append(one)
     return out
