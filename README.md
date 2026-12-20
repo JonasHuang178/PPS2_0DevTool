@@ -126,7 +126,9 @@ PPS2_0DevTool/
 │   ├── get_variadic_tables.py
 │   │                         另一支讀 Confluence 的工具，和上面那條流程無關：
 │   │                         把一頁上的 Normal_Table 與 Highlight_Table 收成
-│   │                         variadic_tables.json。page id 寫在它的設定區：
+│   │                         variadic_tables.json，產物是要餵給 log_info 那邊的
+│   │                         parsing_VariadicTable_Highlight.py 的 --title 與
+│   │                         --rules。page id 寫在它的設定區：
 │   │                           python tools/get_variadic_tables.py
 │   │                           python tools/get_variadic_tables.py --file saved.xml
 │   │

@@ -9,9 +9,17 @@
     | 1 | FOO     | alpha | beta       |      ← 格子裡用 | 分隔，順序有意義
 
     - Highlight_Table
-    | # | Pattern | Variadic Table Name | Rule              |
-    | 1 | HI      | alpha | beta       | alpha|ERROR|red   |  ← 一行一條規則
-    |   |         |                    | beta|WARN         |     底色可以不寫
+    | # | Pattern | Variadic Table Name | Rule                          |
+    | 1 | HI      | table1 | table2     | table1|Result|unsupport|red   |
+    |   |         |                     | table1|Result|cmderror|orange |
+    |   |         |                     | table2|device info check|fail |
+
+產物餵給另一條流程的 `parsing_VariadicTable_Highlight.py`（`scripts/log_info/
+log_script/`，在 add-log-info-tab 那個 branch 上）。那支腳本有兩個各自獨立的
+輸入，所以這一頁的兩欄剛好各對一個：
+
+    Variadic Table Name  →  --title   要處理哪幾張表
+    Rule                 →  --rules   哪一列要上色
 
 和 add_analysis_note.py 共用 `script_utils/confluence_table_utils`：那邊負責把
 storage 拆成「表格 × 列 × 格 × 段」，這裡只放這一頁自己的規矩。
@@ -23,15 +31,18 @@ storage 拆成「表格 × 列 × 格 × 段」，這裡只放這一頁自己的
   切 —— 後者會把行尾那個分隔符號吃掉。`,` 和 `，` 當相容寫法照樣吃。
   擋不住的一件事：有人為了好看把一個名字從中間斷成兩半（`MY_LONG` 換行
   `_NAME`），那會變成兩項，而且**沒有辦法偵測**。換行只能斷在分隔符號旁邊。
-* **`Rule`：一行一條規則，`|` 分開一條規則裡的三個欄位。**
+* **`Rule`：一行一條規則，`|` 分開一條規則裡的四個欄位。**
 
-      <Variadic Table Name 裡的某個表名> | <那張表的 row 關鍵字> | <row 的底色>
-      <Variadic Table Name 裡的某個表名> | <那張表的 row 關鍵字>     ← 底色 default
+      <表名> | <欄位標題> | <關鍵字> | <底色>
+      <表名> | <欄位標題> | <關鍵字>            ← 底色不寫＝用消費端的預設
 
   同一個 `|` 在兩欄是兩個意思，兩欄的換行也是兩個意思 —— 為什麼這樣分配，見
   設定區 RULE_SEPARATOR 上面那一段。
-  規則和表名**沒有數量關係**：規則是靠第一欄的名字指過去的，三個表名配一條
-  規則完全合理。指到不存在的名字會報錯。
+  規則和表名**沒有數量關係**：規則是靠第一欄的名字指過去的，一張表要幾條規則
+  就寫幾條。指到不存在的名字會報錯。
+  規則**按表分組**成 runs，一個 run 就是消費端跑一次 —— 為什麼不是一次跑完：
+  消費端的 `--rules` 是全域的，每條規則自己去各表的表頭找欄位，所以「兩張表都
+  有 Result 欄、但要塗不同顏色」一次跑不出來。分組跑就表達得出來。
 * **`#` 就是 No**，不可以重複。
 * **`Pattern` 只會有一行**，多於一行報錯。它是一個字串名，不驗語法。
 * **空格子跳過**，不算錯。
@@ -146,12 +157,17 @@ SEPARATOR_ALIASES = (",", "，")
 
 # 認得的底色。**只用來警告，不會擋下來** —— 列不全的話擋人家的頁面更糟。
 #
-# 這個清單真正的用處是當「關鍵字裡混進一個 `|`」的安全網：那種情況會剛好切出
-# 三欄，而第三欄會是一個不像顏色的字串。欄位數對的時候這是唯一看得出來的徵兆。
+# 這個清單真正的用處是當「關鍵字或欄位標題裡混進一個 `|`」的安全網：那種情況會
+# 剛好切出四欄，而最後一欄會是一個不像顏色的字串。欄位數對的時候這是唯一看得
+# 出來的徵兆。
+#
+# 消費端（parsing_VariadicTable_Highlight.py）吃的是 Pillow 認得的字串，所以
+# `#ffd6d6` 和 `pink` 都行。**沒有 `default` 這個顏色** —— 要用預設就整個欄位
+# 不要寫，寫了 `default` 消費端會在畫圖的時候才爆掉，離這裡很遠。
 #
 # 設成 () 就完全不檢查。#RRGGBB 一律放行。
 KNOWN_COLORS = ("red", "orange", "yellow", "green", "blue", "purple",
-                "grey", "gray", "white", "default")
+                "pink", "grey", "gray", "white")
 
 # --- 產物 ----------------------------------------------------------------
 
@@ -353,41 +369,48 @@ def dedupe(values, where, what, problems):
 
 
 def parse_rule(text, where, names, problems):
-    """一行 → 一條規則。解不開回 None。
+    """一行 → (表名, 一條消費端形狀的規則)。解不開回 (None, None)。
 
-        <表名> | <row 關鍵字> | <底色>
-        <表名> | <row 關鍵字>              ← 底色用 default，JSON 寫 null
+        <表名> | <欄位標題> | <關鍵字> | <底色>
+        <表名> | <欄位標題> | <關鍵字>            ← 底色不寫＝用消費端的預設
 
-    第一欄是**這一列 Variadic Table Name 裡的某一個名字** —— 規則是靠名字指
-    過去的，不是靠位置對應。所以一列有三個表名配一條規則完全合理，兩邊的數量
-    沒有關係。
+    四個欄位各是什麼：
 
-    指到不在這一列裡的名字就報錯：那條規則什麼都不會做，而且不會有任何人發現，
-    這才是這張表真正會出的錯。
+      表名      這條規則要套在哪一張 variadic table 上。必須是這一列
+                「Variadic Table Name」裡真的有的名字 —— 規則是靠名字指過去
+                的，不是靠位置對應，所以兩邊的數量沒有關係。
+      欄位標題  那張表**表頭上**的欄位名稱（Result、device info check…）。
+                消費端拿它去表頭第一列裡找欄位位置。
+      關鍵字    那一格要含有（或等於）什麼。
+      底色      整列要塗的顏色。Pillow 認得的字串，#ffd6d6 或 pink 都行。
+
+    表名打錯就報錯：那條規則會什麼都不做，而且不會有任何人發現 —— 這才是這張
+    表真正會出的錯。欄位標題打錯**抓不到**（消費端的設計就是「那張表沒有這一欄
+    就跳過那條規則」，那是正常情形不是錯誤），所以那個只能靠填的人自己看。
     """
     parts = [one.strip() for one in text.split(RULE_SEPARATOR)]
 
-    if len(parts) < 2:
-        problems.append("%s的規則 %r 只有 1 欄 —— 至少要「表名 %s 關鍵字」"
-                        % (where, text, RULE_SEPARATOR))
-        return None
-    if len(parts) > 3:
+    if len(parts) < 3:
         problems.append(
-            "%s的規則 %r 切出 %d 欄，最多 3 欄（表名 %s 關鍵字 %s 底色）"
-            " —— 關鍵字裡不可以有 %s"
+            "%s的規則 %r 只有 %d 欄 —— 至少要「表名 %s 欄位標題 %s 關鍵字」"
+            % (where, text, len(parts), RULE_SEPARATOR, RULE_SEPARATOR))
+        return None, None
+    if len(parts) > 4:
+        problems.append(
+            "%s的規則 %r 切出 %d 欄，最多 4 欄（表名 %s 欄位標題 %s 關鍵字 %s"
+            " 底色）—— 欄位標題或關鍵字裡不可以有 %s"
             % (where, text, len(parts), RULE_SEPARATOR, RULE_SEPARATOR,
-               RULE_SEPARATOR))
-        return None
+               RULE_SEPARATOR, RULE_SEPARATOR))
+        return None, None
 
-    table, keyword = parts[0], parts[1]
-    color = parts[2] if len(parts) == 3 else ""
+    table, title, keyword = parts[0], parts[1], parts[2]
+    color = parts[3] if len(parts) == 4 else ""
 
-    if not table:
-        problems.append("%s的規則 %r 第一欄（表名）是空的" % (where, text))
-        return None
-    if not keyword:
-        problems.append("%s的規則 %r 的關鍵字是空的" % (where, text))
-        return None
+    for value, what in ((table, "表名"), (title, "欄位標題"),
+                        (keyword, "關鍵字")):
+        if not value:
+            problems.append("%s的規則 %r 的%s是空的" % (where, text, what))
+            return None, None
 
     # 靠名字指過去，所以名字必須真的在。大小寫不計，和去重同一套。
     lowered = dict((one.lower(), one) for one in names)
@@ -396,47 +419,73 @@ def parse_rule(text, where, names, problems):
             "%s的規則 %r 指到的表名 %r 不在這一列的「%s」裡（這一列有：%s）"
             % (where, text, table, FIELD_NAMES,
                "、".join(names) if names else "(空的)"))
-        return None
+        return None, None
 
     # 底色只警告不擋：清單列不全的話擋人家的頁面更糟。
     if color and KNOWN_COLORS and not color.startswith("#") \
             and color.lower() not in KNOWN_COLORS:
         logger.warn("%s的規則 %r 的底色 %r 不在認得的清單裡（%s）—— 照樣收下，"
-                    "但如果這不是顏色，檢查一下關鍵字裡是不是混進了 %s"
+                    "但如果這不是顏色，檢查一下前面幾欄裡是不是混進了 %s"
                     % (where, text, color, "、".join(KNOWN_COLORS),
                        RULE_SEPARATOR))
 
-    return {"table": lowered[table.lower()],
+    # 鍵名刻意就是消費端 --rules 吃的那三個。它用白名單擋不認得的欄位，所以
+    # 這裡多一個鍵（譬如 table）整份就會被退掉 —— 表名留在外層的 title_filter。
+    rule = {"title": title,
             "keyword": keyword,
-            # 沒寫就是 null，不是字串 "default" —— 「沒寫」和「寫了 default」
-            # 要分得出來，不然哪天 default 的意思變了就追不回來。
+            # 不寫就是 null，不是字串 "default" —— 消費端看到 null 會退回它自己
+            # 的 DEFAULT_COLOUR，而「default」不是一個顏色，寫了它會在畫圖的
+            # 時候才爆掉，離這裡很遠。
             "color": color or None}
+    return lowered[table.lower()], rule
 
 
-def read_rules(cell, where, names, problems):
-    """一格 → [規則, ...]。**一行一條**，空行跳過。
+def read_runs(cell, where, names, problems):
+    """規則那一格 → [{title_filter, rules}, ...]，一個元素＝消費端跑一次。
 
-    規則之間刻意不用符號分 —— 見 RULE_SEPARATOR 上面那段。
+    **一行一條規則**，空行跳過。一張表可以有好幾條（你的 Result 欄要分別對
+    unsupport 和 cmderror 上不同顏色，那就是同一張表兩條）。
+
+    `rules` 裡的順序照頁面上寫的順序 —— 消費端是「由上往下，第一條符合的就
+    算數」，所以順序就是優先順序，不能重排。
+
+    表名在「Variadic Table Name」裡、但一條規則都沒有的，**不會出現在 runs
+    裡**，只留一行警告：消費端拒收空的規則陣列（「陣列是空的，一條規則也沒
+    有」），所以那張表在上色腳本裡無處可去。它也可能是故意列著要走不上色那一
+    支的，所以不當錯誤。
     """
-    out = []
+    by_table = {}
     seen = {}
+
     for line in cell:
         text = line.strip()
         if not text:
             continue
-        rule = parse_rule(text, where, names, problems)
-        if rule is None:
+        table, rule = parse_rule(text, where, names, problems)
+        if table is None:
             continue
 
-        # 同一個表名可以有好幾條規則（一張表裡標兩種關鍵字很正常），但「同一個
-        # 表名＋同一個關鍵字」出現兩次就是同一條寫了兩遍，照規矩留第一個。
-        key = (rule["table"].lower(), rule["keyword"].lower())
+        # 同一張表可以有好幾條規則，但「同一張表＋同一欄＋同一個關鍵字」出現
+        # 兩次就是同一條寫了兩遍，照規矩留第一個。
+        key = (table.lower(), rule["title"].lower(), rule["keyword"].lower())
         if key in seen:
-            logger.warn("%s的規則 %r 和前面那條（%r）指到同一個表的同一個關鍵字，"
-                        "以第一個為主" % (where, text, seen[key]))
+            logger.warn("%s的規則 %r 和前面那條（%r）是同一張表、同一欄、同一個"
+                        "關鍵字，以第一個為主" % (where, text, seen[key]))
             continue
         seen[key] = text
-        out.append(rule)
+        by_table.setdefault(table, []).append(rule)
+
+    # 照「Variadic Table Name」的順序排，不是照規則出現的順序 —— 那一欄的順序
+    # 是填表的人看得到的，規則的順序不是。
+    out = []
+    for name in names:
+        rules = by_table.get(name)
+        if not rules:
+            logger.warn("%s的「%s」裡有 %r，但規則裡一條都沒提到它 —— 不放進 "
+                        "runs（上色腳本不收空的規則陣列）" % (where, FIELD_NAMES,
+                                                            name))
+            continue
+        out.append({"title_filter": name, "rules": rules})
     return out
 
 
@@ -494,7 +543,7 @@ def read_table(table, where, with_rule, problems):
         if with_rule:
             # 規則和表名**沒有**數量關係 —— 規則是靠第一欄的表名指過去的，
             # 不是靠位置對應。見 parse_rule。
-            one["rule"] = read_rules(row["rule"], at, names, problems)
+            one["runs"] = read_runs(row["rule"], at, names, problems)
 
         out.append(one)
     return out

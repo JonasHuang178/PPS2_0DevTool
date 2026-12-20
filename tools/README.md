@@ -2338,7 +2338,31 @@ python tools/add_analysis_note.py rules --all -o ~/rules-backup.json
 ## 8. 另一支：`get_variadic_tables.py`
 
 和上面那條流程**沒有關係**，只是同樣住在 `tools/`、同樣讀 Confluence。它把一頁
-上的兩張表收成一份 JSON：
+上的兩張表收成一份 JSON，**產物是要餵給另一條流程的上色腳本的**：
+
+```
+Confluence 那一頁
+      │
+      ▼
+get_variadic_tables.py  ──→  variadic_tables.json
+                                     │
+                                     ▼
+              scripts/log_info/log_script/parsing_VariadicTable_Highlight.py
+                            （在 add-log-info-tab 那個 branch 上）
+```
+
+那支腳本有兩個各自獨立的輸入，所以這一頁的兩欄剛好各對一個：
+
+| 這一頁的 | 對到 | 決定 |
+|---|---|---|
+| `Variadic Table Name` | `--title` | 要處理哪幾張表 |
+| `Rule` | `--rules` | 哪一列要上色 |
+
+不上色的那一支 `parsing_VariadicTable.py` 連命令列都沒有，只有 `TITLE_FILTER`
+—— 所以 `Normal_Table` 對它，`Highlight_Table` 對上色那一支。這就是這一頁為什麼
+分兩個區段。
+
+用法：
 
 ```bash
 python tools/get_variadic_tables.py                     # 讀設定區的 PAGE_ID
@@ -2359,10 +2383,16 @@ python tools/get_variadic_tables.py --file saved.xml    # 離線解析存下來�
 
 - Highlight_Table
 
-  | # | Pattern  | Variadic Table Name | Rule              |
-  | 1 | HI_TABLE | alpha | beta        | alpha|ERROR|red   |   ← 一行一條規則
-  |   |          |                     | beta|WARN         |      底色可以不寫
+  | # | Pattern       | Variadic Table Name | Rule                          |
+  | 1 | PPS2_E27T_RDT | table1 | table2     | table1|Result|unsupport|red   |
+  |   |               |                     | table1|Result|cmderror|orange |
+  |   |               |                     | table2|device info check|fail |
 ```
+
+`Variadic Table Name` 填的是 **log 裡那張表的原始標題** —— `Variadic Table
+(Format 1) - ` 後面那一段，含空白，照抄。**不是 PNG 的檔名。** 消費端產檔名時
+會把空白換成底線，但 `--title` 的比對**不會換回來**，所以填 `Device_Info` 而
+log 裡是 `Device Info` 就比不中，而且不會報錯，只是那張表沒有產出。
 
 ### 兩欄的 `\|` 是兩個意思
 
@@ -2373,18 +2403,25 @@ python tools/get_variadic_tables.py --file saved.xml    # 離線解析存下來�
 | `Variadic Table Name` | **項目** | 只是排版，沒有語意 |
 | `Rule` | 一條規則裡的**欄位** | **一行就是一條規則** |
 
-一條規則長這樣：
+一條規則有四欄：
 
 ```
-<Variadic Table Name 裡的某個表名> | <那張表的 row 關鍵字> | <row 的底色>
-<Variadic Table Name 裡的某個表名> | <那張表的 row 關鍵字>       ← 底色用 default
+<表名> | <欄位標題> | <關鍵字> | <底色>
+<表名> | <欄位標題> | <關鍵字>              ← 底色不寫＝用消費端的預設
 ```
+
+| 欄 | 是什麼 |
+|---|---|
+| 表名 | 這條規則要套在哪一張表上。必須是這一列 `Variadic Table Name` 裡真的有的名字 |
+| 欄位標題 | 那張表**表頭上**的欄位名稱（`Result`、`device info check`…）。消費端拿它去表頭第一列裡找欄位位置 |
+| 關鍵字 | 那一格要含有（或等於）什麼 |
+| 底色 | 整列要塗的顏色。Pillow 認得的字串，`#ffd6d6` 或 `pink` 都行。**沒有 `default` 這個顏色** —— 要用預設就整欄不要寫 |
 
 **為什麼這樣分配**，而不是反過來 —— 這是切錯的時候抓不抓得到的問題：
 
 | | 切錯會怎樣 | 抓得到嗎 |
 |---|---|---|
-| 欄位（內層） | 欄位數不是 2 或 3 | **抓得到**，數一下就知道，而且指得出是哪一條 |
+| 欄位（內層） | 欄位數不是 3 或 4 | **抓得到**，數一下就知道，而且指得出是哪一條 |
 | 規則之間（外層） | 兩條黏成一條、一條斷成兩條 | **抓不到**，沒有「應該有幾條」可以對照 |
 
 所以會出錯但抓得到的那一層交給符號，出錯就神不知鬼不覺的那一層交給換行 ——
@@ -2401,27 +2438,32 @@ python tools/get_variadic_tables.py --file saved.xml    # 離線解析存下來�
 |---|---|
 | `#` | 就是 No，**不可以重複**（撞號的那一列不收）|
 | `Pattern` | 一個字串名，不驗語法。**只能有一行** |
-| `Variadic Table Name` | `\|` 分項，換行只是排版。`,` 和 `，` 當相容寫法 |
-| `Rule` | 一行一條，`\|` 分欄。和表名**沒有數量關係** |
-| 規則的第一欄 | 必須是**這一列 `Variadic Table Name` 裡真的有的名字**，否則報錯 |
-| 底色 | 不寫就是 default（JSON 裡是 `null`）。不認得的顏色只警告、照樣收 |
+| `Variadic Table Name` | `\|` 分項，換行只是排版。填 log 裡的原始標題。`,` 和 `，` 當相容寫法 |
+| `Rule` | 一行一條，`\|` 分四欄。和表名**沒有數量關係** |
+| 規則的表名 | 必須是**這一列 `Variadic Table Name` 裡真的有的名字**，否則報錯 |
+| 底色 | 不寫就是消費端的 `DEFAULT_COLOUR`（JSON 裡是 `null`）。不認得的顏色只警告、照樣收 |
 | 空格子 | 跳過，不算錯 |
-| 重複的 | 以第一個為主，會留一行 WARN。表名看值本身；規則看「表名＋關鍵字」這一對 |
+| 重複的 | 以第一個為主，會留一行 WARN。表名看值本身；規則看「表名＋欄位標題＋關鍵字」這一組 |
 
-規則和表名**沒有數量關係**，這一點值得再說一次：規則是靠第一欄的名字指過去
-的，不是靠位置對應。三個表名配一條規則完全合理。指錯名字才是這張表真正會出的
-錯 —— 那條規則會什麼都不做，而且不會有任何人發現，所以那一條是報錯。
+規則和表名**沒有數量關係**：規則是靠表名指過去的，不是靠位置對應，所以一張表
+要幾條規則就寫幾條（上面那個例子裡 `table1` 就有兩條）。
 
-同一張表可以有好幾條規則（標兩個不同的關鍵字很正常）。同一張表**同一個**關鍵字
-寫兩次才算重複。
+**表名打錯會報錯，欄位標題打錯不會。** 這一點要記得 —— 消費端的設計就是「那張
+表沒有這一欄就跳過那條規則」，而且它文件明說那是正常情形不是錯誤，所以打錯欄位
+標題的唯一症狀是「那一列沒有被塗色」。這個擋不住，只能填的人自己看。
 
 **換行擋不住的一件事**（只在表名那一欄）：有人為了好看把一個名字從中間斷成兩半
 （`MY_LONG` 換行 `_NAME`），那會變成兩項，而且沒有辦法偵測。換行只能斷在分隔
 符號旁邊。
 
-**關鍵字裡不可以有 `\|`**。切出四欄以上會報錯；剛好切出三欄（關鍵字裡只有一個
-`\|`）抓不到 —— 唯一的徵兆是第三欄變成一個不像顏色的字串，所以
+**欄位標題和關鍵字裡不可以有 `\|`**。切出五欄以上會報錯；剛好切出四欄（其中一欄
+裡只有一個 `\|`）抓不到 —— 唯一的徵兆是最後一欄變成一個不像顏色的字串，所以
 `KNOWN_COLORS` 那個清單的警告其實是這個風險的安全網，不只是防打錯字。
+
+**`Variadic Table Name` 裡有、但規則一條都沒提到的表**：不會進 `runs`，只留一行
+WARN。因為消費端拒收空的規則陣列（`陣列是空的，一條規則也沒有`），那張表在上色
+腳本裡無處可去 —— 它要嘛是故意列著要走不上色那一支，要嘛是漏寫了，所以提醒但
+不當錯誤。
 
 ### 這三件事直接報錯、不「盡量解析」
 
@@ -2439,29 +2481,61 @@ python tools/get_variadic_tables.py --file saved.xml    # 離線解析存下來�
   "page_url": "...",
   "normal_table": [
     { "no": "1", "pattern": "FOO_TABLE",
-      "variadic_table_name": ["alpha", "beta"] }
+      "variadic_table_name": ["Retry Summary", "Error Summary"] }
   ],
   "highlight_table": [
-    { "no": "1", "pattern": "HI_TABLE",
-      "variadic_table_name": ["alpha", "beta"],
-      "rule": [
-        { "table": "alpha", "keyword": "ERROR", "color": "red" },
-        { "table": "beta",  "keyword": "WARN",  "color": null }
+    { "no": "1", "pattern": "PPS2_E27T_RDT",
+      "variadic_table_name": ["table1", "table2"],
+      "runs": [
+        { "title_filter": "table1",
+          "rules": [
+            { "title": "Result", "keyword": "unsupport", "color": "red" },
+            { "title": "Result", "keyword": "cmderror",  "color": "orange" }
+          ] },
+        { "title_filter": "table2",
+          "rules": [
+            { "title": "device info check", "keyword": "fail", "color": "red" }
+          ] }
       ] }
   ],
   "problems": []
 }
 ```
 
-`rule` 是**物件的陣列**，因為一條規則本來就有結構（表名、關鍵字、底色）。
-`table` 是那條規則指到的名字，一定出現在同一列的 `variadic_table_name` 裡 ——
-大小寫照 `variadic_table_name` 裡寫的那個為準，規則那邊打成 `ALPHA` 也會正規化
-成 `alpha`。
+**一個 `runs[]` 就是消費端跑一次**：`--title <title_filter> --rules <rules>`。
+`rules` 的形狀就是它 `--rules` 吃的形狀，**可以一字不改餵進去** —— 它用白名單
+擋不認得的欄位（只吃 `title` / `keyword` / `color`），所以這裡多塞一個 `table`
+整份就會被退掉。表名在外層的 `title_filter`。
 
-`color` 是 `null` 代表**沒寫**（用 default），不是字串 `"default"` ——「沒寫」和
-「寫了 default」要分得出來，不然哪天 default 的意思變了就追不回來。
+`rules` 裡的順序照頁面上寫的順序，**不能重排** —— 消費端是「由上往下，第一條
+符合的就算數」，順序就是優先順序。
+
+`runs` 的順序照 `variadic_table_name`，不是照規則出現的順序：那一欄的順序是
+填表的人看得到的，規則的順序不是。
+
+`color` 是 `null` 代表**沒寫** —— 消費端看到 `null` 會退回它自己的
+`DEFAULT_COLOUR`（目前是 `#ffd6d6`）。**不要寫成字串 `"default"`**，那不是一個
+顏色，消費端會在畫圖的時候才爆掉，離這裡很遠。
+
+表名的大小寫照 `variadic_table_name` 裡寫的那個為準 —— 規則那邊打成 `TABLE1`
+也會正規化成 `table1`。
 
 `no` 是**字串**不是數字 —— 有人寫 `01` 的話要留得住。
+
+### 怎麼餵給上色腳本
+
+`--rules` 的最外層**必須是陣列**，所以整份 JSON 不能直接給，要挑出那一段：
+
+```bash
+jq -c '.highlight_table[0].runs[0].rules' tools/variadic_tables.json > /tmp/rules.json
+```
+
+```bash
+python scripts/log_info/log_script/parsing_VariadicTable_Highlight.py --log run.log --title "table1" --rules /tmp/rules.json
+```
+
+`--rules` 也吃直接貼上來的一段 JSON（以 `[` 開頭就當 JSON），所以規則少的時候
+不用為它開一個檔。
 
 ### 退出碼
 
