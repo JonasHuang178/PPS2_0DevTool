@@ -50,6 +50,12 @@ Cloud 的根路徑會多一層 `/wiki`（`/wiki/rest/api/`），而且另有一�
 做轉換：該保留表格結構還是攤平、巨集要不要留、清單符號怎麼辦，每個功能的答案
 都不一樣，共用模組先砍一刀的話下一個呼叫端就得繞過去。
 
+要把 storage 拆成**表格**（列 × 格 × 段）或抓格子外的文字，用
+`confluence_table_utils` —— 它接在這一支後面，只吃字串、不連線：
+
+    storage = confluence_utils.get_page_body(url, token, page_id)
+    tables, texts, spans = confluence_table_utils.read_page(storage)
+
 **寫入時格式不同**：只有 storage 與 wiki 能寫（見 BODY_WRITE_FORMATS）。
 view 與 export_view 是渲染結果，寫回去會被當字面文字存起來。
 
