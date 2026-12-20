@@ -39,7 +39,14 @@ import os
 import re
 import sys
 
-from script_utils import logger
+try:
+    from script_utils import logger
+except ImportError:
+    # 自己在命令列上跑的時候，scripts/ 還不在 path 上（從工具進來的時候
+    # 入口腳本已經放好了）。
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__)))))
+    from script_utils import logger
 
 
 # --- 要標底色的條件 --------------------------------------------------------
@@ -55,7 +62,10 @@ from script_utils import logger
 #
 # 欄位標題找不到（那張表沒有這一欄）就當作沒有規則，照常輸出不上色。
 HIGHLIGHT_RULES = (
-    ("Result", "FAIL", "#ffd6d6"),
+    ("Result", "FAIL",  "#ffd6d6"),     # 淡紅
+    ("Result", "ERROR", "#ffd6d6"),
+    ("Result", "WARN",  "#fff0c2"),     # 淡黃
+    ("Status", "FAIL",  "#ffd6d6"),
 )
 
 # 關鍵字怎麼比。
@@ -73,11 +83,23 @@ MATCH_CASE = False
 DESCRIPTION = """把 log 裡的 Variadic Table 抓出來存成 PNG，並把符合條件的
 整列標上底色。
 
-條件寫在腳本最上面的 HIGHLIGHT_RULES，預設是「Result 這一欄含有 FAIL 的
-整列塗紅」。要改欄位、關鍵字或顏色就改那一張表；不同的條件建議各複製一支
-腳本，清單上就看得出誰是誰。
+預設的條件（由上往下比，第一條符合的就算數）：
 
-其餘行為和 parsing_VariadicTable 相同：圖是那幾行 log 的原樣。
+    Result 欄含有 FAIL   -> 整列淡紅 #ffd6d6
+    Result 欄含有 ERROR  -> 整列淡紅 #ffd6d6
+    Result 欄含有 WARN   -> 整列淡黃 #fff0c2
+    Status 欄含有 FAIL   -> 整列淡紅 #ffd6d6
+
+大小寫不分（`fail` 也算），表裡沒有那個欄位的話那一條就跳過。
+
+**從工具按下去就是跑這一組預設**，不用填任何東西。要換成自己的條件就在
+命令列上跑這支腳本，用 --rule 指定（可以給很多個，順序就是優先順序）：
+
+    python parsing_VariadicTable_Highlight.py --log <log 檔> \\
+        --rule "Result=FAIL:#ffd6d6" --rule "Owner=TBD:#fff0c2"
+
+只要給了 --rule，上面那組預設就整組不算數。其餘行為和
+parsing_VariadicTable 相同：圖是那幾行 log 的原樣。
 
 輸出：<log 的資料夾>/output/<腳本>/<pattern 名稱>/VariadicTable_<標題>.png
 """
@@ -454,19 +476,17 @@ def _picture_lines(table, header, rows):
     # 哪幾個 raw 的索引是資料列。header 與 rows 都是從 table["lines"] 解析
     # 出來的，而 lines 與 raw[1:] 一一對應，所以反過來標記得回去。
     colours = [None] * len(raws)
-    column = _column_index(header)
+    resolved = _resolve_rules(header)
 
-    if column is not None:
-        data_from = title_offset + _data_starts_at(table["lines"], len(header))
-        index = data_from
+    if resolved:
+        index = title_offset + _data_starts_at(table["lines"], len(header))
         for row in rows:
             while index < len(raws) and \
-                    not raws[index].rstrip().endswith("|") and \
                     not _is_row(table["lines"][index - title_offset]):
                 index += 1              # 跳過分隔線
             if index >= len(raws):
                 break
-            colours[index] = _colour_of(row, column)
+            colours[index] = _colour_of(row, resolved)
             index += 1
 
     lines = list(zip(raws, colours))
@@ -495,34 +515,39 @@ def _data_starts_at(lines, header_rows):
     return len(lines)
 
 
-def _column_index(header):
-    """規則要看的那一欄在第幾格；那張表沒有這一欄時回 None。
+def _resolve_rules(header):
+    """把規則表換算成 [(欄位位置, 關鍵字, 底色)]，順序照原本的。
 
-    只看表頭的第一列 —— 表頭佔兩行時，欄位名稱在第一行，第二行多半是單位。
+    **每一條規則各自找自己的欄位** —— 一張表上同時對 `Result` 和 `Owner`
+    下條件是常見的寫法，只認第一條的欄位會讓後面那些規則比到錯的格子。
+
+    只看表頭的第一列：表頭佔兩行時，欄位名稱在第一行，第二行多半是單位。
+    那張表沒有的欄位，那一條規則就跳過 —— 一份 log 裡好幾張表，只有一兩張
+    有 `Result` 欄是常態，不是錯誤。
     """
     if not header:
-        return None
+        return []
 
     titles = [cell.strip() for cell in header[0]]
-    for title, _keyword, _colour in HIGHLIGHT_RULES:
+    resolved = []
+
+    for title, keyword, colour in HIGHLIGHT_RULES:
         for index, cell in enumerate(titles):
             if _same(cell, title):
-                return index
-    return None
+                resolved.append((index, keyword, colour))
+                break
+
+    return resolved
 
 
 def _same(left, right):
     return left == right if MATCH_CASE else left.lower() == right.lower()
 
 
-def _colour_of(row, column):
-    """這一列該上什麼底色；沒有規則符合時回 None。"""
-    if column >= len(row):
-        return None
-
-    value = row[column]
-    for _title, keyword, colour in HIGHLIGHT_RULES:
-        if _matches(value, keyword):
+def _colour_of(row, resolved):
+    """這一列該上什麼底色；沒有規則符合時回 None。由上往下，第一條算數。"""
+    for column, keyword, colour in resolved:
+        if column < len(row) and _matches(row[column], keyword):
             return colour
     return None
 
@@ -677,3 +702,141 @@ def _output_path(folder, title, used):
         filename = "%s_%d%s" % (stem, used[name], ext)
 
     return os.path.join(folder, filename)
+
+
+# ===========================================================================
+# 自己在命令列上跑（工具不會走到這一段）
+# ===========================================================================
+#
+# 工具只吃上面那組預設。要換條件就從這裡進來 —— 預設那組不用動，所以別人
+# 從工具按下去的結果不會被你的條件改掉。
+#
+# 這一段只做一件事：把命令列參數換算成和工具一模一樣的 `inputs`，然後呼叫
+# 同一個 run()。解析、畫圖的邏輯一行都不複製 —— 兩個入口共用一份程式，才
+# 不會改了一邊忘了另一邊。
+
+def _parse_rule(text):
+    """把 `Result=FAIL:#ffd6d6` 換成 ("Result", "FAIL", "#ffd6d6")。
+
+    欄位名稱切第一個 `=`，顏色切**最後一個** `:` —— 關鍵字裡有冒號
+    （`FAIL: timeout`）的時候，切第一個會把關鍵字切斷。
+    """
+    if "=" not in text:
+        raise ValueError("少了 `=`，格式是 欄位=關鍵字:色碼")
+
+    title, rest = text.split("=", 1)
+    if ":" not in rest:
+        raise ValueError("少了 `:`，格式是 欄位=關鍵字:色碼")
+
+    keyword, colour = rest.rsplit(":", 1)
+
+    for name, value in (("欄位", title), ("關鍵字", keyword), ("色碼", colour)):
+        if not value.strip():
+            raise ValueError("%s 是空的" % name)
+
+    return (title.strip(), keyword.strip(), colour.strip())
+
+
+def _standalone_inputs(log_path, source_path):
+    """組一份和 log_info_run_log_script.py 給的同形狀的 inputs。"""
+    from log_info import export_document
+
+    document, _ok, _failed = export_document.build_document(
+        [log_path], source_path)
+
+    name = os.path.splitext(os.path.basename(os.path.abspath(__file__)))[0]
+    relative = os.path.relpath(
+        os.path.abspath(__file__),
+        os.path.dirname(os.path.abspath(__file__)))
+    relative = os.path.splitext(relative)[0].replace(os.sep, "/")
+
+    return {
+        "log":            document["logs"][0],
+        "log_path":       log_path,
+        "source_path":    document["source_path"],
+        # 這支腳本不用這兩個服務，所以不去碰設定檔 —— 命令列上跑不該需要
+        # 使用者的 Jira token。
+        "jira":           None,
+        "gitlab":         None,
+        "script_name":    name,
+        "script_relpath": relative,
+        "script_path":    os.path.abspath(__file__),
+    }
+
+
+def _main(argv=None):
+    # 下面會換掉這三個的值，再呼叫同一個 run()。run() 自己不知道這些值是
+    # 寫死的還是從命令列來的，所以兩個入口跑出來的結果一定一致。
+    global HIGHLIGHT_RULES, MATCH_MODE, MATCH_CASE
+
+    import argparse
+
+    parser = argparse.ArgumentParser(
+        description="把 log 裡的 Variadic Table 畫成 PNG，符合條件的整列上底色。",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""不給 --rule 就用腳本裡的預設：
+%s
+
+例：
+  %%(prog)s --log run.log
+  %%(prog)s --log run.log --rule "Result=FAIL:#ffd6d6" --rule "Owner=TBD:#fff0c2"
+""" % "\n".join("  %-8s 含有 %-6s -> %s" % rule for rule in HIGHLIGHT_RULES))
+
+    parser.add_argument("--log", required=True, help="要處理的 log 檔")
+    parser.add_argument(
+        "--rule", action="append", metavar="欄位=關鍵字:色碼",
+        help="一條規則給一個 --rule，順序就是優先順序。"
+             "給了任何一個就整組取代腳本裡的預設")
+    parser.add_argument(
+        "--match-mode", choices=("contains", "equals"), default=MATCH_MODE,
+        help="關鍵字是「含有」還是「一字不差」（預設 %(default)s）")
+    parser.add_argument(
+        "--match-case", action="store_true",
+        help="比對時分大小寫（預設不分）")
+    parser.add_argument(
+        "--title", default=TITLE_FILTER, metavar="標題",
+        help="只處理這幾張表，逗號隔開（預設全部）")
+    parser.add_argument(
+        "--source-path", metavar="資料夾",
+        help="log 的根目錄（預設是 log 所在的資料夾）")
+    parser.add_argument("-v", "--verbose", action="store_true",
+                        help="印出 debug 訊息")
+
+    args = parser.parse_args(argv)
+
+    if args.verbose:
+        logger.set_verbose(True)
+
+    if not os.path.isfile(args.log):
+        parser.error("log 檔案不存在：%s" % args.log)
+
+    if args.rule:
+        rules = []
+        for index, text in enumerate(args.rule, 1):
+            try:
+                rules.append(_parse_rule(text))
+            except ValueError as exc:
+                parser.error("第 %d 個 --rule「%s」：%s" % (index, text, exc))
+        HIGHLIGHT_RULES = tuple(rules)
+
+    MATCH_MODE = args.match_mode
+    MATCH_CASE = args.match_case
+
+    log_path = os.path.abspath(args.log)
+    inputs = _standalone_inputs(
+        log_path, args.source_path or os.path.dirname(log_path))
+    inputs["argument"] = args.title
+
+    try:
+        print(run(inputs))
+    except RuntimeError as exc:
+        # 畫不出來（多半是沒裝 Pillow）。訊息本身已經說了該做什麼。
+        sys.stderr.write("%s\n" % exc)
+        return 1
+
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(_main())
+

@@ -78,7 +78,7 @@ def run(inputs):
 | 檔案 | 做什麼 |
 |---|---|
 | `parsing_VariadicTable.py` | 把 main 區段裡的 Variadic Table 抓出來，每一張畫成一張 PNG |
-| `parsing_VariadicTable_Highlight.py` | 同上，但符合條件的整列會上底色（預設 `Result` 欄含 `FAIL` → 淡紅）|
+| `parsing_VariadicTable_Highlight.py` | 同上，但符合條件的整列會上底色；工具吃預設，要客製就自己跑命令列 |
 
 ### parsing_VariadicTable
 
@@ -162,37 +162,57 @@ log_script/VUC_Validation/parsing_ICV.py
 ### parsing_VariadicTable_Highlight
 
 跟 `parsing_VariadicTable` 畫的是同一張圖，差別只在**符合條件的那一列會上
-底色**。條件寫在腳本最上面的一張表裡，不走 UI ——
+底色**。兩個入口：
+
+| 怎麼跑 | 用哪一組條件 |
+|---|---|
+| 工具的 Execute Log Script | 腳本裡的預設，不用填任何東西 |
+| 自己在命令列上跑 | `--rule` 指定的，預設整組不算數 |
+
+#### 預設
 
 ```python
 HIGHLIGHT_RULES = (
-    ("Result", "FAIL", "#ffd6d6"),
+    ("Result", "FAIL",  "#ffd6d6"),     # 淡紅
+    ("Result", "ERROR", "#ffd6d6"),
+    ("Result", "WARN",  "#fff0c2"),     # 淡黃
+    ("Status", "FAIL",  "#ffd6d6"),
 )
 MATCH_MODE = "contains"   # 或 "equals"
 MATCH_CASE = False
 ```
 
 一條規則三格：**欄位標題、關鍵字、底色**。由上往下比，第一條符合的就算
-數，所以要把特例寫在前面：
+數，所以特例寫前面。這一組也原樣寫在 `DESCRIPTION` 裡，所以在工具的對話框
+上選到這一支就看得到現在會塗什麼。
 
-```python
-HIGHLIGHT_RULES = (
-    ("Result", "FAIL",  "#ffd6d6"),
-    ("Result", "RETRY", "#fff0c2"),
-    ("Result", "PASS",  "#dcf5dc"),
-)
+#### 自己帶條件
+
+```bash
+python parsing_VariadicTable_Highlight.py --log run.log \
+    --rule "Result=FAIL:#ffd6d6" \
+    --rule "Owner=TBD:#cfe3ff"
 ```
 
-幾件事先講清楚：
+一條規則一個 `--rule`，命令列上的順序就是優先順序。格式 `欄位=關鍵字:色
+碼` —— 欄位切第一個 `=`，色碼切**最後一個** `:`，所以關鍵字裡有冒號
+（`FAIL: timeout`）也沒問題。寫壞的那一條會指名是第幾個、壞在哪裡。
 
+其他：`--match-mode contains|equals`、`--match-case`、`--title`（只處理某
+幾張表，逗號隔開）、`--source-path`、`-v`。
+
+命令列那一段只把參數換算成和工具一模一樣的 `inputs`，然後呼叫**同一個**
+`run()` —— 不複製任何解析或畫圖的邏輯。所以同樣的 log，工具跑出來的圖和
+`--log` 不帶 `--rule` 跑出來的圖是 byte 相同的。
+
+#### 幾件事先講清楚
+
+* **每一條規則各自找自己的欄位**，所以一張表上同時對 `Result` 和 `Owner`
+  下條件是可以的。
 * 看的是**表頭的第一列**。表頭佔兩行時（第二行多半是單位）名稱在第一行。
-* 欄位名稱找不到時，那張表就整張不上色 —— 一份 log 裡好幾張表，只有一兩
-  張有 `Result` 欄是常態，不是錯誤。
+* 欄位名稱找不到時那一條就跳過 —— 一份 log 裡好幾張表，只有一兩張有
+  `Result` 欄是常態，不是錯誤。
 * 塗的是**整列**，而且左右貼齊圖的邊。只塗文字那一段的話，長短不一的列會
   塗出一個鋸齒狀的色塊。
-* 底色吃 Pillow 認得的顏色字串：`#ffd6d6`、`"pink"` 都行。淡一點的顏色比
-  較好 —— 字是黑的，底色一深就看不清楚。
-
-為什麼不做成 UI 輸入？因為一條規則就三個值，而要用的人通常不只一條，又每
-次都一樣。做成輸入框等於每跑一次就重打一遍；寫在腳本裡則是改一次、以後每
-個人跑都對。真的要分兩套條件，複製一份腳本改檔名就是第二套。
+* 底色吃 Pillow 認得的顏色字串：`#ffd6d6`、`pink` 都行。淡一點的比較好 ——
+  字是黑的，底色一深就看不清楚。
