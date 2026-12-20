@@ -5,7 +5,8 @@ log 清單上**任一份** log 按右鍵 → `Execute Log Script` → 選一個�
 
 ```
 log_script/
-└── Show Summary/        {log_script.py}
+├── Show Summary/          {log_script.py}
+└── Get Variadic Table/    {log_script.py}
 ```
 
 **一個資料夾就是一個腳本**，資料夾名稱就是選單上顯示的名稱 —— 沒有註冊表要
@@ -42,3 +43,45 @@ def run(inputs):
 
 解析不出來的 log 也會交給腳本（`entry["parsed"]` 是 `false`）—— 「這份讀不
 出來」往往正是使用者想用腳本查的事，先擋掉的話那條路就斷了。
+
+## 現成的兩個
+
+| 資料夾 | 做什麼 |
+|---|---|
+| `Show Summary` | 把那一份 log 的重點整理成幾行字（也是最小的範本）|
+| `Get Variadic Table` | 把 main 區段裡的 Variadic Table 抓出來，每一張畫成一張 PNG |
+
+### Get Variadic Table
+
+認的是這個形狀（`Table` 與舊 log 的 `Tabvle` 都收）：
+
+```
+Variadic Table (Format 1) - Retry Summary
+--------------------
+| No | name | sum |
+--------------------
+|  1 | John  |  10 |
+--------------------
+```
+
+**切到哪裡為止**：從標題那一行往下，只要還是分隔線或 `|` 開頭的列就繼續。
+不數「第幾條分隔線」—— 表頭變兩列、或空表少一段，數數量的版本會從那裡斷
+掉，而斷掉的結果看起來是一張正常的小表。最後一行不是分隔線就表示 log 在這
+張表中間斷了，內容照樣留著，只是標記出來。
+
+第一組（上框線與中框線之間）是表頭，其餘都是資料。
+
+輸出 `VariadicTable_<標題>.png`，和 log 放在同一個資料夾，標題裡的空白換成
+底線；同一個標題出現第二次會加序號，不覆蓋前一張。
+
+腳本最上面可以改的：`TITLE_FILTER`（只產哪幾張，逗號隔開；空的 = 全部）、
+`NOISE_TOLERANCE`（表格中間容許夾幾行不相干的訊息）、`FORMATS`（一種格式
+一支解析函式）、字型與配色。
+
+**字型**：清單依序找 —— 同資料夾裡自備的 `DejaVuSansMono.ttf`、Windows 的
+`consola.ttf`、Linux 的 DejaVu / Liberation，全部找不到就用 Pillow 內建的
+點陣字。**兩邊要畫出一模一樣的圖就自備一個字型檔**：系統字型在 Windows 與
+Linux 上不是同一套，字寬不同，圖的尺寸就不同。
+
+畫圖需要 Pillow（`pip install pillow`）。沒裝不會在匯入時爆掉，而是按下去
+之後回一則說得清楚的錯誤。

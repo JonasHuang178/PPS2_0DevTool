@@ -10,3 +10,7 @@
 # 的錯誤，使用者在訊息框上看得到「請執行 pip install requests」。
 
 requests>=2.20
+
+# Log Script「Get Variadic Table」要用它把表格畫成 PNG。只有那一支用得到，
+# 沒裝的話是按下去才回一則「請執行 pip install pillow」，不影響其餘功能。
+pillow>=9.0
