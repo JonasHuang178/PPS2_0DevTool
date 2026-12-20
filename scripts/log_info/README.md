@@ -103,3 +103,4 @@
 | `v3.40.0` | 2026-12-20 | Highlight 的客製條件從 `--rule 欄位=關鍵字:色碼` 改成 `--rules` 吃 JSON（檔名或直接一段）：`title`、`keyword` 必填，`color` 選填（省略用 `DEFAULT_COLOUR`）；陣列順序即優先順序，錯誤會指出第幾條的哪一格 |
 | `v3.40.1` | 2026-12-20 | `log_script/` 的每一支腳本各有一份同名的 `.md`（用法、條件、可改的常數、產出位置）；`log_script/README.md` 收斂成機制說明與索引 |
 | `v3.40.2` | 2026-12-20 | `parsing_VariadicTable_Highlight.md` 改成完整獨立的一份（原本只寫與另一支的差異）；`log_script/README.md` 加上「每一份都要能單獨看完」的規範 |
+| `v3.41.0` | 2026-12-20 | 兩支 Variadic Table 腳本除了 PNG，也把同一批行存一份同名的 `.txt`（可 grep、可 diff、可貼 Jira）。由 `OUTPUTS` 決定產哪些，預設兩種都產；Highlight 多一個 `--png-only`。只留 `"text"` 時連 Pillow 都不用裝 |

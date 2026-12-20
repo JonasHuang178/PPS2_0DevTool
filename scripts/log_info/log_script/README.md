@@ -93,5 +93,5 @@ def run(inputs):
 
 | 腳本 | 做什麼 | 說明 |
 |---|---|---|
-| `parsing_VariadicTable.py` | 把 main 區段裡的 Variadic Table 抓出來，每一張畫成一張 PNG | [`parsing_VariadicTable.md`](parsing_VariadicTable.md) |
-| `parsing_VariadicTable_Highlight.py` | 同上，但符合條件的整列會上底色；工具吃預設，要客製就自己跑命令列 | [`parsing_VariadicTable_Highlight.md`](parsing_VariadicTable_Highlight.md) |
+| `parsing_VariadicTable.py` | 把 main 區段裡的 Variadic Table 抓出來，每一張存成一張 PNG 和一份同名的純文字 | [`parsing_VariadicTable.md`](parsing_VariadicTable.md) |
+| `parsing_VariadicTable_Highlight.py` | 同上，但符合條件的整列在圖上會有底色；工具吃預設，要客製就自己跑命令列 | [`parsing_VariadicTable_Highlight.md`](parsing_VariadicTable_Highlight.md) |

@@ -9,7 +9,8 @@
 語法。要好幾種條件的話，複製這一支、改那張表、取個看得懂的檔名 —— 清單上
 一眼看得出誰是誰，而使用者只要選一支。
 
-把 log 的 main 區段裡的 Variadic Table 抓出來，每一張畫成一張 PNG。
+把 log 的 main 區段裡的 Variadic Table 抓出來，每一張畫成一張 PNG，並把
+同一批行存一份同名的純文字（純文字沒有底色）。
 
 畫出來的是**那幾行 log 的原樣**（連 `[ MSG ]` 前綴一起），像把那一段畫面
 截下來 —— 不重排、不上色、不重畫表格框線。所以圖上看到的和 log 裡的一字
@@ -110,7 +111,9 @@ title 與 keyword 必填，color 省略就用腳本裡的 DEFAULT_COLOUR；陣�
 就是優先順序。只要給了 --rules，上面那組預設就整組不算數。其餘行為和
 parsing_VariadicTable 相同：圖是那幾行 log 的原樣。
 
-輸出：<log 的資料夾>/output/<腳本>/<pattern 名稱>/VariadicTable_<標題>.png
+輸出：<log 的資料夾>/output/<腳本>/<pattern 名稱>/ 底下，一張表兩個檔案
+VariadicTable_<標題>.png 與同名的 .txt（純文字那一份可以搜尋、可以 diff、
+可以貼進 Jira）。只要圖的話，命令列加 --png-only。
 """
 
 
@@ -175,6 +178,25 @@ NOISE_TOLERANCE = 0
 # {pattern}、{log}。
 OUTPUT_DIR  = "output/{script}/{pattern}"
 OUTPUT_NAME = "VariadicTable_{title}.png"
+
+# 一張表產出哪些東西。預設兩種都要。
+#
+#   "png"   畫成圖
+#   "text"  同樣那幾行，存成純文字
+#
+# 純文字那一份是給 grep、diff、貼進 Jira/Confluence 用的 —— 圖好看，但沒
+# 辦法搜尋，也沒辦法比較兩次跑出來差在哪。拿掉 "text" 就只產圖；拿掉
+# "png" 就只產文字（這時連 Pillow 都不用裝）。
+OUTPUTS = ("png", "text")
+
+OUTPUT_TEXT_NAME = "VariadicTable_{title}.txt"
+
+# 純文字那一份的編碼與換行。
+#
+# 換行用 \n：Windows 的記事本從 2018 起就看得懂，而 \r\n 會讓 Linux 上的
+# diff 每一行都顯示有差。公司內部的檢視工具真的只吃 \r\n 的話，改這一行。
+TEXT_ENCODING = "utf-8"
+TEXT_NEWLINE  = "\n"
 
 # pattern 名稱讀不出來時（log 解析不完整）用這個，不留空資料夾名。
 UNKNOWN_PATTERN = "unknown-pattern"
@@ -247,6 +269,10 @@ BARE_PREFIX_RE = re.compile(r"^\s*(?:\[[^\]]*\]\s*)+")
 def run(inputs):
     log_path = inputs["log_path"]
 
+    if "png" not in OUTPUTS and "text" not in OUTPUTS:
+        return ("OUTPUTS 裡 \"png\" 和 \"text\" 都沒有，跑完不會留下任何東西。"
+                "至少要留一個。")
+
     # 畫面上之後會傳進來的那個值優先；現在還沒有，所以多半是 TITLE_FILTER。
     wanted = _wanted_titles(inputs.get("argument") or TITLE_FILTER)
 
@@ -299,11 +325,16 @@ def run(inputs):
             continue
 
         picture = _picture_lines(table, header, rows)
-        path = _output_path(folder, table["title"], used)
-        try:
-            _draw(path, picture)
-        except RuntimeError as exc:
-            return str(exc)     # 缺 Pillow 之類，整支停下來比畫一半有用
+        paths = _output_paths(folder, table["title"], used)
+
+        if "png" in paths:
+            try:
+                _draw(paths["png"], picture)
+            except RuntimeError as exc:
+                return str(exc)     # 缺 Pillow 之類，整支停下來比畫一半有用
+
+        if "text" in paths:
+            _write_text(paths["text"], [text for text, _colour in picture])
 
         made += 1
         note = []
@@ -313,11 +344,13 @@ def run(inputs):
             note.append("沒有收尾的分隔線，表格可能不完整")
 
         out.append("%s：%d 列 -> %s%s"
-                   % (label, len(rows), os.path.basename(path),
+                   % (label, len(rows),
+                      "、".join(os.path.basename(path)
+                                for path in paths.values()),
                       ("（%s）" % "、".join(note)) if note else ""))
 
     out.append("")
-    out.append("共 %d 張，輸出在：%s" % (made, folder))
+    out.append("共 %d 張表，輸出在：%s" % (made, folder))
     return "\n".join(out)
 
 
@@ -700,17 +733,36 @@ def _output_dir(inputs):
     return folder
 
 
-def _output_path(folder, title, used):
-    """輸出路徑。同一個標題第二張之後加序號，不覆蓋前一張。"""
+def _output_paths(folder, title, used):
+    """這張表要產的檔案，{"png": 路徑, "text": 路徑}，只含 OUTPUTS 要的。
+
+    同一個標題第二張之後加序號，不覆蓋前一張。序號**算在標題上**而不是各
+    自算，所以同一張表的圖和文字一定配成對（`_2.png` 配 `_2.txt`）。
+    """
     name = _safe(title) or "untitled"
     used[name] = used.get(name, 0) + 1
+    index = used[name]
 
-    filename = OUTPUT_NAME.format(title=name)
-    if used[name] > 1:
-        stem, ext = os.path.splitext(filename)
-        filename = "%s_%d%s" % (stem, used[name], ext)
+    paths = {}
+    for kind, template in (("png", OUTPUT_NAME), ("text", OUTPUT_TEXT_NAME)):
+        if kind not in OUTPUTS:
+            continue
+        filename = template.format(title=name)
+        if index > 1:
+            stem, ext = os.path.splitext(filename)
+            filename = "%s_%d%s" % (stem, index, ext)
+        paths[kind] = os.path.join(folder, filename)
 
-    return os.path.join(folder, filename)
+    return paths
+
+
+def _write_text(path, lines):
+    """把那幾行原樣寫成純文字。
+
+    和圖上看到的是同一批行 —— 兩份對不起來的話，拿文字去搜尋就沒有意義。
+    """
+    with io.open(path, "w", encoding=TEXT_ENCODING, newline="") as handle:
+        handle.write(TEXT_NEWLINE.join(lines) + TEXT_NEWLINE)
 
 
 # ===========================================================================
@@ -841,7 +893,7 @@ def _standalone_inputs(log_path, source_path):
 def _main(argv=None):
     # 下面會換掉這三個的值，再呼叫同一個 run()。run() 自己不知道這些值是
     # 寫死的還是從命令列來的，所以兩個入口跑出來的結果一定一致。
-    global HIGHLIGHT_RULES, MATCH_MODE, MATCH_CASE
+    global HIGHLIGHT_RULES, MATCH_MODE, MATCH_CASE, OUTPUTS
 
     import argparse
 
@@ -869,6 +921,9 @@ def _main(argv=None):
         "--rules", metavar="JSON 或檔名",
         help="條件表，一段 JSON 或一個 .json 檔。陣列的順序就是優先順序。"
              "給了就整組取代腳本裡的預設")
+    parser.add_argument(
+        "--png-only", action="store_true",
+        help="只產 PNG，不產純文字（預設兩種都產）")
     parser.add_argument(
         "--match-mode", choices=("contains", "equals"), default=MATCH_MODE,
         help="關鍵字是「含有」還是「一字不差」（預設 %(default)s）")
@@ -900,6 +955,9 @@ def _main(argv=None):
 
     MATCH_MODE = args.match_mode
     MATCH_CASE = args.match_case
+
+    if args.png_only:
+        OUTPUTS = ("png",)
 
     log_path = os.path.abspath(args.log)
     inputs = _standalone_inputs(

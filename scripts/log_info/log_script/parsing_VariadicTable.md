@@ -1,6 +1,7 @@
 # parsing_VariadicTable.py
 
-把 log 裡的 Variadic Table 抓出來，每一張存成一張 PNG。
+把 log 裡的 Variadic Table 抓出來，每一張存成**一張 PNG 和一份同名的純
+文字**。
 
 **圖是那幾行 log 的原樣**，連 `[ MSG ]` 前綴一起畫進去，像把那一段畫面截
 下來 —— 不重排、不上色、不重畫框線。拿去貼報告時不會有「這是工具畫的還是
@@ -22,7 +23,7 @@ log 裡本來就有的」這種疑問。
 
 | | |
 |---|---|
-| Pillow | `pip install pillow`。沒裝不會在載入時爆掉，而是按下去之後回一則說得清楚的錯誤 |
+| Pillow | **只有要產 PNG 時才需要**（`pip install pillow`）。沒裝不會在載入時爆掉，而是按下去之後回一則說得清楚的錯誤。`OUTPUTS` 只留 `"text"` 的話不用裝 |
 | 字型 | 系統現成的等寬字型，見下面「字型」 |
 
 ## 認得的格式
@@ -55,9 +56,21 @@ Variadic Table (Format 1) - Retry Summary
 
 ## 輸出
 
+一張表兩個檔案，放在同一個資料夾：
+
 ```
-<log 的資料夾>/output/<腳本>/<pattern 名稱>/VariadicTable_<標題>.png
+<log 的資料夾>/output/<腳本>/<pattern 名稱>/
+├── VariadicTable_<標題>.png      圖
+└── VariadicTable_<標題>.txt      同樣那幾行，純文字
 ```
+
+純文字那一份是給 **grep、diff、貼進 Jira/Confluence** 用的 —— 圖好看，但
+沒辦法搜尋，也沒辦法比較兩次跑出來差在哪。兩份的內容是同一批行，對不起來
+的話拿文字去搜尋就沒有意義。
+
+**只要圖**的話，把腳本最上面的 `OUTPUTS` 改成 `("png",)`；只要文字就改成
+`("text",)`（這時連 Pillow 都不用裝）。兩個都拿掉會被擋下來 —— 跑完什麼都
+沒留下，不如直接講。
 
 `<腳本>` 是它在 `log_script/` 底下的**相對路徑**（去掉 `.py`），所以放在
 子資料夾裡的腳本會多一層：
@@ -70,15 +83,19 @@ log_script/VUC_Validation/parsing_ICV.py
 兩個子資料夾裡可以有同名的腳本，只用檔名的話它們會寫進同一個地方。
 
 一個 `output/` 收所有腳本的產出，底下再依腳本、依 pattern 分 —— 同一個資
-料夾裡放了好幾份 log 時，不分的話幾支腳本的圖會混在一起，而檔名裡看不出
-是誰產的；log 本身也不會被一堆 `.png` 淹掉。
+料夾裡放了好幾份 log 時，不分的話幾支腳本的產出會混在一起，而檔名裡看不
+出是誰產的；log 本身也不會被一堆檔案淹掉。
 
 | 情況 | 會怎樣 |
 |---|---|
 | 標題有空白 | 換成底線 |
 | pattern 名稱讀不出來 | 用 `unknown-pattern` |
-| 同一個標題在**同一次執行**裡出現兩次 | 第二張之後加序號，不覆蓋 |
-| 同一隻 pattern 的**兩份 log** | 寫進同一個資料夾，同名的圖會被後跑的覆蓋。兩份都要留就在 `OUTPUT_DIR` 多一層 `{log}` |
+| 同一個標題在**同一次執行**裡出現兩次 | 第二組之後加序號（`_2.png` 配 `_2.txt`）。序號算在標題上，所以圖和文字一定配成對 |
+| 同一隻 pattern 的**兩份 log** | 寫進同一個資料夾，同名的會被後跑的覆蓋。兩份都要留就在 `OUTPUT_DIR` 多一層 `{log}` |
+
+純文字是 UTF-8、換行 `\n`（`TEXT_ENCODING` / `TEXT_NEWLINE`）。用 `\n` 是
+因為 Windows 的記事本從 2018 起就看得懂，而 `\r\n` 會讓 Linux 上的 diff
+每一行都顯示有差。公司內部的檢視工具真的只吃 `\r\n` 的話，改那一行。
 
 ## 可以改的
 
@@ -92,7 +109,9 @@ log_script/VUC_Validation/parsing_ICV.py
 | `SEPARATOR_RE` / `ROW_PREFIX` | `^-{3,}$` / `\|` | 框線與資料列怎麼認 |
 | `NOISE_TOLERANCE` | `0` | 表格中間最多容忍幾行雜訊 |
 | `FORMATS()` | `{1: parse_pipe_table}` | 一種 Format 一支解析函式 |
-| `OUTPUT_DIR` / `OUTPUT_NAME` | 見上 | 輸出位置與檔名。版型裡可以用 `{script}`、`{script_name}`、`{pattern}`、`{log}` |
+| `OUTPUTS` | `("png", "text")` | 要產哪些東西。拿掉一個就只產另一個 |
+| `OUTPUT_DIR` / `OUTPUT_NAME` / `OUTPUT_TEXT_NAME` | 見上 | 輸出位置與兩種檔名。版型裡可以用 `{script}`、`{script_name}`、`{pattern}`、`{log}` |
+| `TEXT_ENCODING` / `TEXT_NEWLINE` | `utf-8` / `\n` | 純文字那一份的編碼與換行 |
 | `FONT_CANDIDATES` / `FONT_SIZE` | 見下 | 字型 |
 | `MARGIN` / `LINE_SPACING` | `12` / `4` | 版面留白 |
 | `BACKGROUND` / `TEXT_COLOR` | 白 / 黑 | 顏色 |
