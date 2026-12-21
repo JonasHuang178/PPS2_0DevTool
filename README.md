@@ -274,6 +274,11 @@ qmake PPS2_0DevTool.pro && make
 階段爆掉，`gitlab_utils` 會延到真正呼叫時才拋出一則說得清楚的錯誤（若在匯入階段拋，
 結果 JSON 根本來不及產生，Qt 端只會顯示「腳本沒有回傳結果」）。
 
+`tools/run_variadic_tables.py` 去跑的那兩支腳本（在 add-log-info-tab 上）要畫 PNG，
+所以那一條路徑額外需要 **Pillow**（`python -m pip install pillow`）。同樣是裝在哪個
+直譯器裡是重點，而且它沒裝的時候那兩支腳本的退出碼仍然是 0 —— 詳見
+[tools/README.md](tools/README.md) 第 9 節。
+
 圖示不在這個清單裡 —— 它內嵌在執行檔內，不需要也不會去讀外部圖檔。
 
 ---

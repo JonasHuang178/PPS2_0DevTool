@@ -424,8 +424,79 @@ def normal_argv(script, log_path, titles, args):
     return argv
 
 
-def run_script(argv, dry_run, what=""):
-    """跑一次。回 0＝好，非 0＝這一次不算數。"""
+# 「為什麼什麼都沒產出」那段說明講過了沒有。
+_SAID_WHY = False
+
+# 這一輪下來一共動到幾個檔。`--all-patterns` 下單一一次沒產出是正常的
+# （那本來就是別隻 log 的列），但**一次都沒產出**不是。
+_MADE = 0
+
+
+def have_pillow(python):
+    """那一個 Python 裝了 Pillow 沒有。回 (有沒有, 版本或錯誤)。
+
+    要在開跑之前問，是因為沒裝的時候那兩支腳本**退出碼是 0**，訊息又印在
+    stdout，所以子行程回什麼都看不出來 —— 一張圖都沒產卻報「成功」。
+    """
+    try:
+        done = subprocess.run(
+            [python, "-c", "import PIL; print(PIL.__version__)"],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    except OSError as exc:
+        return False, "叫不動 %s：%s" % (python, exc)
+
+    if done.returncode:
+        detail = (done.stderr or b"").decode("utf-8", "replace").strip()
+        return False, detail.splitlines()[-1] if detail else "import PIL 失敗"
+    return True, (done.stdout or b"").decode("utf-8", "replace").strip()
+
+
+def files_under(folder):
+    """那棵樹裡每一個檔的 {路徑: (大小, mtime)}。資料夾不在就回空的。
+
+    拿來做「這一次到底產了什麼」的前後比對。不自己推輸出資料夾的路徑 ——
+    那是消費端的規則（`output/{腳本}/{pattern}`），推錯了反而會講出假話。
+    """
+    out = {}
+    for root, _dirs, names in os.walk(folder):
+        for name in names:
+            full = os.path.join(root, name)
+            try:
+                stat = os.stat(full)
+            except OSError:
+                continue
+            out[full] = (stat.st_size, stat.st_mtime)
+    return out
+
+
+def report_output(before, folder, where):
+    """比對前後，把這一次產出的檔案講出來。回新增/改動的檔數。"""
+    after = files_under(folder)
+    made = sorted(name for name, mark in after.items()
+                  if before.get(name) != mark)
+
+    pngs = [name for name in made if name.lower().endswith(".png")]
+    logger.debug("%s：這一次動到 %d 個檔（PNG %d 個），看的是 %s",
+                 where, len(made), len(pngs), folder)
+    for name in made:
+        logger.debug("  產出：%s", name)
+
+    if made and not pngs:
+        logger.warn("%s：產了 %d 個檔，但一張 PNG 都沒有。"
+                    % (where, len(made)))
+    return len(made)
+
+
+def run_script(argv, dry_run, what="", watch=None, strict=True):
+    """跑一次。回 0＝好，非 0＝這一次不算數。
+
+    watch 是要盯的輸出資料夾（給了就前後比一次）。**跑完什麼都沒產出算
+    失敗**，就算子行程回 0 也一樣 —— 沒裝 Pillow 的時候它們就是回 0 但一個
+    檔也不留，而「跑了 3 次，失敗 0 次」配上空的資料夾是最難查的一種回報。
+
+    strict=False 時「什麼都沒產出」只是 WARN。`--all-patterns` 就是這種情形：
+    那是「不要篩，全部跑」的意思，別隻 log 的列本來就產不出東西。
+    """
     shown = " ".join(shlex.quote(one) for one in argv)
 
     if dry_run:
@@ -434,6 +505,7 @@ def run_script(argv, dry_run, what=""):
         return 0
 
     logger.debug("跑：%s", shown)
+    before = files_under(watch) if watch else None
     try:
         # 子行程自己會把結果印出來，這裡不接管它的輸出，但 stderr 要留起來
         # —— argparse 的「認不得這個旗標」就印在那裡，而那一句指得出得很準。
@@ -456,7 +528,37 @@ def run_script(argv, dry_run, what=""):
             logger.error("不上色那一支的命令列入口是 add-log-info-tab 上「log_info："
                          "parsing_VariadicTable 也加上命令列入口」那個 commit "
                          "之後才有的，把那個 branch 更新到最新再跑一次。")
-    return done.returncode
+        return done.returncode
+
+    if watch is None:
+        return 0
+
+    global _MADE
+    made = report_output(before, watch, what or os.path.basename(argv[1]))
+    _MADE += made
+    if made:
+        return 0
+
+    # 子行程說成功，但資料夾裡一個檔也沒多。
+    say = logger.error if strict else logger.warn
+    say("%s：跑完了，但 %s 裡一個檔也沒多出來。"
+        % (what or os.path.basename(argv[1]), watch))
+
+    if not strict:
+        # --all-patterns：說一聲就好，不算失敗。
+        return 0
+
+    # 理由只講一次。三次都沒產出的時候，同一段話印三遍只是把子行程
+    # 自己的訊息擠掉。
+    global _SAID_WHY
+    if not _SAID_WHY:
+        _SAID_WHY = True
+        logger.error("子行程自己回的是 0 —— 它把「畫不出來」當成訊息印在上面"
+                     "那幾行，不是當成錯誤，所以要看它的輸出才知道發生了什麼。")
+        logger.error("常見的兩個原因：沒裝 Pillow（上面會有一句 WARN），或是要"
+                     "的標題不在這份 log 裡（子行程會印「跳過（不在指定的"
+                     "標題裡）」）。")
+    return 1
 
 
 # ===========================================================================
@@ -767,6 +869,25 @@ def main():
                         "跑就加 --all-patterns，或用 --pattern 自己指定。"
                         "細節看 --show-pattern。")
 
+    # 輸出落在 log 旁邊的 output/ 裡（消費端的規則）。盯整棵樹，不自己推
+    # 裡面的層次 —— 推錯了比不推更糟。
+    watch = os.path.join(args.source_path or os.path.dirname(log_path),
+                         "output")
+    logger.debug("輸出看這裡：%s", watch)
+
+    # 沒裝 Pillow 的時候那兩支腳本**退出碼是 0**，訊息只印在 stdout，一張
+    # 圖也不留 —— 不先問的話這一支會跟著報「跑了 N 次，失敗 0 次」。
+    if not args.dry_run:
+        ok, detail = have_pillow(args.python)
+        if ok:
+            logger.debug("Pillow %s（%s）", detail, args.python)
+        else:
+            logger.warn("要跑的那個 Python 沒有 Pillow，畫不出 PNG：%s" % detail)
+            logger.warn("裝在**這一個** Python 裡：%s -m pip install pillow"
+                        % args.python)
+            logger.warn("那兩支腳本畫不出來的時候退出碼是 0，所以下面每一次會另外"
+                        "檢查資料夾裡是不是真的多了檔案。")
+
     ran = 0
     failures = 0
 
@@ -781,7 +902,9 @@ def main():
                                len(one["rules"])))
                 if run_script(highlight_argv(scripts["highlight"],
                                              log_path, one, args),
-                              args.dry_run):
+                              args.dry_run,
+                              what="上色 %s" % one["title_filter"],
+                              watch=watch, strict=not args.all_patterns):
                     failures += 1
 
     if "normal" in scripts:
@@ -796,7 +919,8 @@ def main():
                         % (len(titles), "、".join(titles)))
             if run_script(normal_argv(scripts["normal"], log_path, titles,
                                       args),
-                          args.dry_run):
+                          args.dry_run, what="不上色", watch=watch,
+                          strict=not args.all_patterns):
                 failures += 1
 
     if not ran:
@@ -806,7 +930,15 @@ def main():
                          " --all-patterns 把那個篩選關掉再試一次。")
         return 2
 
-    logger.info("跑了 %d 次，失敗 %d 次" % (ran, failures))
+    logger.info("跑了 %d 次，失敗 %d 次，產出 %d 個檔"
+                % (ran, failures, _MADE))
+
+    # 單一一次沒產出在 `--all-patterns` 下只是 WARN，但全部加起來還是零個檔的
+    # 話，這一輪就是白跑的 —— 不該回 0。
+    if not args.dry_run and ran and not _MADE and not failures:
+        logger.error("跑了 %d 次，但 %s 裡一個檔也沒多出來。" % (ran, watch))
+        return 1
+
     return 1 if failures else 0
 
 

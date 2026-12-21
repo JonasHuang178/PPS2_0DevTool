@@ -2588,7 +2588,51 @@ variadic_tables.json
 改**比較省事 —— `SCRIPT_DIR` 留空就會跟著 `UTILS_PATH` 走，因為那兩支腳本和
 `script_utils`、`log_info` 本來就在同一棵 `scripts/` 樹裡。
 
-畫圖要有 Pillow（`pip install pillow`）。
+### 畫圖要有 Pillow，而且要裝對 Python
+
+**這是「跑完了但 `output/` 裡沒有 PNG」最常見的原因。** 那兩支腳本畫不出來的
+時候：
+
+- 訊息印在 **stdout**（不是 stderr），
+- 退出碼是 **0**（不是非零），
+- 而且「畫不出來」會讓那一次**整個停下來** —— 連 `.txt` 都不會留。
+
+所以光看退出碼是看不出來的。這一支因此做兩件事：
+
+**一、開跑之前先問那個 Python。**
+
+```
+[ PY WARN  ] 要跑的那個 Python 沒有 Pillow，畫不出 PNG：No module named 'PIL'
+[ PY WARN  ] 裝在**這一個** Python 裡：/usr/bin/python3 -m pip install pillow
+```
+
+關鍵是**那一個** Python —— 子行程用的是設定區的 `PYTHON`（留空就是跑這一支的那
+個）。裝到別的 Python 裡一點用都沒有，所以訊息裡把完整路徑印出來，貼起來就能跑。
+
+**二、每一次跑完檢查資料夾裡是不是真的多了檔案。**
+
+```
+[ PY ERROR ] 上色 Retry Summary：跑完了，但 .../output 裡一個檔也沒多出來。
+[ PY ERROR ] 子行程自己回的是 0 —— 它把「畫不出來」當成訊息印在上面那幾行，不是當成錯誤。
+[ PY ERROR ] 常見的兩個原因：沒裝 Pillow（上面會有一句 WARN），或是要的標題不在這份 log 裡。
+```
+
+這一次算**失敗**（退出碼 1），就算子行程回 0 也一樣。最後那一行也會講產出了幾
+個檔：
+
+```
+[ PY INFO  ] 跑了 3 次，失敗 0 次，產出 8 個檔
+```
+
+例外：`--all-patterns` 下單一一次沒產出只是 `WARN` —— 那個旗標本來就是「不要篩，
+全部跑」，別隻 log 的列產不出東西是正常的。但**一次都沒產出**還是算失敗。
+
+想看每一個檔落在哪裡就加 `-v`：
+
+```
+[ PY DEBUG ] 上色 Retry Summary：這一次動到 2 個檔（PNG 1 個），看的是 .../output
+[ PY DEBUG ]   產出：.../output/parsing_VariadicTable_Highlight/PPS2_E21T_RDT/VariadicTable_Retry_Summary.png
+```
 
 ### 完整走一遍
 
@@ -2820,8 +2864,8 @@ highlight_table 的 2 列裡沒有一列的 Pattern 對得上這份 log 的 'PPS
 | | |
 |---|---|
 | 0 | 都跑完，沒有一次失敗（`--show-pattern` 時：認得出 pattern）|
-| 1 | 跑了，但至少有一次失敗（其他幾次照樣跑完，不會中途停）。`--show-pattern` 時：認不出 pattern |
-| 2 | 根本沒跑成（產物讀不開、找不到那兩支腳本、一列都沒對上）|
+| 1 | 跑了，但至少有一次失敗（其他幾次照樣跑完，不會中途停）。**跑完但什麼都沒產出也算在內。** `--show-pattern` 時：認不出 pattern |
+| 2 | 根本沒跑成（產物讀不開、找不到那兩支腳本、checkout 太舊、一列都沒對上）|
 
 產物裡 `problems` 不是空的**不會擋下來**，只會 WARN —— 那一份裡解得開的部分
 照樣能跑。
