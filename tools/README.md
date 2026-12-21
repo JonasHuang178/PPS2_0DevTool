@@ -2524,18 +2524,16 @@ WARN。因為消費端拒收空的規則陣列（`陣列是空的，一條規則
 
 ### 怎麼餵給上色腳本
 
-`--rules` 的最外層**必須是陣列**，所以整份 JSON 不能直接給，要挑出那一段：
+**整份 JSON 不能直接給** —— `--rules` 的最外層必須是陣列，而這一份是 dict。
+要挑出 `runs[].rules` 那一層：
 
 ```bash
-jq -c '.highlight_table[0].runs[0].rules' tools/variadic_tables.json > /tmp/rules.json
+jq -c '.highlight_table[0].runs[0].rules' tools/variadic_tables.json
 ```
 
-```bash
-python scripts/log_info/log_script/parsing_VariadicTable_Highlight.py --log run.log --title "table1" --rules /tmp/rules.json
-```
-
-`--rules` 也吃直接貼上來的一段 JSON（以 `[` 開頭就當 JSON），所以規則少的時候
-不用為它開一個檔。
+挑出來的那一段可以一字不改貼進 `--rules`（它看到 `[` 開頭就當 JSON，不然當
+檔名）。不過一個 `runs` 要跑一次，手動挑很快就煩了 —— 那是
+[第 9 節 `run_variadic_tables.py`](#9-第三支run_variadic_tablespy) 在做的事。
 
 ### 退出碼
 
@@ -2556,3 +2554,178 @@ python scripts/log_info/log_script/parsing_VariadicTable_Highlight.py --log run.
 `PAGE_ID` 刻意留在 `.py` 的設定區（它不是機密）；`CONFLUENCE_TOKEN` 刻意留給
 設定檔（`.py` 會進版控）。這支只讀頁面、不寫任何東西，所以**唯讀權限的服務
 帳號權杖就夠了**。
+
+---
+
+## 9. 第三支：`run_variadic_tables.py`
+
+第 8 節那一份 JSON 和消費端之間**差一層**：`--rules` 要的是「最外層就是一個
+陣列」的規則清單，而那份 JSON 是一個 dict，外面還包了三層。這一支就是中間那段
+膠水。
+
+```
+variadic_tables.json
+  ├─ normal_table[]       → parsing_VariadicTable.py           （不上色）
+  │    └─ variadic_table_name[] → 合起來當 --title
+  └─ highlight_table[]
+       └─ runs[]          → parsing_VariadicTable_Highlight.py （上色）
+            ├─ title_filter → --title
+            └─ rules        → --rules
+```
+
+### 要先有另外那個 branch
+
+那兩支腳本在 `scripts/log_info/log_script/`，只在 **add-log-info-tab** 上。
+現在這個 branch 沒有它們，直接跑會說：
+
+```
+找不到腳本資料夾：.../scripts/log_info/log_script
+那兩支腳本在 add-log-info-tab 那個 branch 上，現在這個 branch 沒有它們。
+```
+
+三個選擇：切過去、等兩個 branch 合併、或用 `--script-dir` 指到有它們的地方
+（另一份 checkout）。指到另一份 checkout 的時候**連設定區的 `UTILS_PATH` 一起
+改**比較省事 —— `SCRIPT_DIR` 留空就會跟著 `UTILS_PATH` 走，因為那兩支腳本和
+`script_utils`、`log_info` 本來就在同一棵 `scripts/` 樹裡。
+
+畫圖要有 Pillow（`pip install pillow`）。
+
+### 完整走一遍
+
+**一、把頁面收成 JSON。** 設定和權杖見第 8 節。
+
+```bash
+python tools/get_variadic_tables.py -o tools/variadic_tables.json
+```
+
+**二、先看一眼收到了什麼**（不需要 log，也不需要那兩支腳本）：
+
+```bash
+python tools/run_variadic_tables.py --list
+```
+
+```
+normal_table（不上色）
+  #1   pattern=PPS2_E21T_RDT Retry Summary、Device Check
+  #2   pattern=PPS2_E27T_RDT Other Table
+
+highlight_table（上色）
+  #1   pattern=PPS2_E21T_RDT Retry Summary、Device Check
+       └ Retry Summary：Result 含 unsupport -> red、Result 含 cmderror -> orange
+       └ Device Check：device info check 含 fail -> red
+  #2   pattern=PPS2_E27T_RDT Other Table
+       └ Other Table：Result 含 FAIL -> (預設)
+```
+
+**三、看它打算下什麼指令**（還是不會動到任何東西）：
+
+```bash
+python tools/run_variadic_tables.py --log run.log --dry-run
+```
+
+印出來的每一行都可以直接貼到終端機 —— 想手動跑其中一次、或是想改個參數試試，
+從這裡複製最快。
+
+**四、真的跑：**
+
+```bash
+python tools/run_variadic_tables.py --log run.log
+```
+
+圖和純文字會落在 **log 旁邊**（不是 `tools/` 底下）：
+`<log 的資料夾>/output/<腳本檔名>/<pattern 名稱>/VariadicTable_<標題>.png`。
+兩支腳本各自一個資料夾，所以上色和不上色的同名圖不會蓋到對方。
+
+### 一個 `runs` 跑一次，`normal_table` 合起來跑一次
+
+上色那一支的 `--rules` 是**全域**的：每一條規則自己拿欄位標題去各張表的表頭
+找，找不到就跳過那一條。所以「兩張表都有 `Result` 欄、但要塗不同顏色」一次跑
+不出來 —— 得一張表跑一次。`runs` 已經照表分好組了，這一支就照著一個一個跑。
+
+不上色那一支相反：它沒有規則，而 `--title` 收的是逗號隔開的多個標題，所以整份
+`normal_table` 合起來跑一次就夠。分開跑反而更糟 —— 同一個標題第二次出現會被加
+上 `_2` 這種序號，變成一堆看起來很像但其實重複的檔案。
+
+### 兩支的叫法不一樣
+
+| | 入口 | 這一支怎麼叫它 |
+|---|---|---|
+| 上色 `parsing_VariadicTable_Highlight.py` | 有命令列 | 開**子行程** |
+| 不上色 `parsing_VariadicTable.py` | **沒有命令列**，整支只有一個 `run(inputs)` | **import** 進來，自己組一份和畫面一樣形狀的 `inputs` 再呼叫 |
+
+不上色那一支真的沒有 argparse 也沒有 `__main__` —— 它本來就是給畫面那邊呼叫
+的，所以沒辦法用命令列餵。
+
+上色那一支用子行程的理由有三個：一次跑爆掉不會拖累後面幾次、全域設定
+（`--png-only` 之類）不會從這一次漏到下一次、`--dry-run` 印出來的那一行可以
+直接貼。
+
+### `Pattern` 那一欄被當成什麼（**這是一個假設**）
+
+預設**只跑 `Pattern` 和這份 log 對得上的列**，大小寫不計；**格子空白＝所有 log
+都套**。log 自己的 pattern 名稱是跟 `log_info/export_document.py` 問出來的 ——
+和消費端決定輸出資料夾用的是同一個值。
+
+頁面上沒有定義這一欄的語意，這是從「消費端拿 pattern 名稱當輸出資料夾」推出來
+的。猜錯的話：
+
+```bash
+python tools/run_variadic_tables.py --log run.log --all-patterns   # 整個不篩
+python tools/run_variadic_tables.py --log run.log --pattern FOO    # 自己指定要比對的名字
+```
+
+一列都對不上的時候會把兩邊的值都印出來，不會默默什麼都不做：
+
+```
+highlight_table 的 2 列裡沒有一列的 Pattern 對得上這份 log 的 'NOPE'。
+頁面上寫的是：PPS2_E21T_RDT、PPS2_E27T_RDT
+```
+
+### 參數
+
+| | |
+|---|---|
+| `--log` | 要處理的 log 檔。`--list` 以外都要 |
+| `--json` | 產物在哪。不給就看設定區的 `INPUT_JSON`（預設和 `get_variadic_tables.py` 的 `OUTPUT_JSON` 對得上，所以兩支都不給參數就會接上）|
+| `--list` | 把產物裡有什麼攤出來就結束。不需要 `--log`，也不需要那兩支腳本 |
+| `--dry-run` | 只印出會跑什麼，不真的跑 |
+| `--only normal\|highlight\|both` | 只跑其中一支 |
+| `--pattern` / `--all-patterns` | 見上一段 |
+| `--script-dir` | 那兩支腳本在哪 |
+| `--source-path` | log 的根目錄（預設是 log 所在的資料夾），直接轉給消費端 |
+| `--png-only` / `--match-mode` / `--match-case` | 轉給上色那一支 |
+| `-v` | 連 DEBUG 也印（走 stderr）|
+
+這一支**沒有外部設定檔** —— 它不碰憑證，而兩個會因機器而異的值（log 在哪、那
+兩支腳本在哪）本來就是命令列參數。要固定下來就改檔案最上面的設定區。
+
+### 退出碼
+
+| | |
+|---|---|
+| 0 | 都跑完，沒有一次失敗 |
+| 1 | 跑了，但至少有一次失敗（其他幾次照樣跑完，不會中途停）|
+| 2 | 根本沒跑成（產物讀不開、找不到那兩支腳本、一列都沒對上）|
+
+產物裡 `problems` 不是空的**不會擋下來**，只會 WARN —— 那一份裡解得開的部分
+照樣能跑。
+
+### 不用 Confluence 也能試
+
+`samples/` 裡有一頁和一份 log，照這三行就能從頭跑到尾：
+
+```bash
+python tools/get_variadic_tables.py --file tools/samples/variadic_tables_page.xml -o /tmp/vt.json
+```
+
+```bash
+python tools/run_variadic_tables.py --json /tmp/vt.json --list
+```
+
+```bash
+python tools/run_variadic_tables.py --json /tmp/vt.json --log tools/samples/sample_variadic.log
+```
+
+那份 log 的 pattern 是 `PPS2_E21T_RDT`，裡面有兩張 Variadic Table
+（`Retry Summary`、`Device Check`），樣本頁上第二列故意寫成別的 pattern ——
+跑下去會看到它被跳過，正好把上面那個篩選演一遍。

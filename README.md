@@ -131,6 +131,14 @@ PPS2_0DevTool/
 │   │                         --rules。page id 寫在它的設定區：
 │   │                           python tools/get_variadic_tables.py
 │   │                           python tools/get_variadic_tables.py --file saved.xml
+│   ├── run_variadic_tables.py
+│   │                         上面那份 JSON 和那兩支消費腳本中間的膠水：整份
+│   │                         不能直接餵（--rules 的最外層要是陣列），這支把
+│   │                         每一層拆開照順序去叫。上色那支有命令列，開子行程；
+│   │                         不上色那支只有 run()，用 import 的：
+│   │                           python tools/run_variadic_tables.py --list
+│   │                           python tools/run_variadic_tables.py --log run.log --dry-run
+│   │                         （那兩支腳本在 add-log-info-tab 那個 branch 上）
 │   │
 │   └── make_app_icon.py      圖示資產產生腳本（與上面無關，只有換圖示時才跑）
 │
@@ -292,7 +300,7 @@ qmake PPS2_0DevTool.pro && make
 | [`docs/user-guide.md`](docs/user-guide.md) | 用這個工具的人 | 設定檔每一個鍵的意思、設定檔與 git 的關係、怎麼打開診斷輸出 |
 | [`docs/contributing.md`](docs/contributing.md) | 要動這個專案的人 | 外殼提供哪些服務、多步驟流程怎麼寫、請求／回應格式、命令列用法、跨平台、圖示資產怎麼重新產生 |
 | [`scripts/AUTHORING.md`](scripts/AUTHORING.md) | 要寫腳本的人 | 腳本的**硬性規則**。寫任何腳本之前先讀這一份 |
-| [`tools/README.md`](tools/README.md) | 要用 `tools/` 裡命令列工具的人 | Confluence 規則頁面要長什麼樣、四個步驟怎麼接、回傳值、出錯時由內而外怎麼查，外加 `get_variadic_tables.py` 那一頁的規矩 |
+| [`tools/README.md`](tools/README.md) | 要用 `tools/` 裡命令列工具的人 | Confluence 規則頁面要長什麼樣、四個步驟怎麼接、回傳值、出錯時由內而外怎麼查，外加 `get_variadic_tables.py` 那一頁的規矩、`run_variadic_tables.py` 怎麼把產物接到那兩支消費腳本上 |
 
 ### 規格
 
