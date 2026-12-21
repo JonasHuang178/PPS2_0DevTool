@@ -2621,7 +2621,7 @@ variadic_tables.json
 個檔：
 
 ```
-[ PY INFO  ] 跑了 3 次，失敗 0 次，產出 8 個檔
+[ PY INFO  ] 跑了 3 次，產出 8 個檔，0 件事沒做成
 ```
 
 例外：`--all-patterns` 下單一一次沒產出只是 `WARN` —— 那個旗標本來就是「不要篩，
@@ -2633,6 +2633,46 @@ variadic_tables.json
 [ PY DEBUG ] 上色 Retry Summary：這一次動到 2 個檔（PNG 1 個），看的是 .../output
 [ PY DEBUG ]   產出：.../output/parsing_VariadicTable_Highlight/PPS2_E21T_RDT/VariadicTable_Retry_Summary.png
 ```
+
+### 「一次都沒跑」的時候會逐列交代
+
+`Pattern` 對得上、卻還是「一次都沒跑」，最常見的是選到的列**無事可做**。
+以前這件事是静悄悄的（兩層迴圈裡內層跑零次，外面看起來和「沒選到這一列」一樣），
+現在會說：
+
+```
+[ PY ERROR ] highlight_table #1：選到這一列了，但 runs 是空的 —— 沒東西可跑。
+[ PY ERROR ]   這一列的「Variadic Table Name」：Retry Summary、Device Check
+[ PY ERROR ]   runs 是 get_variadic_tables.py 照「Rule 第一欄＝表名」分組出來的。那一格的
+              表名跟上面這一欄對不起來（大小寫不計）的話，那條規則會被丟掉，這一列就變成空的。
+[ PY ERROR ]   看上面「產物裡記著一條毛病」那幾行，或重跑一次 get_variadic_tables.py 看它的 WARN。
+```
+
+並且最後把帳算給你看：
+
+```
+[ PY ERROR ] 一次都沒跑 —— 這份產物裡沒有這隻 log 要做的事。
+[ PY ERROR ] 這一輪到底看到什麼：
+[ PY ERROR ]   highlight_table：產物裡 2 列，選到 1 列，找到 0 個 runs
+[ PY ERROR ]   normal_table：產物裡 2 列，選到 1 列，找到 0 張表
+[ PY ERROR ] 想看產物裡到底有什麼就跑：--list
+```
+
+三個數字分別指向不同的地方：
+
+| 看到的 | 問題在哪 |
+|---|---|
+| 產物裡 **0** 列 | 那一區段根本沒收到東西 —— 回頭看第 8 節的頁面格式 |
+| 選到 **0** 列 | `Pattern` 對不上（上面會有逐字比對）|
+| 找到 **0** 個 runs | 頁面上 `Rule` 那一格的**表名**和 `Variadic Table Name` 對不起來 |
+| 找到 **0** 張表 | `Normal_Table` 那幾列的 `Variadic Table Name` 是空的 |
+
+選到了卻無事可做算**失敗**（退出碼 1），`--all-patterns` 下也一樣 —— 那是頁面自己
+的毛病，不是「這一列不是這隻 log 的」。
+
+「表名在 `Variadic Table Name` 裡、但規則裡一條都沒提到它」現在會被
+`get_variadic_tables.py` 記進產物的 `problems` 裡（以前只有生成當下一句 WARN，
+產物裡找不到痕跡），所以驅動腳本一開頭就會把它印成「產物裡記著一條毛病」。
 
 ### 完整走一遍
 

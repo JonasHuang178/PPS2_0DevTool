@@ -450,9 +450,12 @@ def read_runs(cell, where, names, problems):
     算數」，所以順序就是優先順序，不能重排。
 
     表名在「Variadic Table Name」裡、但一條規則都沒有的，**不會出現在 runs
-    裡**，只留一行警告：消費端拒收空的規則陣列（「陣列是空的，一條規則也沒
-    有」），所以那張表在上色腳本裡無處可去。它也可能是故意列著要走不上色那一
-    支的，所以不當錯誤。
+    裡**，而且記一條 problems。消費端拒收空的規則陣列（「陣列是空的，一條規則
+    也沒有」），所以那張表在上色腳本裡無處可去 —— 一整列都是這種的話，那一列
+    的 `runs` 就是 `[]`，跑起來「什麼事也沒發生」。以前這裡只留 logger.warn，
+    產物裡找不到任何痕跡，等到跑驅動腳本才發現就已經沒線索了。
+
+    本來就不要上色的表該寫在 `Normal_Table` 裡，不是寫在這一欄却不給規則。
     """
     by_table = {}
     seen = {}
@@ -481,9 +484,11 @@ def read_runs(cell, where, names, problems):
     for name in names:
         rules = by_table.get(name)
         if not rules:
-            logger.warn("%s的「%s」裡有 %r，但規則裡一條都沒提到它 —— 不放進 "
-                        "runs（上色腳本不收空的規則陣列）" % (where, FIELD_NAMES,
-                                                            name))
+            problems.append(
+                "%s的「%s」裡有 %r，但規則裡一條都沒提到它 —— 不放進 runs"
+                "（上色腳本不收空的規則陣列）。這一張表在上色那一支無處可去；"
+                "本來就不要上色的話，它該在 %s 裡"
+                % (where, FIELD_NAMES, name, NORMAL_TITLE))
             continue
         out.append({"title_filter": name, "rules": rules})
     return out

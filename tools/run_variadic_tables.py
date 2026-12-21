@@ -111,6 +111,10 @@ INPUT_JSON = "variadic_tables.json"
 # 子行程用哪一個 python。留空＝跑這一支的那一個（sys.executable）。
 PYTHON = ""
 
+# 頁面上那一欄的名字，只用在訊息裡。和 get_variadic_tables.py 的 FIELD_NAMES
+# 是同一個欄位 —— 改那邊的話這裡跟著改，不然訊息會指到一個不存在的欄位。
+FIELD_NAMES = "Variadic Table Name"
+
 
 # ===========================================================================
 # 掛上 script_utils
@@ -485,6 +489,28 @@ def report_output(before, folder, where):
         logger.warn("%s：產了 %d 個檔，但一張 PNG 都沒有。"
                     % (where, len(made)))
     return len(made)
+
+
+def _no_runs(row):
+    """選到的列裡 runs 是空的。說清楚為什麼，並且說出該去哪裡找答案。
+
+    這是最難自己看出來的一種：產物裡那一列看起來好好的（`#`、`pattern`、
+    `variadic_table_name` 都在），只有 `runs` 是 `[]`。
+
+    算**失敗**（回 1）：頁面上寫著這幾張表要上色，結果一張都沒上到。`--all-patterns`
+    下也一樣 —— 這是頁面自己的毛病，不是「這一列不是這隻 log 的」。
+    """
+    names = row.get("variadic_table_name") or []
+    logger.error("highlight_table #%s：選到這一列了，但 runs 是空的 —— 沒東西可跑。"
+                 % (row.get("no") or "?"))
+    logger.error("  這一列的「%s」：%s"
+                 % (FIELD_NAMES, "、".join(names) if names else "(空的)"))
+    logger.error("  runs 是 get_variadic_tables.py 照「Rule 第一欄＝表名」分組出來的。"
+                 "那一格的表名跟上面這一欄對不起來（大小寫不計）的話，"
+                 "那條規則會被丟掉，這一列就變成空的。")
+    logger.error("  看上面「產物裡記著一條毛病」那幾行，或重跑一次 "
+                 "get_variadic_tables.py 看它的 WARN。")
+    return 1
 
 
 def run_script(argv, dry_run, what="", watch=None, strict=True):
@@ -890,12 +916,22 @@ def main():
 
     ran = 0
     failures = 0
+    # 「一次都沒跑」的時候要交代的帳：哪一張表、選到幾列、找到幾件事。
+    tally = []
 
     if "highlight" in scripts:
         rows = rows_for(data.get("highlight_table") or [], "highlight_table",
                         pattern, args.all_patterns, alternates)
+        work = 0
         for row in rows:
-            for one in row.get("runs") or []:
+            runs = row.get("runs") or []
+            if not runs:
+                # 選到了卻無事可做。以前這一列是静悄悄的 —— 兩層迴圈裡內層
+                # 跑零次，外面看起來和「沒選到這一列」一模一樣。
+                failures += _no_runs(row)
+                continue
+            for one in runs:
+                work += 1
                 ran += 1
                 logger.info("上色     : #%s %s（%d 條規則）"
                             % (row.get("no") or "?", one["title_filter"],
@@ -906,13 +942,21 @@ def main():
                               what="上色 %s" % one["title_filter"],
                               watch=watch, strict=not args.all_patterns):
                     failures += 1
+        tally.append(("highlight_table",
+                      len(data.get("highlight_table") or []), len(rows),
+                      "%d 個 runs" % work))
 
     if "normal" in scripts:
         rows = rows_for(data.get("normal_table") or [], "normal_table",
                         pattern, args.all_patterns, alternates)
         titles = normal_titles(rows)
         if rows and not titles:
-            logger.warn("normal_table 這幾列裡一個表名都沒有，沒東西可跑")
+            logger.error("normal_table：選到 %d 列，但這幾列的「%s」全是空的 —— "
+                         "沒有表名就沒東西可跑。" % (len(rows), FIELD_NAMES))
+            for row in rows:
+                logger.error("  #%s pattern=%r" % (row.get("no") or "?",
+                                                   row.get("pattern") or ""))
+            failures += 1
         elif titles:
             ran += 1
             logger.info("不上色   : %d 張表：%s"
@@ -922,16 +966,30 @@ def main():
                           args.dry_run, what="不上色", watch=watch,
                           strict=not args.all_patterns):
                 failures += 1
+        tally.append(("normal_table",
+                      len(data.get("normal_table") or []), len(rows),
+                      "%d 張表" % len(titles)))
 
     if not ran:
         logger.error("一次都沒跑 —— 這份產物裡沒有這隻 log 要做的事。")
+        logger.error("這一輪到底看到什麼：")
+        for which, total, picked, work in tally:
+            logger.error("  %s：產物裡 %d 列，選到 %d 列，找到 %s"
+                         % (which, total, picked, work))
+        for which in ("highlight_table", "normal_table"):
+            if which not in [one[0] for one in tally]:
+                logger.error("  %s：這一輪沒看（--only %s）"
+                             % (which, args.only))
         if not args.all_patterns:
             logger.error("Pattern 不是「適用於哪一隻 log」的意思的話，加"
                          " --all-patterns 把那個篩選關掉再試一次。")
+        logger.error("想看產物裡到底有什麼就跑：--list")
         return 2
 
-    logger.info("跑了 %d 次，失敗 %d 次，產出 %d 個檔"
-                % (ran, failures, _MADE))
+    # 「沒做成」而不是「失敗」：裡面有一種是根本沒跑到的（選到了卻無事可做的
+    # 列），算成「失敗 N 次」會和前面的「跑了 N 次」對不起來。
+    logger.info("跑了 %d 次，產出 %d 個檔，%d 件事沒做成"
+                % (ran, _MADE, failures))
 
     # 單一一次沒產出在 `--all-patterns` 下只是 WARN，但全部加起來還是零個檔的
     # 話，這一輪就是白跑的 —— 不該回 0。
