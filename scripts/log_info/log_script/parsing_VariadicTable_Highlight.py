@@ -687,9 +687,19 @@ def _draw(path, lines):
         if colour:
             # 整列塗滿：左右貼齊圖的邊，不只是文字那一段 —— 只塗文字寬度的
             # 話，長短不一的列會塗出一個鋸齒狀的色塊。
-            draw.rectangle([0, top - LINE_SPACING // 2,
-                            width, top + line_height - LINE_SPACING // 2],
-                           fill=colour)
+            #
+            # 這裡也擋一次：寫死在 HIGHLIGHT_RULES 裡的錯字走不到 --rules
+            # 那一關，而 Pillow 原本的 ValueError 只說「unknown color
+            # specifier」，不會說是哪一條規則、也不會說該怎麼寫。
+            try:
+                draw.rectangle([0, top - LINE_SPACING // 2,
+                                width, top + line_height - LINE_SPACING // 2],
+                               fill=colour)
+            except ValueError:
+                raise RuntimeError(
+                    "底色「%s」認不得。色碼要以 # 開頭（#ffd6d6、#fdd），"
+                    "也可以用顏色名稱（pink、lightyellow）或 "
+                    "rgb(255,214,214)。檢查 HIGHLIGHT_RULES。" % colour)
         draw.text((MARGIN, top), text, font=font, fill=TEXT_COLOR)
         top += line_height
 
@@ -841,6 +851,7 @@ def _parse_rules(text):
                              % where)
         else:
             colour = colour.strip()
+            _check_colour(colour, where)
 
         rules.append((values["title"], values["keyword"], colour))
 
@@ -921,6 +932,26 @@ def _parse_tables(text):
         titles.append(title.strip())
 
     return titles
+
+
+def _check_colour(colour, where):
+    """顏色在這裡就驗，不要等到畫下去才爆。
+
+    少打一個 `#` 是最常見的寫法錯誤，而 Pillow 到畫的那一刻才會丟
+    ValueError —— 那時候已經產了幾張圖，而錯誤訊息裡沒有「第幾條」。
+    """
+    try:
+        from PIL import ImageColor
+    except ImportError:
+        return          # 沒有 Pillow 就不畫圖，這個值也用不到
+
+    try:
+        ImageColor.getrgb(colour)
+    except ValueError:
+        raise ValueError(
+            "%s的 color「%s」認不得。色碼要以 # 開頭（#ffd6d6、#fdd），"
+            "也可以用顏色名稱（pink、lightyellow）或 rgb(255,214,214)"
+            % (where, colour))
 
 
 def _tables_text(source):
