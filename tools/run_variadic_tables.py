@@ -72,6 +72,7 @@ import argparse
 import io
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -198,13 +199,99 @@ def show(data):
 # 二、挑出這份 log 該套的列
 # ===========================================================================
 
+# 看不見的字元。從 Confluence 複製貼上很容易帶進來，而它們在畫面上、在錯誤
+# 訊息裡、在 repr 以外的任何地方都長得和沒有一樣 ——「對不上」卻看起來一模一樣
+# 的情形，十次有九次是這些。
+_INVISIBLE = {
+    u"\u200b": u"U+200B 零寬空格",
+    u"\u200c": u"U+200C 零寬不連字",
+    u"\u200d": u"U+200D 零寬連字",
+    u"\u2060": u"U+2060 word joiner",
+    u"\ufeff": u"U+FEFF BOM",
+    u"\u00a0": u"U+00A0 不斷行空格",
+    u"\u3000": u"U+3000 全形空格",
+    u"\u2013": u"U+2013 en dash（不是 - ）",
+    u"\u2014": u"U+2014 em dash（不是 - ）",
+    u"\uff0d": u"U+FF0D 全形減號（不是 - ）",
+    u"\uff3f": u"U+FF3F 全形底線（不是 _ ）",
+}
+
+
+def _key(value):
+    """比對用的樣子：拿掉看不見的字元、空白收斂、不分大小寫。
+
+    比對放寬，但**不**默默放過 —— 真的是靠放寬才對上的，呼叫端會印一句
+    WARN 叫人去把頁面改好。原樣留著給訊息用，不要拿 _key 的結果去顯示。
+    """
+    text = value or ""
+    for ch in (u"\u200b", u"\u200c", u"\u200d", u"\u2060", u"\ufeff"):
+        text = text.replace(ch, u"")
+    text = text.replace(u"\u00a0", u" ").replace(u"\u3000", u" ")
+    return u" ".join(text.split()).lower()
+
+
+def _codepoints(value):
+    """把一個值連同看不見的東西印出來：ASCII 照原樣，其他的印 U+XXXX。"""
+    out = []
+    for ch in value or "":
+        if ch in _INVISIBLE or ord(ch) < 0x20 or ord(ch) > 0x7e:
+            out.append(u"<%s>" % _INVISIBLE.get(ch, u"U+%04X" % ord(ch)))
+        else:
+            out.append(ch)
+    return u"".join(out)
+
+
+def _same_raw(a, b):
+    """兩個值的原樣是不是真的一樣。
+
+    不能只拿 `strip()` 比 —— `strip()` 把不斷行空格之類的東西也當空白
+    吃掉了，那正好是我們要拿出來講的那一種字元。
+    """
+    return _codepoints((a or "").strip()) == _codepoints((b or "").strip())
+
+
+def _oddities(value):
+    """這個值裡有哪些看不見的字元。"""
+    return sorted(set(_INVISIBLE[ch] for ch in (value or "") if ch in _INVISIBLE))
+
+
 def _matches(rows, value):
-    """這些列裡，Pattern 等於 value（大小寫不計）的有幾列。空格子不算。"""
-    wanted = (value or "").strip().lower()
+    """這些列裡，Pattern 等於 value 的有幾列。空格子不算。"""
+    wanted = _key(value)
     if not wanted:
         return 0
-    return len([row for row in rows
-                if (row.get("pattern") or "").strip().lower() == wanted])
+    return len([row for row in rows if _key(row.get("pattern")) == wanted])
+
+
+def explain_mismatch(rows, pattern):
+    """一列都沒對上的時候，逐字講清楚差在哪裡。回幾行話。"""
+    lines = []
+    wanted = pattern or ""
+    squashed = re.sub(r"[\s_\-]+", "", _key(wanted))
+
+    for value in sorted(set((row.get("pattern") or "") for row in rows)):
+        if not value:
+            continue
+        here = re.sub(r"[\s_\-]+", "", _key(value))
+        if here == squashed:
+            lines.append(u"頁面上的 %r 和 log 的 %r 只差在空白或分隔符號："
+                         % (value, wanted))
+            lines.append(u"  頁面：%s" % _codepoints(value))
+            lines.append(u"  log ：%s" % _codepoints(wanted))
+        elif squashed and (here in squashed or squashed in here):
+            lines.append(u"頁面上的 %r 是 log 的 %r 的一部分（或反過來）"
+                         u"—— 這一欄要填完整的 pattern name" % (value, wanted))
+
+    bad = _oddities(wanted)
+    if bad:
+        lines.append(u"這份 log 解析出來的 pattern 裡有看不見的字元：%s"
+                     % u"、".join(bad))
+    for value in sorted(set((row.get("pattern") or "") for row in rows)):
+        bad = _oddities(value)
+        if bad:
+            lines.append(u"頁面上的 %r 裡有看不見的字元：%s —— 把那一格重打一次"
+                         % (value, u"、".join(bad)))
+    return lines
 
 
 def rows_for(rows, where, pattern, all_patterns, alternates=()):
@@ -222,17 +309,30 @@ def rows_for(rows, where, pattern, all_patterns, alternates=()):
     if all_patterns:
         return rows
 
-    wanted = (pattern or "").strip().lower()
+    wanted = _key(pattern)
     out = []
+    loose = []
     for row in rows:
-        this = (row.get("pattern") or "").strip()
-        if not this or this.lower() == wanted:
+        this = row.get("pattern") or ""
+        if not this.strip() or _key(this) == wanted:
             out.append(row)
+            # 原樣不一樣、放寬之後才一樣 —— 頁面上那一格有看不見的東西。
+            if this.strip() and not _same_raw(this, pattern):
+                loose.append(this)
 
-    skipped = len(rows) - len(out)
-    if skipped:
-        logger.info("%s：%d 列裡有 %d 列的 Pattern 和 %r 對不上，跳過"
-                    % (where, len(rows), skipped, pattern))
+    for this in sorted(set(loose)):
+        logger.warn("%s：頁面上的 %s 和 log 的 %s 只差在大小寫或看不見的字元，"
+                    "這次還是算它對上 —— 建議把那一格重打一次"
+                    % (where, _codepoints(this), _codepoints(pattern or "")))
+
+    # 這一句是正常的，不是毛病：一頁上本來就會有別隻 log 的列。講「選到幾列」
+    # 而不是「跳過幾列」—— 以前那句話讀起來像出事了，但它在全部都跑成功的時候
+    # 也會印。
+    if out and len(out) != len(rows):
+        logger.info("%s：%d 列裡有 %d 列是這份 log（Pattern=%s）的，其餘 %d 列"
+                    "是別隻 log 的，跳過"
+                    % (where, len(rows), len(out), pattern or "(空)",
+                       len(rows) - len(out)))
 
     if rows and not out:
         logger.error("%s 的 %d 列裡沒有一列的 Pattern 對得上這份 log 的 %r。"
@@ -247,6 +347,8 @@ def rows_for(rows, where, pattern, all_patterns, alternates=()):
                              "那一欄要填的是 **pattern name**（判定下一行的"
                              " ` - ` 後面那一段），不是 %s。"
                              % (hits, what, value, what))
+        for line in explain_mismatch(rows, pattern):
+            logger.error(line)
         # 「那加 --all-patterns」這句留到最後再講 —— 兩張表都沒對上的時候
         # 這裡會跑兩次，同一句講兩遍只是噪音。
     return out
@@ -453,8 +555,45 @@ def pattern_diagnosis(doc, error):
     ]
 
 
-def show_pattern(log_path):
-    """--show-pattern：這份 log 的 pattern 是什麼，以及是從哪一行來的。"""
+def _compare_artifact(data, name):
+    """產物裡 Pattern 那一欄的每一個值，和這份 log 的 name 逐字比一次。"""
+    values = []
+    for which in ("highlight_table", "normal_table"):
+        for row in data.get(which) or []:
+            values.append((which, row.get("no") or "?", row.get("pattern") or ""))
+    if not values:
+        sys.stdout.write("產物裡一列都沒有\n")
+        return
+
+    sys.stdout.write("產物裡的 Pattern 那一欄（對不對得上這份 log）：\n")
+    for which, no, value in values:
+        if not value.strip():
+            mark, how = "v", "空格子＝不限，所有 log 都套"
+        elif _key(value) != _key(name):
+            mark, how = "x", "對不上"
+        elif _same_raw(value, name):
+            mark, how = "v", "對得上"
+        else:
+            mark, how = "v", "對得上，但是靠放寬比對才對得上的 —— 建議把那一格重打"
+        sys.stdout.write("  [%s] %s #%s %s　%s\n"
+                         % (mark, which, no,
+                            _codepoints(value) or "(空白)", how))
+
+    if name and not any(_key(v) == _key(name) or not v.strip()
+                        for _, _, v in values):
+        sys.stdout.write("\n沒有一列對得上。上面那幾行和下面這一行逐字比：\n")
+        sys.stdout.write("  log ：%s\n" % _codepoints(name))
+        for line in explain_mismatch([{"pattern": v} for _, _, v in values], name):
+            sys.stdout.write("  %s\n" % line)
+
+
+def show_pattern(log_path, data=None):
+    """--show-pattern：這份 log 的 pattern 是什麼，以及是從哪一行來的。
+
+    data 給得出來的話（產物讀得開），順便把頁面上那一欄的每一個值和它逐字比
+    一次。眼睛看起來一樣、程式說對不上，差的幾乎都是看不見的字元 —— 兩邊都
+    印成 U+XXXX 才看得出來。
+    """
     doc, error = parse_log(log_path)
     info = log_pattern(doc)
 
@@ -466,6 +605,14 @@ def show_pattern(log_path):
                      % (info.get("sub_category") or "(空)"))
     sys.stdout.write("name        : %s   ← 頁面上 Pattern 那一欄要填這個\n"
                      % (info.get("name") or "(空)"))
+
+    name = info.get("name") or ""
+    if name and _codepoints(name) != name:
+        sys.stdout.write("name 通字    : %s\n" % _codepoints(name))
+
+    if data is not None:
+        sys.stdout.write("\n")
+        _compare_artifact(data, name)
 
     if info.get("name"):
         return 0
@@ -562,7 +709,12 @@ def main():
         if not os.path.isfile(args.log):
             logger.error("log 檔案不存在：%s" % args.log)
             return 2
-        return show_pattern(os.path.abspath(args.log))
+        # 產物讀不開也沒關係 —— --show-pattern 本來就是要能在什麼都
+        # 沒有的時候跟得起來的。讀得開就多比一段。
+        quiet = os.path.isfile(artifact_path(args.json))
+        return show_pattern(os.path.abspath(args.log),
+                            load_artifact(artifact_path(args.json))
+                            if quiet else None)
 
     path = artifact_path(args.json)
     data = load_artifact(path)
