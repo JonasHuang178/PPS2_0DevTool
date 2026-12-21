@@ -9,7 +9,7 @@
 
     variadic_tables.json
       ├─ normal_table[]       → parsing_VariadicTable.py           （不上色）
-      │    └─ variadic_table_name[] → 合起來當 --title
+      │    └─ variadic_table_name[] → 合起來當 --tables
       └─ highlight_table[]
            └─ runs[]          → parsing_VariadicTable_Highlight.py （上色）
                 ├─ title_filter → --title
@@ -21,20 +21,26 @@
 找，找不到就跳過那一條。所以「兩張表都有 Result 欄、但要塗不同顏色」一次跑不
 出來 —— 得一張表跑一次。`runs` 已經照表分好組了，這一支就照著一個一個跑。
 
-不上色那一支相反：它沒有規則，而 `--title` 收的是逗號隔開的多個標題，所以整份
+不上色那一支相反：它沒有規則，而 `--tables` 收的是一整份標題清單，所以整份
 `normal_table` 合起來**跑一次**就夠。分開跑反而更糟 —— 同一個標題第二次出現會
 被加上 `_2` 這種序號，變成一堆看起來很像但其實重複的檔案。
 
-## 兩支的叫法不一樣，因為它們的入口不一樣
+## 兩支都是開子行程
 
-  上色    `parsing_VariadicTable_Highlight.py` 有命令列（`--log`、`--rules`、
-          `--title`…），所以這一支開一個子行程去跑它。這樣一次跑爆掉不會拖累
-          後面幾次，全域設定（`--png-only` 之類）也不會從這一次漏到下一次，而且
-          `--dry-run` 印出來的那一行可以直接貼到終端機。
-  不上色  `parsing_VariadicTable.py` **沒有命令列** —— 整支只有一個
-          `run(inputs)`，沒有 argparse 也沒有 `__main__`，它本來就是給畫面那邊
-          呼叫的。所以這一支用 import 的，自己組一份和畫面一樣形狀的 `inputs`
-          再呼叫 `run()`。
+兩支都有命令列入口，所以都用子行程跑：一次跑爆掉不會拖累後面幾次，全域
+設定（`--png-only` 之類）不會從這一次漏到下一次，`--dry-run` 印出來的每一行
+都可以直接貼到終端機。這一支也就不必 import 任何消費端的東西。
+
+  上色    `parsing_VariadicTable_Highlight.py --log --title --rules`
+  不上色  `parsing_VariadicTable.py --log --tables`
+
+不上色那一支走 `--tables`（`[{"title": ...}, ...]`）而不是它的簡寫 `--title`：
+表名裡本來就可能有逗號，串成一行就分不回來了。
+
+`parsing_VariadicTable.py` 的命令列入口是後來才加的（add-log-info-tab 上「log_info：
+parsing_VariadicTable 也加上命令列入口」那個 commit）。checkout 舊的話子行程會回
+argparse 的「unrecognized arguments: --tables」—— 這一支認得出那一句，會轉成
+「那一份 checkout 太舊」。
 
 ## Pattern 那一欄怎麼用（這是一個假設）
 
@@ -355,7 +361,7 @@ def rows_for(rows, where, pattern, all_patterns, alternates=()):
 
 
 # ===========================================================================
-# 三、上色那一支：開子行程
+# 三、兩支都是開子行程
 # ===========================================================================
 
 def highlight_argv(script, log_path, one, args):
@@ -383,32 +389,6 @@ def highlight_argv(script, log_path, one, args):
     return argv
 
 
-def run_highlight(argv, dry_run):
-    """跑一次。回 0＝好，非 0＝這一次不算數。"""
-    shown = " ".join(shlex.quote(one) for one in argv)
-
-    if dry_run:
-        sys.stdout.write("%s\n" % shown)
-        sys.stdout.flush()      # 接到管線裡的時候才不會和 stderr 的訊息錯開
-        return 0
-
-    logger.debug("跑：%s", shown)
-    try:
-        # 子行程自己會把結果印出來，這裡不接管它的輸出。
-        done = subprocess.run(argv)
-    except OSError as exc:
-        logger.error("叫不動 %s：%s" % (argv[1], exc))
-        return 1
-
-    if done.returncode:
-        logger.error("這一次回了 %d：%s" % (done.returncode, shown))
-    return done.returncode
-
-
-# ===========================================================================
-# 四、不上色那一支：import 進來呼叫 run()
-# ===========================================================================
-
 def normal_titles(rows):
     """整份 normal_table 的表名合起來，去掉重複，順序照頁面上的。"""
     out = []
@@ -422,82 +402,66 @@ def normal_titles(rows):
     return out
 
 
-def load_module(script):
-    """import 那支腳本。
+def normal_argv(script, log_path, titles, args):
+    """組不上色那一次的命令。
 
-    `log_script` 那個資料夾裡沒有 `__init__.py`，所以是把資料夾本身放進
-    sys.path、當一般模組 import，不是當套件。
+    走 `--tables`（一個 `[{"title": ...}, ...]` 的陣列）而不是 `--title` 的逗號
+    串：表名裡本來就可能有逗號，串成一行就分不回來了。`--tables` 是 JSON，
+    每一張表自己一個格子，沒有這個問題，而且打錯欄位名稱那一邊會擋下來。
     """
-    folder = os.path.dirname(os.path.abspath(script))
-    if folder not in sys.path:
-        sys.path.insert(0, folder)
-    return __import__(os.path.splitext(os.path.basename(script))[0])
+    tables = [{"title": name} for name in titles]
+    argv = [args.python, script,
+            "--log", log_path,
+            "--tables", json.dumps(tables, ensure_ascii=False)]
+
+    if args.source_path:
+        argv += ["--source-path", args.source_path]
+    if args.png_only:
+        argv += ["--png-only"]
+    if args.verbose:
+        argv += ["-v"]
+    # 不上色那一支沒有 --match-mode / --match-case，它沒有規則要比對。
+    return argv
 
 
-def normal_inputs(script, document, log_path, titles):
-    """組一份和畫面那邊傳進去同形狀的 inputs。
+def run_script(argv, dry_run, what=""):
+    """跑一次。回 0＝好，非 0＝這一次不算數。"""
+    shown = " ".join(shlex.quote(one) for one in argv)
 
-    鍵名和上色那一支的 `_standalone_inputs()` 一樣 —— 兩支腳本吃的是同一個
-    形狀。`jira` 和 `gitlab` 給 None：這兩支都不用那兩個服務，給 None 就不會去
-    碰使用者的設定檔，命令列上跑不該需要誰的 token。
-    """
-    name = os.path.splitext(os.path.basename(script))[0]
-    return {
-        "log":            document["logs"][0],
-        "log_path":       log_path,
-        "source_path":    document["source_path"],
-        "jira":           None,
-        "gitlab":         None,
-        "script_name":    name,
-        "script_relpath": name,
-        "script_path":    os.path.abspath(script),
-        # 畫面上那個輸入框的值。這一支就是靠它決定要處理哪幾張表。
-        "argument":       ",".join(titles),
-    }
-
-
-def run_normal(script, document, log_path, titles, dry_run):
-    """跑不上色那一支。回 0＝好，非 0＝這一次不算數。"""
     if dry_run:
-        sys.stdout.write(
-            "# %s 沒有命令列，這一支會 import 它並呼叫：\n"
-            "#   run({..., \"argument\": %s})\n"
-            % (os.path.basename(script), shlex.quote(",".join(titles))))
-        sys.stdout.flush()
+        sys.stdout.write("%s\n" % shown)
+        sys.stdout.flush()      # 接到管線裡的時候才不會和 stderr 的訊息錯開
         return 0
 
+    logger.debug("跑：%s", shown)
     try:
-        module = load_module(script)
-    except ImportError as exc:
-        logger.error("import 不到 %s：%s" % (script, exc))
+        # 子行程自己會把結果印出來，這裡不接管它的輸出，但 stderr 要留起來
+        # —— argparse 的「認不得這個旗標」就印在那裡，而那一句指得出得很準。
+        done = subprocess.run(argv, stderr=subprocess.PIPE)
+    except OSError as exc:
+        logger.error("叫不動 %s：%s" % (argv[1], exc))
         return 1
 
-    inputs = normal_inputs(script, document, log_path, titles)
-    try:
-        sys.stdout.write("%s\n" % module.run(inputs))
-    except Exception as exc:                        # noqa: BLE001
-        # run() 自己把「畫不出來」這種事回成字串，所以跑到這裡的是真的沒料到
-        # 的例外。印出來比讓它一路炸上去有用 —— 後面還有別的要跑。
-        logger.error("%s 的 run() 爆了：%s: %s"
-                     % (os.path.basename(script), type(exc).__name__, exc))
-        if logger.is_verbose():
-            raise
-        return 1
-    return 0
+    stderr = (done.stderr or b"").decode("utf-8", "replace")
+    if stderr:
+        sys.stderr.write(stderr if stderr.endswith("\n") else stderr + "\n")
+
+    if done.returncode:
+        logger.error("這一次回了 %d：%s" % (done.returncode, shown))
+        # 舊版的 checkout 最常撞到的就是這一個，而 argparse 的原話不會講「你那一
+        # 份太舊」。按旗標名稱認，不按退出碼 —— argparse 回的也是 2。
+        if "unrecognized arguments" in stderr:
+            logger.error("那一份 %s 認不得這些旗標 —— checkout 太舊。"
+                         % os.path.basename(argv[1]))
+            logger.error("不上色那一支的命令列入口是 add-log-info-tab 上「log_info："
+                         "parsing_VariadicTable 也加上命令列入口」那個 commit "
+                         "之後才有的，把那個 branch 更新到最新再跑一次。")
+    return done.returncode
 
 
 # ===========================================================================
 # 五、log 的資料
 # ===========================================================================
-
-def build_document(log_path, source_path):
-    """跟 log_info 問這份 log 的資料。只有不上色那一支要用它組 inputs。"""
-    from log_info import export_document
-
-    document, _ok, _failed = export_document.build_document(
-        [log_path], source_path)
-    return document
-
 
 def parse_log(log_path):
     """解析一份 log。回 (doc, 錯誤訊息)，其中一個是 None。
@@ -653,8 +617,34 @@ def check_scripts(folder, names, dry_run=False):
             return None
         logger.warn("--dry-run：照樣把打算下的指令印出來，路徑是推出來的。")
 
-    return dict((key, os.path.join(folder, name))
-                for key, name in names.items())
+    found = dict((key, os.path.join(folder, name))
+                 for key, name in names.items())
+
+    # 早一點擋：舊版的 parsing_VariadicTable.py 根本沒有命令列入口，直接跑的
+    # 話它連 sys.path 都不會自己接，回的是一個和真正原因無關的
+    # ModuleNotFoundError。與其讓使用者去追那個，不如先把檔案看一眼。
+    for key, full in sorted(found.items()):
+        if not os.path.isfile(full):
+            continue
+        try:
+            with io.open(full, encoding="utf-8", errors="replace") as handle:
+                text = handle.read()
+        except OSError as exc:
+            logger.warn("讀不開 %s：%s（繼續）" % (full, exc))
+            continue
+        if "__main__" in text:
+            continue
+        logger.error("%s 沒有命令列入口 —— 那一份 checkout 太舊。"
+                     % os.path.basename(full))
+        logger.error("這一支是用子行程叫它們的，兩支都要有 `__main__`。"
+                     "parsing_VariadicTable.py 的入口是 add-log-info-tab 上"
+                     "「log_info：parsing_VariadicTable 也加上命令列入口」"
+                     "那個 commit 之後才有的。")
+        logger.error("把那個 branch 更新到最新再跑一次。")
+        if not dry_run:
+            return None
+
+    return found
 
 
 def main():
@@ -741,7 +731,6 @@ def main():
         return 2
 
     log_path = os.path.abspath(args.log)
-    source_path = args.source_path or os.path.dirname(log_path)
 
     want = {}
     if args.only in ("both", "highlight"):
@@ -778,21 +767,6 @@ def main():
                         "跑就加 --all-patterns，或用 --pattern 自己指定。"
                         "細節看 --show-pattern。")
 
-    # 不上色那一支要一份 log_info 的 document 才組得出 inputs。只有真的要跑
-    # 它的時候才去拿 —— 不然 --only highlight 也會被另外那個 branch 綁住。
-    document = None
-    if "normal" in scripts and not args.dry_run:
-        try:
-            document = build_document(log_path, source_path)
-        except ImportError as exc:
-            logger.error("import 不到 log_info：%s" % exc)
-            logger.error("那個套件也在 add-log-info-tab 那個 branch 上，"
-                         "不上色那一支少了它組不出 inputs。")
-            return 2
-        if not (document.get("logs") or []):
-            logger.error("log_info 讀不出這份 log 的資料：%s" % log_path)
-            return 2
-
     ran = 0
     failures = 0
 
@@ -805,9 +779,9 @@ def main():
                 logger.info("上色     : #%s %s（%d 條規則）"
                             % (row.get("no") or "?", one["title_filter"],
                                len(one["rules"])))
-                if run_highlight(highlight_argv(scripts["highlight"],
-                                                log_path, one, args),
-                                 args.dry_run):
+                if run_script(highlight_argv(scripts["highlight"],
+                                             log_path, one, args),
+                              args.dry_run):
                     failures += 1
 
     if "normal" in scripts:
@@ -820,7 +794,8 @@ def main():
             ran += 1
             logger.info("不上色   : %d 張表：%s"
                         % (len(titles), "、".join(titles)))
-            if run_normal(scripts["normal"], document, log_path, titles,
+            if run_script(normal_argv(scripts["normal"], log_path, titles,
+                                      args),
                           args.dry_run):
                 failures += 1
 

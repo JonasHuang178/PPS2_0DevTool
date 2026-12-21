@@ -2358,9 +2358,9 @@ get_variadic_tables.py  ──→  variadic_tables.json
 | `Variadic Table Name` | `--title` | 要處理哪幾張表 |
 | `Rule` | `--rules` | 哪一列要上色 |
 
-不上色的那一支 `parsing_VariadicTable.py` 連命令列都沒有，只有 `TITLE_FILTER`
-—— 所以 `Normal_Table` 對它，`Highlight_Table` 對上色那一支。這就是這一頁為什麼
-分兩個區段。
+不上色的那一支 `parsing_VariadicTable.py` 沒有 `Rule` 可以對 —— 它根本不收規則，
+只收要擷哪幾張表（`--tables`）。所以 `Normal_Table` 對它，`Highlight_Table` 對上
+色那一支。這就是這一頁為什麼分兩個區段。
 
 用法：
 
@@ -2391,7 +2391,7 @@ python tools/get_variadic_tables.py --file saved.xml    # 離線解析存下來�
 
 `Variadic Table Name` 填的是 **log 裡那張表的原始標題** —— `Variadic Table
 (Format 1) - ` 後面那一段，含空白，照抄。**不是 PNG 的檔名。** 消費端產檔名時
-會把空白換成底線，但 `--title` 的比對**不會換回來**，所以填 `Device_Info` 而
+會把空白換成底線，但標題的比對**不會換回來**，所以填 `Device_Info` 而
 log 裡是 `Device Info` 就比不中，而且不會報錯，只是那張表沒有產出。
 
 ### 兩欄的 `\|` 是兩個意思
@@ -2566,7 +2566,7 @@ jq -c '.highlight_table[0].runs[0].rules' tools/variadic_tables.json
 ```
 variadic_tables.json
   ├─ normal_table[]       → parsing_VariadicTable.py           （不上色）
-  │    └─ variadic_table_name[] → 合起來當 --title
+  │    └─ variadic_table_name[] → 合起來當 --tables
   └─ highlight_table[]
        └─ runs[]          → parsing_VariadicTable_Highlight.py （上色）
             ├─ title_filter → --title
@@ -2642,23 +2642,29 @@ python tools/run_variadic_tables.py --log run.log
 找，找不到就跳過那一條。所以「兩張表都有 `Result` 欄、但要塗不同顏色」一次跑
 不出來 —— 得一張表跑一次。`runs` 已經照表分好組了，這一支就照著一個一個跑。
 
-不上色那一支相反：它沒有規則，而 `--title` 收的是逗號隔開的多個標題，所以整份
+不上色那一支相反：它沒有規則，而 `--tables` 收的是一整份標題清單，所以整份
 `normal_table` 合起來跑一次就夠。分開跑反而更糟 —— 同一個標題第二次出現會被加
 上 `_2` 這種序號，變成一堆看起來很像但其實重複的檔案。
 
-### 兩支的叫法不一樣
+### 兩支都是開子行程
 
-| | 入口 | 這一支怎麼叫它 |
-|---|---|---|
-| 上色 `parsing_VariadicTable_Highlight.py` | 有命令列 | 開**子行程** |
-| 不上色 `parsing_VariadicTable.py` | **沒有命令列**，整支只有一個 `run(inputs)` | **import** 進來，自己組一份和畫面一樣形狀的 `inputs` 再呼叫 |
+| | 這一支下的旗標 |
+|---|---|
+| 上色 `parsing_VariadicTable_Highlight.py` | `--log` `--title` `--rules` |
+| 不上色 `parsing_VariadicTable.py` | `--log` `--tables` |
 
-不上色那一支真的沒有 argparse 也沒有 `__main__` —— 它本來就是給畫面那邊呼叫
-的，所以沒辦法用命令列餵。
+兩支都開子行程的理由有三個：一次跑爆掉不會拖累後面幾次、全域設定
+（`--png-only` 之類）不會從這一次漏到下一次、`--dry-run` 印出來的每一行都
+可以直接貼。這一支也就不必 import 任何消費端的東西。
 
-上色那一支用子行程的理由有三個：一次跑爆掉不會拖累後面幾次、全域設定
-（`--png-only` 之類）不會從這一次漏到下一次、`--dry-run` 印出來的那一行可以
-直接貼。
+不上色那一支走 `--tables`（`[{"title": ...}, ...]`）而不是它的簡寫 `--title`：
+表名裡本來就可能有逗號，串成一行就分不回來了。`--tables` 是 JSON，一張表一個
+格子，而且欄位名稱打錯那一邊會擋下來。
+
+> `parsing_VariadicTable.py` 的命令列入口是後來才加的。**checkout 舊的話跑不起
+> 來** —— 這一支會先把檔案看一眼，沒有 `__main__` 就直接說「那一份 checkout 太
+> 舊」，而不是丟一個和真正原因無關的 `ModuleNotFoundError` 出來。`--dry-run`
+> 照樣印指令，只多一句 WARN。
 
 ### `Pattern` 那一欄被當成什麼（**這是一個假設**）
 
