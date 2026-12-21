@@ -46,8 +46,17 @@ try:
 except ImportError:
     # 自己在命令列上跑的時候，scripts/ 還不在 path 上（從工具進來的時候
     # 入口腳本已經放好了）。
-    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(
-        os.path.abspath(__file__)))))
+    #
+    # 往上找到放著 script_utils 的那一層，不是從這個檔案往上數固定層數 ——
+    # 這支腳本可以放在 log_script/ 的子資料夾裡，數固定層數的話複本會少數
+    # 一層，然後在 import 這一行就炸掉。
+    _dir = os.path.dirname(os.path.abspath(__file__))
+    while not os.path.isdir(os.path.join(_dir, "script_utils")):
+        _parent = os.path.dirname(_dir)
+        if _parent == _dir:
+            raise           # 真的沒有，原本那個 ImportError 比較好懂
+        _dir = _parent
+    sys.path.insert(0, _dir)
     from script_utils import logger
 
 
@@ -85,8 +94,19 @@ MATCH_CASE = False
 
 # 對話框右邊顯示的說明。寫給**使用者**看的 —— 上面那段 docstring 是寫給改
 # 這支腳本的人看的。
-DESCRIPTION = """把 log 裡的 Variadic Table 抓出來存成 PNG，並把符合條件的
-整列標上底色。
+DESCRIPTION = """把 log 裡的 Variadic Table 抓出來，每一張存成一張 PNG
+和一份同名的純文字，並把符合條件的整列標上底色（純文字沒有底色）。
+
+在 main 區段裡找這樣的區塊：
+
+    Variadic Table (Format 1) - <標題>
+    --------------------
+    | No | name | sum |
+    --------------------
+    |  1 | John  |  10 |
+    --------------------
+
+圖是那幾行 log 的原樣（連 [ MSG ] 前綴一起），像把那一段畫面截下來。
 
 預設的條件（由上往下比，第一條符合的就算數）：
 
@@ -113,9 +133,11 @@ title 與 keyword 必填，color 省略就用腳本裡的 DEFAULT_COLOUR；陣�
 只要其中幾張表的話，--tables 給一份 [{"title": "Retry Summary"}]。其餘行為和
 parsing_VariadicTable 相同：圖是那幾行 log 的原樣。
 
-輸出：<log 的資料夾>/output/<腳本>/<pattern 名稱>/ 底下，一張表兩個檔案
-VariadicTable_<標題>.png 與同名的 .txt（純文字那一份可以搜尋、可以 diff、
-可以貼進 Jira）。只要圖的話，命令列加 --png-only。
+輸出：<log 的資料夾>/output/<腳本>/<pattern 名稱>/ 底下的
+VariadicTable_<標題>.png 與同名的 .txt
+
+目前只支援 Format 1，其他 format 會列為「跳過」而不是用錯的規則硬解。
+需要 Pillow（pip install pillow）。
 """
 
 
@@ -972,6 +994,30 @@ def _tables_text(source):
         return handle.read()
 
 
+# 這個資料夾的名字。從命令列跑的時候要靠它回推相對路徑，而工具那邊算
+# script_relpath 用的是同一個根。
+LOG_SCRIPT_DIR_NAME = "log_script"
+
+
+def _relative_name():
+    """這支腳本在 `log_script/` 底下的相對路徑（去掉 `.py`）。
+
+    要和工具那邊算出來的 `script_relpath` 一致，產出才會落在同一個資料
+    夾 —— 不然放在子資料夾裡的複本從命令列跑會寫到 `output/` 的根層，從工
+    具跑又寫到 `output/<子資料夾>/`，同一支腳本兩個地方。
+    """
+    path = os.path.abspath(__file__)
+    root = os.path.dirname(path)
+
+    while os.path.basename(root) != LOG_SCRIPT_DIR_NAME:
+        parent = os.path.dirname(root)
+        if parent == root:      # 走到檔案系統頂端都沒看到，退回只用檔名
+            return os.path.splitext(os.path.basename(path))[0]
+        root = parent
+
+    return os.path.splitext(os.path.relpath(path, root))[0].replace(os.sep, "/")
+
+
 def _standalone_inputs(log_path, source_path):
     """組一份和 log_info_run_log_script.py 給的同形狀的 inputs。"""
     from log_info import export_document
@@ -980,10 +1026,6 @@ def _standalone_inputs(log_path, source_path):
         [log_path], source_path)
 
     name = os.path.splitext(os.path.basename(os.path.abspath(__file__)))[0]
-    relative = os.path.relpath(
-        os.path.abspath(__file__),
-        os.path.dirname(os.path.abspath(__file__)))
-    relative = os.path.splitext(relative)[0].replace(os.sep, "/")
 
     return {
         "log":            document["logs"][0],
@@ -994,7 +1036,7 @@ def _standalone_inputs(log_path, source_path):
         "jira":           None,
         "gitlab":         None,
         "script_name":    name,
-        "script_relpath": relative,
+        "script_relpath": _relative_name(),
         "script_path":    os.path.abspath(__file__),
     }
 
@@ -1030,12 +1072,12 @@ def _main(argv=None):
 
     parser.add_argument("--log", required=True, help="要處理的 log 檔")
     parser.add_argument(
-        "--rules", metavar="JSON 或檔名",
-        help="條件表，一段 JSON 或一個 .json 檔。陣列的順序就是優先順序。"
-             "給了就整組取代腳本裡的預設")
-    parser.add_argument(
         "--tables", metavar="JSON 或檔名",
         help="要擷取哪幾張表，一段 JSON 或一個 .json 檔。不給就全部")
+    parser.add_argument(
+        "--rules", metavar="JSON 或檔名",
+        help="底色條件表，一段 JSON 或一個 .json 檔。陣列的順序就是優先順序。"
+             "給了就整組取代腳本裡的預設")
     parser.add_argument(
         "--png-only", action="store_true",
         help="只產 PNG，不產純文字（預設兩種都產）")
@@ -1071,15 +1113,15 @@ def _main(argv=None):
     MATCH_MODE = args.match_mode
     MATCH_CASE = args.match_case
 
-    if args.png_only:
-        OUTPUTS = ("png",)
-
     wanted = args.title
     if args.tables:
         try:
             wanted = ",".join(_parse_tables(_tables_text(args.tables)))
         except ValueError as exc:
             parser.error("--tables：%s" % exc)
+
+    if args.png_only:
+        OUTPUTS = ("png",)
 
     log_path = os.path.abspath(args.log)
     inputs = _standalone_inputs(
@@ -1098,4 +1140,3 @@ def _main(argv=None):
 
 if __name__ == "__main__":
     sys.exit(_main())
-

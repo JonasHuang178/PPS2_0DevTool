@@ -38,8 +38,17 @@ try:
 except ImportError:
     # 自己在命令列上跑的時候，scripts/ 還不在 path 上（從工具進來的時候
     # 入口腳本已經放好了）。
-    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(
-        os.path.abspath(__file__)))))
+    #
+    # 往上找到放著 script_utils 的那一層，不是從這個檔案往上數固定層數 ——
+    # 這支腳本可以放在 log_script/ 的子資料夾裡，數固定層數的話複本會少數
+    # 一層，然後在 import 這一行就炸掉。
+    _dir = os.path.dirname(os.path.abspath(__file__))
+    while not os.path.isdir(os.path.join(_dir, "script_utils")):
+        _parent = os.path.dirname(_dir)
+        if _parent == _dir:
+            raise           # 真的沒有，原本那個 ImportError 比較好懂
+        _dir = _parent
+    sys.path.insert(0, _dir)
     from script_utils import logger
 
 
@@ -726,6 +735,30 @@ def _tables_text(source):
         return handle.read()
 
 
+# 這個資料夾的名字。從命令列跑的時候要靠它回推相對路徑，而工具那邊算
+# script_relpath 用的是同一個根。
+LOG_SCRIPT_DIR_NAME = "log_script"
+
+
+def _relative_name():
+    """這支腳本在 `log_script/` 底下的相對路徑（去掉 `.py`）。
+
+    要和工具那邊算出來的 `script_relpath` 一致，產出才會落在同一個資料
+    夾 —— 不然放在子資料夾裡的複本從命令列跑會寫到 `output/` 的根層，從工
+    具跑又寫到 `output/<子資料夾>/`，同一支腳本兩個地方。
+    """
+    path = os.path.abspath(__file__)
+    root = os.path.dirname(path)
+
+    while os.path.basename(root) != LOG_SCRIPT_DIR_NAME:
+        parent = os.path.dirname(root)
+        if parent == root:      # 走到檔案系統頂端都沒看到，退回只用檔名
+            return os.path.splitext(os.path.basename(path))[0]
+        root = parent
+
+    return os.path.splitext(os.path.relpath(path, root))[0].replace(os.sep, "/")
+
+
 def _standalone_inputs(log_path, source_path):
     """組一份和 log_info_run_log_script.py 給的同形狀的 inputs。"""
     from log_info import export_document
@@ -744,7 +777,7 @@ def _standalone_inputs(log_path, source_path):
         "jira":           None,
         "gitlab":         None,
         "script_name":    name,
-        "script_relpath": name,
+        "script_relpath": _relative_name(),
         "script_path":    os.path.abspath(__file__),
     }
 
