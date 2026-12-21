@@ -2662,9 +2662,8 @@ python tools/run_variadic_tables.py --log run.log
 
 ### `Pattern` 那一欄被當成什麼（**這是一個假設**）
 
-預設**只跑 `Pattern` 和這份 log 對得上的列**，大小寫不計；**格子空白＝所有 log
-都套**。log 自己的 pattern 名稱是跟 `log_info/export_document.py` 問出來的 ——
-和消費端決定輸出資料夾用的是同一個值。
+預設**只跑 `Pattern` 和這份 log 對得上的列**，大小寫不計（前後空白去掉，其餘
+一字不差，不做部分比對）；**格子空白＝所有 log 都套**。
 
 頁面上沒有定義這一欄的語意，這是從「消費端拿 pattern 名稱當輸出資料夾」推出來
 的。猜錯的話：
@@ -2674,11 +2673,68 @@ python tools/run_variadic_tables.py --log run.log --all-patterns   # 整個不�
 python tools/run_variadic_tables.py --log run.log --pattern FOO    # 自己指定要比對的名字
 ```
 
-一列都對不上的時候會把兩邊的值都印出來，不會默默什麼都不做：
+#### 那個名字是從 log 的哪裡來的
+
+結果區塊 `[Test Pass ]` / `[Test Fail ]` 的**下一行**：
 
 ```
-highlight_table 的 2 列裡沒有一列的 Pattern 對得上這份 log 的 'NOPE'。
-頁面上寫的是：PPS2_E21T_RDT、PPS2_E27T_RDT
+[ MSG    ]                               [Test Fail ]
+[ MSG    ] E27T, PPS2_E27T_RDT - PPS2_E27T_RDT
+           └┬─┘  └──────┬─────┘   └──────┬─────┘
+         category   sub_category      **name**
+```
+
+逗號前是 **category**；逗號後用 **` - `（前後各一個空白）**切開，前半是
+**sub-category**、後半是 **pattern name**。
+
+**頁面上 `Pattern` 那一欄要填的是 `name`**，也就是最後那一段。三個值長得很像
+（`E27T` / `PPS2_E27T_RDT` / `PPS2_E27T_RDT`），填錯是最容易發生的事 —— 填成
+category 的話一列都不會中。
+
+這個值是跟 `script_utils/pps_log_utils.py` 問的，和消費端決定輸出資料夾用的是
+**同一個值**（`log_info/export_document.py` 內部就是呼叫同一支），所以
+`output/<腳本>/<這裡看到的名字>/` 一定對得起來。
+
+#### 先看這份 log 的 pattern 是什麼
+
+```bash
+python tools/run_variadic_tables.py --log run.log --show-pattern
+```
+
+```
+log         : /path/to/run.log
+那一行      : E21T, PPS2_E21T_RDT - PPS2_E21T_RDT
+category    : E21T
+sub_category: PPS2_E21T_RDT
+name        : PPS2_E21T_RDT   ← 頁面上 Pattern 那一欄要填這個
+```
+
+**這一個不需要產物，也不需要另外那個 branch** —— `pps_log_utils` 就在這個
+branch 上。退出碼：0＝認得出來，1＝認不出來。
+
+#### 認不出來的時候
+
+兩種情形，訊息會講是哪一種：
+
+| 看到的 | 意思 |
+|---|---|
+| `log 裡找不到 Pattern Name 那一行` | log 被截斷，或整個結果區塊沒印出來 |
+| `找到了那一行，但拆不出名字` | 那一行在，但不是 `<category>, <sub> - <name>` 的格式 |
+| `這份 log 解析不出來` | 根本不是 PPS 2.0 的 log |
+
+認不出 pattern **不會直接停下來** —— 接下來只有 `Pattern` 那一欄空白的列會被
+選到（空白＝不限）。要整份都跑就加 `--all-patterns`。
+
+#### 一列都對不上的時候
+
+會把兩邊的值都印出來，不會默默什麼都不做；而且會檢查是不是**填成 category 或
+sub-category 了**：
+
+```
+highlight_table 的 2 列裡沒有一列的 Pattern 對得上這份 log 的 'PPS2_E21T_RDT'。
+頁面上寫的是：E21T、PPS2_E27T_RDT
+不過有 1 列對得上這份 log 的 category 'E21T' —— 頁面上那一欄要填的是
+**pattern name**（判定下一行的 ` - ` 後面那一段），不是 category。
 ```
 
 ### 參數
@@ -2688,7 +2744,8 @@ highlight_table 的 2 列裡沒有一列的 Pattern 對得上這份 log 的 'NOP
 | `--log` | 要處理的 log 檔。`--list` 以外都要 |
 | `--json` | 產物在哪。不給就看設定區的 `INPUT_JSON`（預設和 `get_variadic_tables.py` 的 `OUTPUT_JSON` 對得上，所以兩支都不給參數就會接上）|
 | `--list` | 把產物裡有什麼攤出來就結束。不需要 `--log`，也不需要那兩支腳本 |
-| `--dry-run` | 只印出會跑什麼，不真的跑 |
+| `--show-pattern` | 只看這份 log 的 pattern 是什麼、從哪一行來的就結束。不需要產物，也不需要那兩支腳本 |
+| `--dry-run` | 只印出會跑什麼，不真的跑。**找不到那兩支腳本也照印**（路徑是推出來的），所以在還沒切 branch 的時候也能先看規劃 |
 | `--only normal\|highlight\|both` | 只跑其中一支 |
 | `--pattern` / `--all-patterns` | 見上一段 |
 | `--script-dir` | 那兩支腳本在哪 |
@@ -2703,8 +2760,8 @@ highlight_table 的 2 列裡沒有一列的 Pattern 對得上這份 log 的 'NOP
 
 | | |
 |---|---|
-| 0 | 都跑完，沒有一次失敗 |
-| 1 | 跑了，但至少有一次失敗（其他幾次照樣跑完，不會中途停）|
+| 0 | 都跑完，沒有一次失敗（`--show-pattern` 時：認得出 pattern）|
+| 1 | 跑了，但至少有一次失敗（其他幾次照樣跑完，不會中途停）。`--show-pattern` 時：認不出 pattern |
 | 2 | 根本沒跑成（產物讀不開、找不到那兩支腳本、一列都沒對上）|
 
 產物裡 `problems` 不是空的**不會擋下來**，只會 WARN —— 那一份裡解得開的部分

@@ -39,13 +39,25 @@
 ## Pattern 那一欄怎麼用（這是一個假設）
 
 頁面上的 `Pattern` 被當成「這一列適用於哪一隻 log」，所以預設**只跑 Pattern 和
-這份 log 對得上的列**（大小寫不計；格子空白＝所有 log 都套）。log 自己的
-pattern 名稱是跟 `log_info/export_document.py` 問出來的 —— 和消費端決定輸出
-資料夾用的是同一個值。
+這份 log 對得上的列**（前後空白去掉、大小寫不計，其餘一字不差；格子空白＝所有
+log 都套）。
 
-猜錯的話用 `--all-patterns` 把這個篩選整個關掉，一列都不會被濾掉；或是用
-`--pattern` 直接指定要比對的名字。一列都對不上的時候會把兩邊的值都印出來，
-不會默默什麼都不做。
+log 自己的名字從結果區塊 `[Test Pass ]` / `[Test Fail ]` 的**下一行**來：
+
+    E27T, PPS2_E27T_RDT - PPS2_E27T_RDT
+    └┬─┘  └──────┬─────┘   └──────┬─────┘
+  category   sub_category      **name**
+
+要的是 **name**，` - `（前後各一個空白）後面那一段。這三個長得很像，頁面上填錯
+成另外兩個的哪一個是最容易發生的事 —— 所以一列都沒對上的時候會回頭檢查是不是
+填成 category 或 sub-category 了，並且直接講出來。
+
+這個值走 `script_utils.pps_log_utils`，不是 log_info —— 那是 log_info 自己也在
+用的同一支，所以和消費端決定輸出資料夾用的是同一個值，而且這一段不需要另外那個
+branch。想先看這份 log 的 pattern 是什麼就用 `--show-pattern`。
+
+猜錯的話用 `--all-patterns` 把這個篩選整個關掉，或是用 `--pattern` 直接指定要
+比對的名字。
 
 ## 要有另外那個 branch
 
@@ -186,11 +198,25 @@ def show(data):
 # 二、挑出這份 log 該套的列
 # ===========================================================================
 
-def rows_for(rows, where, pattern, all_patterns):
+def _matches(rows, value):
+    """這些列裡，Pattern 等於 value（大小寫不計）的有幾列。空格子不算。"""
+    wanted = (value or "").strip().lower()
+    if not wanted:
+        return 0
+    return len([row for row in rows
+                if (row.get("pattern") or "").strip().lower() == wanted])
+
+
+def rows_for(rows, where, pattern, all_patterns, alternates=()):
     """照 Pattern 挑列。--all-patterns 就整個不挑。
 
     格子空白＝不限，所有 log 都套 —— 產物那邊本來就允許 Pattern 是空的
     （只有 `#` 空了才算錯），空的最合理的意思就是「沒有限制」。
+
+    alternates 是 [(這是什麼, 值), ...]：一列都沒對上的時候拿來做「差一點就
+    對上」的檢查。log 的 pattern 名稱旁邊還有 category 和 sub-category，三個
+    長得很像（`E27T` / `PPS2_E27T_RDT` / `PPS2_E27T_RDT`），填表的人填錯哪
+    一個是最可能的失敗原因 —— 而「沒對上」這三個字本身說不出是哪一種。
     """
     rows = list(rows)
     if all_patterns:
@@ -214,6 +240,13 @@ def rows_for(rows, where, pattern, all_patterns):
         logger.error("頁面上寫的是：%s"
                      % "、".join(sorted(set((row.get("pattern") or "(空白)")
                                             for row in rows))))
+        for what, value in alternates:
+            hits = _matches(rows, value)
+            if hits:
+                logger.error("不過有 %d 列對得上這份 log 的 %s %r —— 頁面上"
+                             "那一欄要填的是 **pattern name**（判定下一行的"
+                             " ` - ` 後面那一段），不是 %s。"
+                             % (hits, what, value, what))
         # 「那加 --all-patterns」這句留到最後再講 —— 兩張表都沒對上的時候
         # 這裡會跑兩次，同一句講兩遍只是噪音。
     return out
@@ -356,7 +389,7 @@ def run_normal(script, document, log_path, titles, dry_run):
 # ===========================================================================
 
 def build_document(log_path, source_path):
-    """跟 log_info 問這份 log 的資料（裡面有 pattern 名稱）。"""
+    """跟 log_info 問這份 log 的資料。只有不上色那一支要用它組 inputs。"""
     from log_info import export_document
 
     document, _ok, _failed = export_document.build_document(
@@ -364,15 +397,82 @@ def build_document(log_path, source_path):
     return document
 
 
-def log_pattern(document):
-    """這份 log 是哪一隻 pattern。認不出來回空字串。"""
-    entries = document.get("logs") or []
-    if not entries:
-        return ""
-    entry = entries[0]
-    if not entry.get("parsed"):
-        return ""
-    return ((entry.get("info") or {}).get("pattern") or {}).get("name") or ""
+def parse_log(log_path):
+    """解析一份 log。回 (doc, 錯誤訊息)，其中一個是 None。
+
+    走 `script_utils.pps_log_utils`，**不是** log_info —— 那是 log_info 自己
+    也在用的同一支（`export_document._export_entry()` 就是 `parse_file(path)`
+    再包一層），所以兩邊拿到的 pattern 一定是同一個值。好處是這一段不需要另外
+    那個 branch：--dry-run 和 --show-pattern 在哪裡都跑得起來。
+    """
+    from script_utils import pps_log_utils
+
+    try:
+        return pps_log_utils.parse_file(log_path), None
+    except pps_log_utils.PpsLogError as exc:
+        return None, str(exc)
+
+
+def log_pattern(doc):
+    """這份 log 的 pattern 那一包。認不出來回空的 dict。
+
+    名字是**哪一個**，這件事要講清楚 —— log 裡那三個值長得很像：
+
+        [Test Fail ]                                  ← 判定
+        E27T, PPS2_E27T_RDT - PPS2_E27T_RDT           ← 判定的下一行
+        └┬─┘  └──────┬─────┘   └──────┬─────┘
+      category   sub_category      **name**
+
+    這裡要的是 name，也就是 ` - `（前後各一個空白）後面那一段。消費端決定
+    輸出資料夾用的也是它，所以兩邊一定一致。
+    """
+    if not doc:
+        return {}
+    return (doc.get("info") or {}).get("pattern") or {}
+
+
+def pattern_diagnosis(doc, error):
+    """認不出 pattern 的時候，把判斷過程攤出來，回幾行話。"""
+    if error:
+        return ["這份 log 解析不出來：%s" % error,
+                "多半不是 PPS 2.0 的格式，或是檔案被截斷。"]
+
+    line = log_pattern(doc).get("name_line") or ""
+    if not line:
+        return [
+            "log 裡找不到 Pattern Name 那一行。",
+            "它在結果區塊 [Test Pass ] / [Test Fail ] 的**下一行**，長這樣：",
+            "    E27T, PPS2_E27T_RDT - PPS2_E27T_RDT",
+            "log 被截斷、或整個結果區塊沒印出來，就會是這個樣子。",
+        ]
+
+    return [
+        "找到了那一行，但拆不出名字：%r" % line,
+        "格式要是 `<category>, <sub-category> - <pattern name>`，名字是 ` - `"
+        "（前後各一個空白）後面那一段。",
+    ]
+
+
+def show_pattern(log_path):
+    """--show-pattern：這份 log 的 pattern 是什麼，以及是從哪一行來的。"""
+    doc, error = parse_log(log_path)
+    info = log_pattern(doc)
+
+    sys.stdout.write("log         : %s\n" % log_path)
+    sys.stdout.write("那一行      : %s\n"
+                     % (info.get("name_line") or "(找不到)"))
+    sys.stdout.write("category    : %s\n" % (info.get("category") or "(空)"))
+    sys.stdout.write("sub_category: %s\n"
+                     % (info.get("sub_category") or "(空)"))
+    sys.stdout.write("name        : %s   ← 頁面上 Pattern 那一欄要填這個\n"
+                     % (info.get("name") or "(空)"))
+
+    if info.get("name"):
+        return 0
+    sys.stdout.write("\n")
+    for one in pattern_diagnosis(doc, error):
+        sys.stdout.write("%s\n" % one)
+    return 1
 
 
 # ===========================================================================
@@ -384,23 +484,30 @@ def script_folder(given):
         _SCRIPTS_ROOT, "log_info", "log_script")
 
 
-def check_scripts(folder, names):
-    """那幾支腳本在不在。回在的話的完整路徑 dict，不在回 None。"""
-    if not os.path.isdir(folder):
-        logger.error("找不到腳本資料夾：%s" % folder)
-        logger.error("那兩支腳本在 add-log-info-tab 那個 branch 上，現在這個"
-                     " branch 沒有它們。")
-        logger.error("切過去，或用 --script-dir 指到有它們的地方。")
-        return None
+def check_scripts(folder, names, dry_run=False):
+    """那幾支腳本在不在。回在的話的完整路徑 dict，不在回 None。
 
-    out = {}
-    for key, name in names.items():
-        path = os.path.join(folder, name)
-        if not os.path.isfile(path):
-            logger.error("%s 裡找不到 %s" % (folder, name))
+    --dry-run 不在意它們在不在 —— 它只是在規劃要下什麼指令，而「規劃」這件事
+    在還沒有另外那個 branch 的時候最有用。所以那時候只喊一聲就照常往下走。
+    """
+    missing = [name for name in names.values()
+               if not os.path.isfile(os.path.join(folder, name))]
+
+    if missing:
+        say = logger.warn if dry_run else logger.error
+        if not os.path.isdir(folder):
+            say("找不到腳本資料夾：%s" % folder)
+        else:
+            say("%s 裡找不到：%s" % (folder, "、".join(missing)))
+        say("那兩支腳本在 add-log-info-tab 那個 branch 上，現在這個 branch "
+            "沒有它們。")
+        say("切過去，或用 --script-dir 指到有它們的地方。")
+        if not dry_run:
             return None
-        out[key] = path
-    return out
+        logger.warn("--dry-run：照樣把打算下的指令印出來，路徑是推出來的。")
+
+    return dict((key, os.path.join(folder, name))
+                for key, name in names.items())
 
 
 def main():
@@ -427,6 +534,9 @@ def main():
                         help="只印出會跑什麼，不真的跑")
     parser.add_argument("--list", action="store_true",
                         help="把產物裡有什麼攤出來就結束（不需要 --log）")
+    parser.add_argument("--show-pattern", action="store_true",
+                        help="只看這份 log 的 pattern 是什麼、從哪一行來的"
+                             "（不需要產物，也不需要那兩支腳本）")
     parser.add_argument("--source-path", metavar="資料夾",
                         help="log 的根目錄（預設是 log 所在的資料夾）")
     parser.add_argument("--script-dir", metavar="資料夾",
@@ -444,6 +554,15 @@ def main():
     if args.verbose:
         logger.set_verbose(True)
     args.python = PYTHON or sys.executable
+
+    if args.show_pattern:
+        if not args.log:
+            logger.error("--show-pattern 要給 --log")
+            return 2
+        if not os.path.isfile(args.log):
+            logger.error("log 檔案不存在：%s" % args.log)
+            return 2
+        return show_pattern(os.path.abspath(args.log))
 
     path = artifact_path(args.json)
     data = load_artifact(path)
@@ -477,41 +596,57 @@ def main():
         want["highlight"] = HIGHLIGHT_SCRIPT
     if args.only in ("both", "normal"):
         want["normal"] = NORMAL_SCRIPT
-    scripts = check_scripts(script_folder(args.script_dir), want)
+    scripts = check_scripts(script_folder(args.script_dir), want, args.dry_run)
     if scripts is None:
         return 2
 
-    # log 的資料。只有兩種情況需要：不上色那一支要用它組 inputs，還有要照
-    # Pattern 挑列而又沒有用 --pattern 指定名字的時候。
-    need_document = ("normal" in scripts
-                     or not (args.all_patterns or args.pattern))
-    document = None
+    # pattern 走 pps_log_utils，它和 script_utils 一起在這個 branch 上，所以
+    # 這一段在哪裡都跑得起來 —— 挑列不必先有另外那個 branch。
     pattern = args.pattern
+    alternates = []
 
-    if need_document:
+    if pattern is None and not args.all_patterns:
+        doc, error = parse_log(log_path)
+        info = log_pattern(doc)
+        pattern = info.get("name") or ""
+        # category 和 sub_category 一起印：頁面上那一欄填錯成這兩個的哪一個，
+        # 是最可能的失敗原因，三個都擺出來最省事。
+        logger.info("pattern  : %s（category=%s, sub_category=%s）"
+                    % (pattern or "(認不出來)",
+                       info.get("category") or "(空)",
+                       info.get("sub_category") or "(空)"))
+        alternates = [("category", info.get("category")),
+                      ("sub-category", info.get("sub_category"))]
+
+        if not pattern:
+            logger.warn("認不出這份 log 的 pattern：")
+            for one in pattern_diagnosis(doc, error):
+                logger.warn("  %s" % one)
+            logger.warn("接下來只有 Pattern 那一欄空白的列會被選到。要整份都"
+                        "跑就加 --all-patterns，或用 --pattern 自己指定。"
+                        "細節看 --show-pattern。")
+
+    # 不上色那一支要一份 log_info 的 document 才組得出 inputs。只有真的要跑
+    # 它的時候才去拿 —— 不然 --only highlight 也會被另外那個 branch 綁住。
+    document = None
+    if "normal" in scripts and not args.dry_run:
         try:
             document = build_document(log_path, source_path)
         except ImportError as exc:
             logger.error("import 不到 log_info：%s" % exc)
-            logger.error("那個套件也在 add-log-info-tab 那個 branch 上。")
-            if not args.dry_run:
-                return 2
-            logger.warn("--dry-run：先當成 --all-patterns 把預覽印出來。")
-            args.all_patterns = True
-        else:
-            if not (document.get("logs") or []):
-                logger.error("log_info 讀不出這份 log 的資料：%s" % log_path)
-                return 2
-            if pattern is None:
-                pattern = log_pattern(document)
-                logger.info("pattern  : %s" % (pattern or "(認不出來)"))
+            logger.error("那個套件也在 add-log-info-tab 那個 branch 上，"
+                         "不上色那一支少了它組不出 inputs。")
+            return 2
+        if not (document.get("logs") or []):
+            logger.error("log_info 讀不出這份 log 的資料：%s" % log_path)
+            return 2
 
     ran = 0
     failures = 0
 
     if "highlight" in scripts:
         rows = rows_for(data.get("highlight_table") or [], "highlight_table",
-                        pattern, args.all_patterns)
+                        pattern, args.all_patterns, alternates)
         for row in rows:
             for one in row.get("runs") or []:
                 ran += 1
@@ -525,7 +660,7 @@ def main():
 
     if "normal" in scripts:
         rows = rows_for(data.get("normal_table") or [], "normal_table",
-                        pattern, args.all_patterns)
+                        pattern, args.all_patterns, alternates)
         titles = normal_titles(rows)
         if rows and not titles:
             logger.warn("normal_table 這幾列裡一個表名都沒有，沒東西可跑")
