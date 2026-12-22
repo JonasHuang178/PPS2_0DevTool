@@ -9,20 +9,21 @@
 
     variadic_tables.json
       ├─ normal_table[]       → parsing_VariadicTable.py           （不上色）
-      │    └─ variadic_table_name[] ─┐
-      └─ highlight_table[]           ├→ 合起來當一次 --tables
-           ├─ plain_table_name[] ────┘
-           └─ runs[]          → parsing_VariadicTable_Highlight.py （上色）
-                ├─ title_filter → --title
-                └─ rules        → --rules
+      │    └─ variadic_table_name[] → 合起來當 --tables
+      └─ highlight_table[]    → parsing_VariadicTable_Highlight.py
+           ├─ runs[]            一個 run 一次：--title + --rules   （上色）
+           │    ├─ title_filter → --title
+           │    └─ rules        → --rules
+           └─ plain_table_name[] → 合起來跑一次：--tables + --rules []
+                                                                   （不上色）
 
-`plain_table_name` 是 highlight_table 那一列裡**沒有規則**的表名。那幾張要出圖
-但不要上色，而上色那一支拒收空的規則陣列，所以它們和 normal_table 的表名併在
-一起，交給不上色那一支跑同一次。併成同一次而不是另外跑一次，理由和下面「一個
-run 就是跑一次」那一段一樣：同一個標題跑第二次會被加上 `_2`。
+`plain_table_name` 是 highlight_table 那一列裡**沒有規則**的表名：那幾張要出圖
+但不要顏色。它們一樣交給**上色那一支**，規則給一個空陣列 —— 為的是輸出資料夾。
+消費端的輸出資料夾是照**腳本檔名**分的（`output/<腳本>/<pattern>/`），交給不上色
+那一支的話，同一列寫在 Highlight_Table 裡的表，圖會散在兩個資料夾裡。
 
-因此那幾張圖落在 `output/parsing_VariadicTable/` 而不是 `_Highlight/` ——
-輸出資料夾是消費端照**腳本檔名**決定的，這一支改不了，也不該自己去搬。
+所以這一支不碰 normal_table 以外的東西，但「不上色」這件事有兩個入口：
+Normal_Table 那一欄，和 Highlight_Table 裡沒有規則的表名。
 
 ## 一個 run 就是跑一次
 
@@ -43,9 +44,9 @@ run 就是跑一次」那一段一樣：同一個標題跑第二次會被加上 
   上色    `parsing_VariadicTable_Highlight.py --log --title --rules`
   不上色  `parsing_VariadicTable.py --log --tables`
 
-`--only` 選的是**哪一支腳本**，不是哪一個區段。所以 `--only normal` 會連
-highlight_table 裡那些沒有規則的表名一起跑（那是不上色那一支的工作），而
-`--only highlight` 不會碰它們。
+`--only` 選的是**哪一支腳本**，也就是哪一個區段：`--only highlight` 跑整個
+highlight_table（上色的 runs，加上沒有規則的那幾張），`--only normal` 只跑
+normal_table。
 
 不上色那一支走 `--tables`（`[{"title": ...}, ...]`）而不是它的簡寫 `--title`：
 表名裡本來就可能有逗號，串成一行就分不回來了。
@@ -411,30 +412,60 @@ def highlight_argv(script, log_path, one, args):
     return argv
 
 
-def normal_titles(normal_rows, highlight_rows):
-    """不上色那一支要跑的表名，去掉重複（大小寫不計），順序照頁面上的。
+def titles_of(rows, field="variadic_table_name"):
+    """這幾列的表名合起來，去掉重複（大小寫不計），順序照頁面上的。
 
-    兩個來源：normal_table 的 `variadic_table_name`，加上 highlight_table 裡
-    **沒有規則**的 `plain_table_name`。後者要出圖但不要上色，而上色那一支拒收
-    空的規則陣列，所以只能走這一支。
+    兩個欄位共用同一支：normal_table 的 `variadic_table_name`，和
+    highlight_table 裡沒有規則的 `plain_table_name`。兩邊都是「一次跑一整份
+    清單」，所以去重的規矩要一樣 —— 同一個標題跑第二次會被消費端加上 `_2`，
+    變成一堆看起來很像但其實重複的檔案。
 
-    兩邊併成**一份清單跑一次**，不是各跑各的 —— 同一個標題跑第二次會被消費端
-    加上 `_2`，變成一堆看起來很像但其實重複的檔案。
-
-    舊的產物沒有 `plain_table_name` 這個鍵，`.get()` 會回 None，等於沒有這一
-    類的表名，行為和以前一樣。
+    舊的產物沒有 `plain_table_name` 這個鍵，`.get()` 會回 None，等於這一列
+    沒有這一類的表名。
     """
     out = []
     seen = set()
-    for rows, field in ((normal_rows, "variadic_table_name"),
-                        (highlight_rows, "plain_table_name")):
-        for row in rows:
-            for name in row.get(field) or []:
-                if name.lower() in seen:
-                    continue
-                seen.add(name.lower())
-                out.append(name)
+    for row in rows:
+        for name in row.get(field) or []:
+            if name.lower() in seen:
+                continue
+            seen.add(name.lower())
+            out.append(name)
     return out
+
+
+# 「不上色」對上色那一支的講法：規則給一個空陣列。
+#
+# 不是傳一條比不中的假規則 —— 那會在 --dry-run 印出來的指令裡留下一條看起來
+# 像真的、實際上永遠不生效的規則，而哪天某張表剛好有那個欄位就會真的上色。
+PLAIN_RULES = "[]"
+
+
+def plain_argv(script, log_path, titles, args):
+    """組「在 highlight_table 裡、但沒有規則」那一次的命令。
+
+    走的是**上色那一支**，規則給空陣列 —— 要的就是它的輸出資料夾
+    （`output/parsing_VariadicTable_Highlight/`）：那幾張表在頁面上寫在
+    Highlight_Table 裡，圖就該和同一列其他表的圖放在一起，有沒有上色是另
+    一件事。交給不上色那一支的話，同一列的圖會散在兩個資料夾。
+
+    一次跑完一整份清單，所以走 `--tables`（兩支都收這個旗標）而不是 `--title`。
+
+    --match-mode / --match-case 不轉過去：沒有規則就沒有東西要比對。
+    """
+    tables = [{"title": name} for name in titles]
+    argv = [args.python, script,
+            "--log", log_path,
+            "--tables", json.dumps(tables, ensure_ascii=False),
+            "--rules", PLAIN_RULES]
+
+    if args.source_path:
+        argv += ["--source-path", args.source_path]
+    if args.png_only:
+        argv += ["--png-only"]
+    if args.verbose:
+        argv += ["-v"]
+    return argv
 
 
 def normal_argv(script, log_path, titles, args):
@@ -522,49 +553,35 @@ def report_output(before, folder, where):
     return len(made)
 
 
-def _no_runs(row, with_normal):
+def _no_runs(row):
     """選到的列裡 runs 是空的：這一列一條規則都沒有。回幾件事沒做成。
 
-    三種情形，差別在這一列的表名後來有沒有人接手：
+    那幾張表全在 `plain_table_name` 裡的話**不是問題**，回 0：整列都不上色是
+    一種合法的寫法，而那幾張表會併進「不上色」那一次（一樣走上色那一支，只是
+    規則給空陣列），所以這一列並沒有被跳過。
 
-      那幾張表全在 plain_table_name 裡，而且這一輪有跑不上色那一支
-          **不是問題**，回 0。整列都不要上色是一種合法的寫法（雖然那一列
-          寫在 Normal_Table 裡更直接），而那幾張表已經併進不上色那一次了。
-
-      同上，但這一輪沒跑不上色那一支（--only highlight）
-          也回 0 —— 這是使用者自己挑的範圍，不是頁面的毛病。但要說一聲，
-          不然那一列看起來就是被無聲跳過了。
-
-      連 plain_table_name 都是空的
-          算**失敗**（回 1）。這是最難自己看出來的一種：產物裡那一列看起來
-          好好的（`#`、`pattern`、`variadic_table_name` 都在），只有 `runs`
-          和 `plain_table_name` 兩個都是 `[]` —— 多半是這一列的表名那一欄
-          本來就空著。`--all-patterns` 下也一樣：這是頁面自己的毛病，不是
-          「這一列不是這隻 log 的」。
+    連 `plain_table_name` 都是空的才算**失敗**（回 1）。這是最難自己看出來的
+    一種：產物裡那一列看起來好好的（`#`、`pattern`、`variadic_table_name`
+    都在），只有 `runs` 和 `plain_table_name` 兩個都是 `[]` —— 多半是這一列
+    的表名那一欄本來就空著。`--all-patterns` 下也一樣：這是頁面自己的毛病，
+    不是「這一列不是這隻 log 的」。
     """
     no = row.get("no") or "?"
     names = row.get("variadic_table_name") or []
     plain = row.get("plain_table_name") or []
 
-    if plain and with_normal:
-        logger.info("highlight_table #%s：這一列一條規則都沒有，%d 張表全部"
-                    "交給不上色那一支：%s"
-                    % (no, len(plain), "、".join(plain)))
-        return 0
-
     if plain:
-        logger.warn("highlight_table #%s：這一列一條規則都沒有，%d 張表本來要"
-                    "走不上色那一支，但這一輪只跑上色（--only highlight），"
-                    "所以它們這次沒有事做：%s"
-                    % (no, len(plain), "、".join(plain)))
+        logger.info("highlight_table #%s：這一列一條規則都沒有，%d 張表全部"
+                    "不上色：%s" % (no, len(plain), "、".join(plain)))
         return 0
 
     logger.error("highlight_table #%s：選到這一列了，但 runs 是空的 —— 沒東西可跑。"
                  % no)
     logger.error("  這一列的「%s」：%s"
                  % (FIELD_NAMES, "、".join(names) if names else "(空的)"))
-    logger.error("  有規則的表名會進 runs，沒有規則的會進 plain_table_name 走"
-                 "不上色那一支 —— 兩個都是空的，表示這一列根本沒有表名。")
+    logger.error("  有規則的表名會進 runs，沒有規則的會進 plain_table_name"
+                 "（照樣出圖，只是不上色）—— 兩個都是空的，表示這一列根本"
+                 "沒有表名。")
     logger.error("  看上面「產物裡記著一條毛病」那幾行，或重跑一次 "
                  "get_variadic_tables.py 看它說了什麼。")
     return 1
@@ -611,6 +628,17 @@ def run_script(argv, dry_run, what="", watch=None, strict=True):
             logger.error("不上色那一支的命令列入口是 add-log-info-tab 上「log_info："
                          "parsing_VariadicTable 也加上命令列入口」那個 commit "
                          "之後才有的，把那個 branch 更新到最新再跑一次。")
+        # 「不上色」那一次是拿 `--rules []` 跟上色那一支講的。舊版把空陣列當成
+        # 填錯擋下來，而 argparse 的原話（「陣列是空的，一條規則也沒有」）看
+        # 起來像是這一支把規則弄丟了，不像是對面那一份太舊。
+        elif "陣列是空的" in stderr:
+            logger.error("那一份 %s 不收空的規則陣列 —— checkout 太舊。"
+                         % os.path.basename(argv[1]))
+            logger.error("在 highlight_table 裡但沒有規則的表，是用 --rules []"
+                         " 叫上色那一支「照常輸出、不上色」的，這樣那幾張圖才"
+                         "會和同一列其他表的圖放在同一個資料夾。")
+            logger.error("把 add-log-info-tab 更新到有「_parse_rules 收空陣列」"
+                         "那個 commit 再跑一次。")
         return done.returncode
 
     if watch is None:
@@ -976,23 +1004,9 @@ def main():
     # 「一次都沒跑」的時候要交代的帳：哪一張表、選到幾列、找到幾件事。
     tally = []
 
-    # 挑列和「跑哪一支」要分開：highlight_table 兩支都要用到它 —— 上色那一支
-    # 要它的 runs，不上色那一支要它裡面沒有規則的表名（plain_table_name）。
-    # 而且每一張表只能挑一次：挑兩次的話「N 列裡有 M 列是這份 log 的」那一句
-    # 會印兩遍，看起來像產物被讀了兩份。
-    highlight_rows = rows_for(data.get("highlight_table") or [],
-                              "highlight_table", pattern, args.all_patterns,
-                              alternates)
-    normal_rows = rows_for(data.get("normal_table") or [], "normal_table",
-                           pattern, args.all_patterns, alternates) \
-        if "normal" in scripts else []
-
-    # highlight_table 裡要走不上色那一支的表名。兩個分支都用得到：不上色那一支
-    # 要跑它們，而「一次都沒跑」的交代裡也要算進去。
-    plain_from_highlight = normal_titles([], highlight_rows)
-
     if "highlight" in scripts:
-        rows = highlight_rows
+        rows = rows_for(data.get("highlight_table") or [], "highlight_table",
+                        pattern, args.all_patterns, alternates)
         work = 0
         for row in rows:
             runs = row.get("runs") or []
@@ -1000,7 +1014,7 @@ def main():
                 # 選到了卻無事可做。以前這一列是静悄悄的 —— 兩層迴圈裡內層
                 # 跑零次，外面看起來和「沒選到這一列」一模一樣。現在「整列
                 # 都不上色」是合法的，所以要分情形，見 _no_runs。
-                failures += _no_runs(row, "normal" in scripts)
+                failures += _no_runs(row)
                 continue
             for one in runs:
                 work += 1
@@ -1014,14 +1028,27 @@ def main():
                               what="上色 %s" % one["title_filter"],
                               watch=watch, strict=not args.all_patterns):
                     failures += 1
+        # 沒有規則的那幾張：一次跑完，一樣走這一支（規則給空陣列），所以圖
+        # 和同一列其他表的圖落在同一個資料夾裡。
+        plain = titles_of(rows, "plain_table_name")
+        if plain:
+            ran += 1
+            logger.info("不上色   : %d 張表（在 highlight_table 裡，沒有規則）"
+                        "：%s" % (len(plain), "、".join(plain)))
+            if run_script(plain_argv(scripts["highlight"], log_path, plain,
+                                     args),
+                          args.dry_run, what="不上色（highlight_table）",
+                          watch=watch, strict=not args.all_patterns):
+                failures += 1
+
         tally.append(("highlight_table",
                       len(data.get("highlight_table") or []), len(rows),
-                      "%d 個 runs、%d 張不上色"
-                      % (work, len(plain_from_highlight))))
+                      "%d 個 runs、%d 張不上色" % (work, len(plain))))
 
     if "normal" in scripts:
-        rows = normal_rows
-        titles = normal_titles(rows, highlight_rows)
+        rows = rows_for(data.get("normal_table") or [], "normal_table",
+                        pattern, args.all_patterns, alternates)
+        titles = titles_of(rows)
         if rows and not titles:
             logger.error("normal_table：選到 %d 列，但這幾列的「%s」全是空的 —— "
                          "沒有表名就沒東西可跑。" % (len(rows), FIELD_NAMES))
@@ -1033,13 +1060,6 @@ def main():
             ran += 1
             logger.info("不上色   : %d 張表：%s"
                         % (len(titles), "、".join(titles)))
-            # 哪幾張是從 highlight_table 過來的要講明白：在那一頁上它們寫在
-            # 上色那個區段裡，不說的話這一行看起來像多出了幾張表。
-            if plain_from_highlight:
-                logger.info("           其中 %d 張來自 highlight_table（那幾列"
-                            "沒有給它們規則）：%s"
-                            % (len(plain_from_highlight),
-                               "、".join(plain_from_highlight)))
             if run_script(normal_argv(scripts["normal"], log_path, titles,
                                       args),
                           args.dry_run, what="不上色", watch=watch,
@@ -1047,8 +1067,7 @@ def main():
                 failures += 1
         tally.append(("normal_table",
                       len(data.get("normal_table") or []), len(rows),
-                      "%d 張表（含 highlight_table 來的 %d 張）"
-                      % (len(titles), len(plain_from_highlight))))
+                      "%d 張表" % len(titles)))
 
     if not ran:
         logger.error("一次都沒跑 —— 這份產物裡沒有這隻 log 要做的事。")

@@ -21,9 +21,9 @@ log_script/`，在 add-log-info-tab 那個 branch 上）。那支腳本有兩個
     Variadic Table Name  →  --title   要處理哪幾張表
     Rule                 →  --rules   哪一列要上色
 
-`Highlight_Table` 裡**沒有規則**的表名走的是另一支（`parsing_VariadicTable.py`，
-不上色），收在 `plain_table_name` 而不是 `runs` ——「四張表都要圖，其中兩張要標
-顏色」不必拆成兩列。
+`Highlight_Table` 裡**沒有規則**的表名收在 `plain_table_name` 而不是 `runs`：
+一樣交給這一支，規則給空陣列（照常輸出、不上色）——「四張表都要圖，其中兩張要
+標顏色」不必拆成兩列，圖也全部落在同一個資料夾。
 
 和 add_analysis_note.py 共用 `script_utils/confluence_table_utils`：那邊負責把
 storage 拆成「表格 × 列 × 格 × 段」，這裡只放這一頁自己的規矩。
@@ -50,9 +50,9 @@ storage 拆成「表格 × 列 × 格 × 段」，這裡只放這一頁自己的
   設定區 RULE_SEPARATOR 上面那一段。
   規則和表名**沒有數量關係**：規則是靠第一欄的名字指過去的，一張表要幾條規則
   就寫幾條。指到不存在的名字會報錯。
-  **一條規則都沒有的表名不是錯**：那幾張照 `Normal_Table` 的方式處理（出圖、
-  不上色），收在同一列的 `plain_table_name` 裡。四張表只有兩張要上色是常態，
-  不必為了另外兩張拆成兩列 —— 見 read_runs。
+  **一條規則都沒有的表名不是錯**：那幾張照樣出圖、只是不上色，收在同一列的
+  `plain_table_name` 裡。四張表只有兩張要上色是常態，不必為了另外兩張拆成
+  兩列 —— 見 read_runs。
   規則**按表分組**成 runs，一個 run 就是消費端跑一次 —— 為什麼不是一次跑完：
   消費端的 `--rules` 是全域的，每條規則自己去各表的表頭找欄位，所以「兩張表都
   有 Result 欄、但要塗不同顏色」一次跑不出來。分組跑就表達得出來。
@@ -468,18 +468,16 @@ def read_runs(cell, where, names, problems):
     算數」，所以順序就是優先順序，不能重排。
 
     表名在「Variadic Table Name」裡、但一條規則都沒有的，**不進 runs**，而是
-    進第二個回傳值：那幾張表照 `Normal_Table` 的方式處理 —— 出圖，不上色。
+    進第二個回傳值：那幾張表照樣出圖，只是不上色。
 
     為什麼不是寫一條 problems 叫人搬去 Normal_Table：一個 pattern 底下最常見
     的情形就是「四張表都要圖，其中兩張要標顏色」，為了那兩張把另外兩張拆到
     另一個區段去，等於把一件事寫成兩列，而且兩列的 Pattern 還得各維護一份。
     這一欄本來就是「這一列有哪幾張表」，有沒有規則是另一件事。
 
-    為什麼不乾脆讓上色那一支收空的規則陣列：它明著拒收（「陣列是空的，一條
-    規則也沒有」），所以「要處理但不要上色」這件事對那一支講不出來 —— 只能
-    交給不上色那一支。代價是那幾張圖會落在
-    `output/parsing_VariadicTable/` 而不是 `_Highlight/`，因為輸出資料夾是
-    消費端照**腳本檔名**決定的。
+    驅動腳本把它們交給**上色那一支**（`--rules []`），不是交給不上色那一支
+    —— 消費端的輸出資料夾是照腳本檔名分的，所以填在哪一個區段就該進哪一個
+    資料夾；同一列的圖散在兩個資料夾裡最難找。
     """
     by_table = {}
     seen = {}
@@ -517,10 +515,8 @@ def read_runs(cell, where, names, problems):
     # 「本來想上色卻把規則的表名打錯了」看起來一樣（那種會另外記一條
     # problems），所以哪幾張走了不上色那條路要講出來。
     if plain:
-        logger.info("%s的「%s」裡有 %d 張沒有規則，照 %s 的方式處理"
-                    "（出圖、不上色）：%s"
-                    % (where, FIELD_NAMES, len(plain), NORMAL_TITLE,
-                       "、".join(plain)))
+        logger.info("%s的「%s」裡有 %d 張沒有規則，照樣出圖、不上色：%s"
+                    % (where, FIELD_NAMES, len(plain), "、".join(plain)))
     return out, plain
 
 

@@ -2513,22 +2513,33 @@ log 裡是 `Device Info` 就比不中，而且不會報錯，只是那張表沒�
   "plain_table_name": ["tableB", "tableD"] }
 ```
 
-`run_variadic_tables.py` 會把 `plain_table_name` 和 `Normal_Table` 的表名**併成
-一份清單、跑同一次**不上色的腳本。
+`run_variadic_tables.py` 把 `plain_table_name` 合成一份清單**跑一次**，走的是
+**上色那一支**，規則給一個空陣列：
+
+```bash
+parsing_VariadicTable_Highlight.py --log <log> \
+    --tables '[{"title": "tableB"}, {"title": "tableD"}]' --rules '[]'
+```
 
 為什麼不逼人把那兩張搬去 `Normal_Table`：一個 pattern 底下最常見的情形就是「四
 張表都要圖，其中兩張要標顏色」，為了那兩張把另外兩張拆到另一個區段，等於把一件
 事寫成兩列，而且兩列的 `Pattern` 還得各維護一份。
 
-**兩件要知道的事**：
+**為什麼走上色那一支、而不是不上色那一支** —— 為的是**輸出資料夾**。消費端的
+輸出資料夾是照**腳本檔名**分的（`output/<腳本>/<pattern>/`），交給不上色那一支
+的話，同一列寫在 `Highlight_Table` 裡的表，圖會散在兩個資料夾裡。填在哪一個區段
+就進哪一個資料夾，有沒有上色是另一件事。
 
-* 那幾張圖落在 `output/parsing_VariadicTable/` 而**不是** `_Highlight/` ——
-  輸出資料夾是消費端照**腳本檔名**決定的。想讓它們進 `_Highlight/` 是做不到的：
-  上色那一支明著拒收空的規則陣列（`陣列是空的，一條規則也沒有`），所以「要處理
-  但不要上色」這件事對它講不出來。
-* `--only` 選的是**哪一支腳本**，不是哪一個區段。所以 `--only normal` 會連
-  `Highlight_Table` 裡這幾張一起跑，`--only highlight` 不會碰它們（會留一行
-  WARN 說它們這一輪沒有事做）。
+所以這四張圖全部落在 `output/parsing_VariadicTable_Highlight/<pattern>/`，
+`tableB` 和 `tableD` 那兩張只是沒有底色。
+
+`--only` 選的是**哪一支腳本**，也就是哪一個區段：`--only highlight` 跑整個
+`Highlight_Table`（上色的加上沒上色的），`--only normal` 只跑 `Normal_Table`。
+
+**要對面那個 branch 夠新**：上色那一支從前把空的規則陣列當成填錯擋下來
+（`陣列是空的，一條規則也沒有`）。舊的 checkout 跑起來那一次會失敗 ——
+`run_variadic_tables.py` 認得那句話，會直接說「那一份 checkout 太舊」，不會丟
+一句看不懂的 argparse 原話出來。
 
 代價講在前面：**「本來想上色但規則漏寫了」和「本來就不要上色」現在長得一樣**，
 兩個都是安靜地出一張沒有顏色的圖。規則的表名**打錯**仍然會報錯（那條規則指到
@@ -2593,7 +2604,7 @@ INFO 說哪幾張走了不上色那條路。
 
 `no` 是**字串**不是數字 —— 有人寫 `01` 的話要留得住。
 
-`plain_table_name` 是這一列裡**沒有規則**的表名，它們走不上色那一支（見上面
+`plain_table_name` 是這一列裡**沒有規則**的表名：照樣出圖，只是不上色（見上面
 「同一列裡可以混『要上色』和『不要上色』」）。每一張表名不是在 `runs` 裡就是在
 這裡，不會兩邊都有，也不會兩邊都沒有。
 
