@@ -2983,7 +2983,7 @@ highlight_table 的 2 列裡沒有一列的 Pattern 對得上這份 log 的 'PPS
 | `--only normal\|highlight\|both` | 只跑其中一支 |
 | `--pattern` / `--all-patterns` | 見上一段 |
 | `--script-dir` | 那兩支腳本在哪 |
-| `--source-path` | log 的根目錄（預設是 log 所在的資料夾），直接轉給消費端 |
+| `--source-path` | log 的根目錄（預設是 log 所在的資料夾），直接轉給消費端。**它不會搬動輸出位置** —— 圖一律落在 log 旁邊的 `output/` 裡，那是消費端照 `log` 的路徑算的 |
 | `--png-only` / `--match-mode` / `--match-case` | 轉給上色那一支 |
 | `-v` | 連 DEBUG 也印（走 stderr）|
 

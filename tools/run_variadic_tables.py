@@ -980,11 +980,21 @@ def main():
                         "跑就加 --all-patterns，或用 --pattern 自己指定。"
                         "細節看 --show-pattern。")
 
-    # 輸出落在 log 旁邊的 output/ 裡（消費端的規則）。盯整棵樹，不自己推
-    # 裡面的層次 —— 推錯了比不推更糟。
-    watch = os.path.join(args.source_path or os.path.dirname(log_path),
-                         "output")
+    # 輸出落在 **log 旁邊**的 output/ 裡（消費端的規則：那兩支算的是
+    # `os.path.dirname(os.path.abspath(log_path))`）。盯整棵樹，不自己推裡面
+    # 的層次 —— 推錯了比不推更糟。
+    #
+    # **不要拿 --source-path 當這裡的根。** 那個旗標只影響消費端怎麼解析 log
+    # （它是 log 的根目錄），不影響輸出位置。以前這裡寫成
+    # `args.source_path or dirname(log_path)`，於是只要給了 --source-path，
+    # 盯的就是一個永遠不會有東西的資料夾 —— 圖明明產出來了，這一支卻報
+    # 「跑完了，但一個檔也沒多出來」並回 1。
+    watch = os.path.join(os.path.dirname(log_path), "output")
     logger.debug("輸出看這裡：%s", watch)
+    if args.source_path and os.path.abspath(args.source_path) != \
+            os.path.dirname(log_path):
+        logger.debug("--source-path 是 %s，但輸出還是落在 log 旁邊 —— 那個旗標"
+                     "只影響消費端怎麼解析 log", args.source_path)
 
     # 沒裝 Pillow 的時候那兩支腳本**退出碼是 0**，訊息只印在 stdout，一張
     # 圖也不留 —— 不先問的話這一支會跟著報「跑了 N 次，失敗 0 次」。
