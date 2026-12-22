@@ -891,8 +891,18 @@ def _parse_rules(text):
     if not isinstance(data, list):
         raise ValueError("最外層要是一個陣列 [ ... ]，現在是 %s"
                          % type(data).__name__)
+    # 空陣列是合法的：**這一輪不上色**。這張表要出圖、但一條規則都不套 ——
+    # 上色和不上色的差別只在規則，所以「沒有規則」就是「不上色」，不是填錯。
+    #
+    # 以前這裡擋下來，於是「要出圖但不要顏色」只能交給 parsing_VariadicTable，
+    # 而輸出資料夾是照腳本檔名分的，那幾張圖就會落到另一個資料夾去 —— 同一列
+    # 寫在 Highlight_Table 裡的表，圖卻分散在兩個地方。
+    #
+    # 打錯的風險不大：規則表是人寫的檔案，寫成 [] 要刻意。而且底下每一張表
+    # 都會照常輸出，一眼看得出沒有顏色。
     if not data:
-        raise ValueError("陣列是空的，一條規則也沒有")
+        logger.info("--rules 是一個空陣列 —— 這一輪不上色，照常輸出")
+        return []
 
     rules = []
 
@@ -1129,7 +1139,8 @@ def _main(argv=None):
         help="要擷取哪幾張表，一段 JSON 或一個 .json 檔。不給就全部")
     parser.add_argument(
         "--rules", metavar="JSON 或檔名",
-        help="底色條件表，一段 JSON 或一個 .json 檔。陣列的順序就是優先順序。"
+        help="底色條件表，一段 JSON 或一個 .json 檔。空陣列 [] ＝這一輪不上色。"
+             "陣列的順序就是優先順序。"
              "給了就整組取代腳本裡的預設")
     parser.add_argument(
         "--png-only", action="store_true",
