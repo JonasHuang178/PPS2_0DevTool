@@ -57,6 +57,12 @@ tools/01_log.json
 # 內容是公司內部那一頁的表格對應，不追蹤。
 tools/variadic_tables.json
 
+# --- 消費端畫出來的圖（產生物）---
+# 那兩支 Variadic Table 腳本把圖寫在「log 旁邊的 output/」，所以照 README
+# 「不用 Confluence 也能試」那幾行跑 samples/ 裡那份 log，就會在這裡長出一棵
+# output/。一次一次換的產生物，不追蹤。
+tools/samples/output/
+
 # --- 憑證（絕對不要進版控）---
 # tools/ 底下那些 .py 旁邊的外部設定檔，裡面有 Confluence PAT、AI 的 shareCode
 # 與 key：

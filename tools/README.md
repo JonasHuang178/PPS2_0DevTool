@@ -49,9 +49,12 @@ python tools/add_analysis_note.py mylog.log        # 四步跑完
 就是上傳的檔案**，沒有建置步驟。檔案裡用橫幅分成幾段，由上而下是：設定區 → 外部
 設定檔 → script_utils 掛載 → host 轉接 → 第 1～4 步 → 流程驅動 → 命令列。
 
-`tools/` 底下其餘幾個和這條流程無關：[`get_variadic_tables.py`](get_variadic_tables.py)
-是另一支讀 Confluence 的工具（見 [§8](#8-另一支get_variadic_tablespy)），
-[`make_app_icon.py`](make_app_icon.py) 是圖示產生器，[`test.log`](test.log) 是範例 log。
+`tools/` 底下其餘幾個和這條流程無關。Variadic Table 那條自成一組，三支：
+[`get_variadic_tables.py`](get_variadic_tables.py) 收表（[§8](#8-另一支get_variadic_tablespy)）、
+[`run_variadic_tables.py`](run_variadic_tables.py) 跑圖（[§9](#9-第三支run_variadic_tablespy)）、
+[`variadic_tables.py`](variadic_tables.py) 一個指令跑完那兩步（[§10](#10-一個指令跑完variadic_tablespy)）。
+其餘兩個：[`make_app_icon.py`](make_app_icon.py) 是圖示產生器，
+[`test.log`](test.log) 是範例 log。
 
 ### 訊息走 stderr，產出走 stdout
 
@@ -2653,10 +2656,12 @@ jq -c '.highlight_table[0].runs[0].rules' tools/variadic_tables.json
 variadic_tables.json
   ├─ normal_table[]       → parsing_VariadicTable.py           （不上色）
   │    └─ variadic_table_name[] → 合起來當 --tables
-  └─ highlight_table[]
-       └─ runs[]          → parsing_VariadicTable_Highlight.py （上色）
-            ├─ title_filter → --title
-            └─ rules        → --rules
+  └─ highlight_table[]    → parsing_VariadicTable_Highlight.py
+       ├─ runs[]            一個 run 一次                      （上色）
+       │    ├─ title_filter → --title
+       │    └─ rules        → --rules
+       └─ plain_table_name[] → 合起來跑一次：--tables + --rules []
+                                                               （不上色）
 ```
 
 ### 要先有另外那個 branch
@@ -3015,3 +3020,83 @@ python tools/run_variadic_tables.py --json /tmp/vt.json --log tools/samples/samp
 那份 log 的 pattern 是 `PPS2_E21T_RDT`，裡面有兩張 Variadic Table
 （`Retry Summary`、`Device Check`），樣本頁上第二列故意寫成別的 pattern ——
 跑下去會看到它被跳過，正好把上面那個篩選演一遍。
+
+---
+
+## 10. 一個指令跑完：`variadic_tables.py`
+
+第 8、9 節那兩支要照順序跑，中間用一份 JSON 接起來。每次都打兩行指令很煩，
+所以有第四支：
+
+```bash
+python tools/variadic_tables.py --log run.log \
+    --script-dir ../info-tab/scripts/log_info/log_script
+```
+
+它**只做一件事**：依序叫那兩支，第一步沒成就不跑第二步。解析、比對、挑列、
+組指令全部不在它裡面 —— 那些是那兩支自己的事。
+
+### 為什麼不把兩支併成一支
+
+兩支要的東西不一樣：收表那一支要 Confluence 的網址和權杖（它有自己的
+`get_variadic_tables.conf`），跑圖那一支**完全不碰憑證**，只要一份 log 和那兩支
+消費腳本。併起來的話，每次只想重畫一張圖都得先過一遍憑證那一段，而「頁面沒改、
+只是換一份 log」才是日常 —— 那種時候用 `--reuse` 連 Confluence 都不必連。
+
+一樣是**開子行程**，理由和第 9 節那一段相同：一步爆掉不拖累另一步、兩支模組層
+的設定不互相污染、印出來的每一行都能直接貼到終端機重跑。
+
+### 旗標怎麼分
+
+這一支自己只認四個，其餘**原樣轉給跑圖那一支**：
+
+| 旗標 | 給誰 |
+|---|---|
+| `--page` / `--file` | 收表那一步（要讀哪一頁、或離線解析存下來的 storage）|
+| `--json` | 兩步都給（中間那份 JSON 放哪）|
+| `--reuse` | 跳過收表，直接用現有的那一份 |
+| `-v` | 兩步都轉 |
+| **其他全部** | 跑圖那一步：`--log`、`--script-dir`、`--only`、`--all-patterns`、`--pattern`、`--png-only`、`--match-mode`、`--match-case`、`--source-path`、`--list`、`--show-pattern`、`--dry-run` |
+
+收表那一支的旗標只有三個、跑圖那一支有十幾個 —— 少的那邊明著列，多的那邊整包
+轉過去，兩邊都不必在這裡再維護一份清單。打錯的旗標由跑圖那一支的 argparse 擋
+下來，訊息指得出是哪一個。
+
+忘了給 `--log` 會**在連 Confluence 之前**就擋下來（`--list` 不需要 log，放行）
+—— 不擋的話會先跑一趟網路，等三十秒才聽到第二步說要給 `--log`。
+
+### 中間那份 JSON
+
+不給 `--json` 的話兩步各用各的預設，而那兩個預設本來就是同一個檔
+（兩支的設定區都寫 `variadic_tables.json`，相對於**腳本所在的資料夾**）。改過
+其中一邊的人要記得給 `--json`，不然第二步讀到的是舊的那一份。
+
+產物刻意留著不刪：事後要回頭看那一頁解出什麼，`--list` 還讀得到。
+
+### 退出碼
+
+| | |
+|---|---|
+| 0 | 兩步都好 |
+| 1 | 跑完了，但有事情沒做成（收表解出來的那一份不完整，或跑圖有幾次失敗）|
+| 2 | 根本沒跑成（收表那一步就掛了，第二步不會跑）|
+
+收表回 1 是「產出來了但不完整」，所以照樣往下跑 —— 那一份裡解得開的部分還是能
+用，而跑圖那一支會把產物裡記著的每一條毛病當 WARN 印出來。最後印一行
+`收表回 N、跑圖回 M，這一次回 K`，兩步各自的結果都看得到。
+
+### 常用的幾種跑法
+
+```bash
+# 從 Confluence 抓最新的那一頁，然後跑
+python tools/variadic_tables.py --log run.log --script-dir <那兩支在哪>
+
+# 頁面沒改，只是換一份 log —— 不連 Confluence
+python tools/variadic_tables.py --reuse --log other.log --script-dir <那兩支在哪>
+
+# 只想看會下什麼指令（收表照樣真的產出，跑圖只印）
+python tools/variadic_tables.py --log run.log --dry-run --script-dir <那兩支在哪>
+
+# 離線頁面，不連線
+python tools/variadic_tables.py --file page.xml --log run.log --script-dir <那兩支在哪>
+```
