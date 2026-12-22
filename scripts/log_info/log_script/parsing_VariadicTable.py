@@ -28,6 +28,7 @@
 要畫的時候回一則說得清楚的錯誤。
 """
 
+import fnmatch
 import io
 import os
 import re
@@ -76,7 +77,9 @@ DESCRIPTION = """把 log 裡的 Variadic Table 抓出來，每一張存成一張
 
     python parsing_VariadicTable.py --log <log 檔> --tables my.json --png-only
 
-    [{"title": "Retry Summary"}, {"title": "Power Cycle Result"}]
+    [{"title": "Retry Summary"}, {"title": "*_result"}]
+
+title 可以用萬用字元：* 任意字、? 一個字、a|b 兩個都算。
 
 輸出：<log 的資料夾>/output/<腳本>/<pattern 名稱>/ 底下的
 VariadicTable_<標題>.png 與同名的 .txt
@@ -120,6 +123,12 @@ SEPARATOR_RE = re.compile(r"^-{3,}$")
 
 # 資料列：以 `|` 開頭。結尾的 `|` 可有可無 —— 有些工具最後一欄後面不補。
 ROW_PREFIX = "|"
+
+# 要哪幾張表的時候，一格裡用這個字分成好幾個樣式："a|b" = a 或 b。
+#
+# 和分開寫成兩筆是一樣的意思，這只是比較短的寫法 —— 一行規則對上一整組
+# 長得像的表（"*_result|*_summary"）時，分成兩筆反而看不出它們是一組的。
+TITLE_ALTERNATIVE = "|"
 
 # 表格中間容許夾幾行不相干的訊息（多執行緒的 log 會插隊）。
 #
@@ -272,6 +281,7 @@ def run(inputs):
     out = []
     used = {}
     made = 0
+    hit = set()         # 哪幾個樣式真的對上過，用來回報打錯的那些
 
     for table in tables:
         label = "Format %d「%s」" % (table["format"], table["title"])
@@ -279,7 +289,10 @@ def run(inputs):
                      label, len(table["lines"]), table["closed"],
                      table["skipped"])
 
-        if wanted and table["title"].strip().lower() not in wanted:
+        matched = _title_matches(table["title"], wanted)
+        hit.update(matched)
+
+        if wanted and not matched:
             out.append("%s：跳過（不在指定的標題裡）" % label)
             continue
 
@@ -317,6 +330,17 @@ def run(inputs):
                       "、".join(os.path.basename(path)
                                 for path in paths.values()),
                       ("（%s）" % "、".join(note)) if note else ""))
+
+    # 樣式打錯（`*_reslut`）會得到一個空結果，而空結果看起來和「這份 log
+    # 真的沒有那張表」一模一樣。把沒對上的樣式連同 log 裡有哪些表一起講
+    # 出來，才看得出是打錯還是真的沒有。
+    missed = [pattern for pattern in wanted if pattern not in hit]
+    if missed:
+        out.append("")
+        out.append("這幾個指定的標題一張表都沒對上：%s"
+                   % "、".join(missed))
+        out.append("這份 log 裡有：%s"
+                   % "、".join(table["title"] for table in tables))
 
     out.append("")
     out.append("共 %d 張表，輸出在：%s" % (made, folder))
@@ -579,9 +603,48 @@ def _draw(path, lines):
 # --- 檔名 -------------------------------------------------------------------
 
 def _wanted_titles(raw):
-    """把 "a, b" 變成 {"a", "b"}；空的回空集合（= 全部都要）。"""
-    return set(part.strip().lower() for part in (raw or "").split(",")
-               if part.strip())
+    """要哪幾張表的比對樣式；空的回空 tuple（= 全部都要）。
+
+    吃兩種形狀：`--tables` 解析出來的 list（一個元素一張表），或
+    `TITLE_FILTER` / `--title` 那種逗號字串。
+
+    list **不再串成一行再切回去** —— 表名裡本來就可能有逗號，串起來就分不
+    回來了。逗號只在使用者自己用逗號寫的那種輸入裡當分隔符號。
+    """
+    parts = list(raw) if isinstance(raw, (list, tuple)) \
+        else (raw or "").split(",")
+
+    wanted = []
+    for part in parts:
+        for one in part.split(TITLE_ALTERNATIVE):
+            one = one.strip().lower()
+            if one:
+                wanted.append(one)
+
+    return tuple(wanted)
+
+
+def _title_matches(title, wanted):
+    """`wanted` 裡哪幾個樣式對上了這張表。沒有 wanted 時回空 list。"""
+    name = title.strip().lower()
+    return [pattern for pattern in wanted
+            if fnmatch.fnmatchcase(name, pattern)]
+
+
+def _title_wanted(title, wanted):
+    """這張表要不要做。`wanted` 是空的就全部都要。
+
+    用 fnmatch 而不是自己刻比對：`*` 之外順便有 `?`（一個字）和 `[abc]`
+    （其中一個字），而且這就是檔名比對那一套，大家對它的直覺是對的。
+
+    代價是樣式裡的 `[` 會被當成字元集合的開頭。標題**本身**有中括號沒
+    問題（被比對的那一邊不解讀），只有寫樣式時要知道這件事。
+    """
+    if not wanted:
+        return True
+
+    name = title.strip().lower()
+    return any(fnmatch.fnmatchcase(name, pattern) for pattern in wanted)
 
 
 def _safe_path(relative):
@@ -833,7 +896,7 @@ def _main(argv=None):
     wanted = args.title
     if args.tables:
         try:
-            wanted = ",".join(_parse_tables(_tables_text(args.tables)))
+            wanted = _parse_tables(_tables_text(args.tables))
         except ValueError as exc:
             parser.error("--tables：%s" % exc)
 
