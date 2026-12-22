@@ -2985,10 +2985,54 @@ highlight_table 的 2 列裡沒有一列的 Pattern 對得上這份 log 的 'PPS
 | `--script-dir` | 那兩支腳本在哪 |
 | `--source-path` | log 的根目錄（預設是 log 所在的資料夾），直接轉給消費端。**它不會搬動輸出位置** —— 圖一律落在 log 旁邊的 `output/` 裡，那是消費端照 `log` 的路徑算的 |
 | `--png-only` / `--match-mode` / `--match-case` | 轉給上色那一支 |
+| `--manifest 檔案` | 把「哪一張表產出了哪幾個檔」寫成一份 JSON，照頁面順序（見下一段）|
 | `-v` | 連 DEBUG 也印（走 stderr）|
 
 這一支**沒有外部設定檔** —— 它不碰憑證，而兩個會因機器而異的值（log 在哪、那
 兩支腳本在哪）本來就是命令列參數。要固定下來就改檔案最上面的設定區。
+
+### `--manifest`：哪一張表產出了哪幾個檔
+
+給了它就多寫一份 JSON，照**頁面順序**列出每一張表和它的檔案：
+
+```jsonc
+{
+  "log": "/.../three.log",
+  "output_dir": "/.../output",
+  "dry_run": false,
+  "tables": [
+    { "section": "normal_table", "no": "1", "title": "Device Check",
+      "coloured": false, "kind": "不上色",
+      "files": [".../VariadicTable_Device_Check.png", ".../VariadicTable_Device_Check.txt"],
+      "pngs":  [".../VariadicTable_Device_Check.png"] },
+    { "section": "highlight_table", "no": "2", "title": "Retry Summary",
+      "coloured": true, "kind": "上色", "files": [...], "pngs": [...] },
+    { "section": "highlight_table", "no": "2", "title": "Support List Result [CFW]",
+      "coloured": false, "kind": "不上色", "files": [...], "pngs": [...] }
+  ]
+}
+```
+
+**為什麼需要這一份**，而不是自己去掃輸出資料夾：
+
+* **檔名是有損的** —— 標題裡的空白會換成底線、特殊字元會被替換、同一個標題的
+  第二張還會加 `_2`。所以從檔名反推不回表名，除非在呼叫端把消費端那幾條命名
+  規則再寫一次（而它們哪天改了，那邊不會知道）。
+* **產出的順序不是頁面的順序** —— 這一支是先跑上色、後跑不上色，而頁面上
+  `Normal_Table` 在前。所以照資料夾列出來、或照 mtime 排，都不是頁面順序。
+
+`files` 是**看出來的**：每一次跑之前、跑之後各掃一次輸出資料夾，差集就是這一次
+產出的檔。所以這一支完全不必知道消費端怎麼取檔名。
+
+**代價：不上色那幾張會一張一次地跑。** 一次跑好幾張的話，那個差集是混在一起
+的，分不回哪個檔是哪一張表。多開幾次子行程大約各十分之一秒（log 重解一遍）。
+不給 `--manifest` 的時候行為完全不變（整份清單跑一次）。
+
+| 情況 | manifest 裡 |
+|---|---|
+| 那張表在 log 裡沒有 | 那一筆還在，`pngs` 是空的 —— 「這一張這次沒有圖」看得出來 |
+| `--dry-run` | 照樣寫，`dry_run` 是 `true`、每一筆的 `files` 是空的（看得到**打算**跑哪幾張）|
+| 寫不出檔 | 算一件事沒做成（退出碼非 0）—— 靠它決定要上傳什麼的呼叫端，沒有它等於白跑 |
 
 ### 退出碼
 
@@ -3056,7 +3100,7 @@ python tools/variadic_tables.py --log run.log \
 | `--json` | 兩步都給（中間那份 JSON 放哪）|
 | `--reuse` | 跳過收表，直接用現有的那一份 |
 | `-v` | 兩步都轉 |
-| **其他全部** | 跑圖那一步：`--log`、`--script-dir`、`--only`、`--all-patterns`、`--pattern`、`--png-only`、`--match-mode`、`--match-case`、`--source-path`、`--list`、`--show-pattern`、`--dry-run` |
+| **其他全部** | 跑圖那一步：`--log`、`--script-dir`、`--only`、`--all-patterns`、`--pattern`、`--png-only`、`--match-mode`、`--match-case`、`--source-path`、`--manifest`、`--list`、`--show-pattern`、`--dry-run` |
 
 收表那一支的旗標只有三個、跑圖那一支有十幾個 —— 少的那邊明著列，多的那邊整包
 轉過去，兩邊都不必在這裡再維護一份清單。打錯的旗標由跑圖那一支的 argparse 擋

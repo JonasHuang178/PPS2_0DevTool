@@ -490,6 +490,68 @@ def normal_argv(script, log_path, titles, args):
     return argv
 
 
+def _entry(data, section, row, title, coloured, kind):
+    """manifest 的一筆。`order` 是頁面上的位置，寫檔前照它排。
+
+    頁面順序＝`Normal_Table` 整段在前、`Highlight_Table` 在後；段內照列的順序，
+    列內照「Variadic Table Name」那一欄寫的順序。上色與不上色在同一列裡是交錯
+    的（哪幾張有規則是填表的人決定的），所以順序只能照那一欄，不能照執行順序
+    —— 這一支是先跑上色、後跑不上色的。
+    """
+    rows = data.get(section) or []
+    try:
+        at_row = rows.index(row)
+    except ValueError:                  # 不該發生：row 就是從那一段挑出來的
+        at_row = len(rows)
+
+    names = [one.lower() for one in (row.get("variadic_table_name") or [])]
+    key = (title or "").lower()
+    at_name = names.index(key) if key in names else len(names)
+
+    return {"section": section,
+            "no": row.get("no") or "",
+            "title": title,
+            "coloured": coloured,
+            "kind": kind,
+            "files": [],
+            "order": [0 if section == "normal_table" else 1, at_row, at_name]}
+
+
+def write_manifest(path, data, log_path, watch, entries, dry_run):
+    """把「哪一張表產出了哪幾個檔」寫成一份 JSON，照頁面順序排。
+
+    為什麼要這一份：檔名是**有損**的（空白換底線、特殊字元替換、同名第二張加
+    `_2`），所以呼叫端沒辦法從檔名反推回表名 —— 要嘛在它那邊重寫一次消費端那
+    幾條命名規則，要嘛就是這一份。而且產出的**順序不是頁面的順序**（這一支先
+    跑上色、後跑不上色），所以照資料夾列出來或照 mtime 排都不對。
+
+    `files` 是**看出來的**：每一次跑之前後各掃一次輸出資料夾，差集就是這一次
+    產出的檔。所以這一支完全不必知道消費端怎麼取檔名。
+    """
+    ordered = sorted(entries, key=lambda one: one["order"])
+    for one in ordered:
+        one.pop("order", None)
+        one["pngs"] = [name for name in one["files"]
+                       if name.lower().endswith(".png")]
+
+    out = {"log": log_path,
+           "output_dir": watch,
+           "dry_run": bool(dry_run),
+           "tables": ordered}
+
+    text = json.dumps(out, ensure_ascii=False, indent=2) + "\n"
+    try:
+        io.open(path, "w", encoding="utf-8").write(text)
+    except (OSError, UnicodeEncodeError) as exc:
+        logger.error("寫不出 %s：%s" % (path, exc))
+        return 1
+
+    pngs = sum(len(one["pngs"]) for one in ordered)
+    logger.info("清單     : %s（%d 張表、%d 個 PNG，照頁面順序）"
+                % (path, len(ordered), pngs))
+    return 0
+
+
 # 「為什麼什麼都沒產出」那段說明講過了沒有。
 _SAID_WHY = False
 
@@ -536,7 +598,12 @@ def files_under(folder):
 
 
 def report_output(before, folder, where):
-    """比對前後，把這一次產出的檔案講出來。回新增/改動的檔數。"""
+    """比對前後，把這一次產出的檔案講出來。回那幾個檔的路徑（排序過）。
+
+    回清單而不只是數量：`--manifest` 要的就是這一份 —— 哪一次產出了哪幾個檔，
+    是**看出來的**，不是照消費端的命名規則推出來的。推的話得在這裡重寫一次
+    「空白換底線、特殊字元替換、同名加 _2」那幾條，而它們哪天改了這邊不會知道。
+    """
     after = files_under(folder)
     made = sorted(name for name, mark in after.items()
                   if before.get(name) != mark)
@@ -550,7 +617,7 @@ def report_output(before, folder, where):
     if made and not pngs:
         logger.warn("%s：產了 %d 個檔，但一張 PNG 都沒有。"
                     % (where, len(made)))
-    return len(made)
+    return made
 
 
 def _no_runs(row):
@@ -587,8 +654,11 @@ def _no_runs(row):
     return 1
 
 
-def run_script(argv, dry_run, what="", watch=None, strict=True):
+def run_script(argv, dry_run, what="", watch=None, strict=True, record=None):
     """跑一次。回 0＝好，非 0＝這一次不算數。
+
+    record 給了的話，把這一次產出的檔案路徑填進 record["files"]（`--manifest`
+    用的）。沒產出就留空清單，呼叫端照樣看得到「這一張表這一次沒有圖」。
 
     watch 是要盯的輸出資料夾（給了就前後比一次）。**跑完什麼都沒產出算
     失敗**，就算子行程回 0 也一樣 —— 沒裝 Pillow 的時候它們就是回 0 但一個
@@ -645,8 +715,11 @@ def run_script(argv, dry_run, what="", watch=None, strict=True):
         return 0
 
     global _MADE
-    made = report_output(before, watch, what or os.path.basename(argv[1]))
+    files = report_output(before, watch, what or os.path.basename(argv[1]))
+    made = len(files)
     _MADE += made
+    if record is not None:
+        record["files"] = files
     if made:
         return 0
 
@@ -880,6 +953,10 @@ def main():
                         help="拿這個名字去比對 Pattern 那一欄，不去問 log")
     parser.add_argument("--all-patterns", action="store_true",
                         help="不照 Pattern 挑列，整份都跑")
+    parser.add_argument("--manifest", metavar="檔案",
+                        help="把「哪一張表產出了哪幾個檔」寫成一份 JSON（照頁面"
+                             "順序）。這時不上色那幾張會一張一次地跑，差集才"
+                             "對得起來")
     parser.add_argument("--dry-run", action="store_true",
                         help="只印出會跑什麼，不真的跑")
     parser.add_argument("--list", action="store_true",
@@ -1013,6 +1090,8 @@ def main():
     failures = 0
     # 「一次都沒跑」的時候要交代的帳：哪一張表、選到幾列、找到幾件事。
     tally = []
+    # --manifest 的收集桶。None＝不收（也就不會改變「一次跑一整份清單」的行為）。
+    entries = [] if args.manifest else None
 
     if "highlight" in scripts:
         rows = rows_for(data.get("highlight_table") or [], "highlight_table",
@@ -1032,24 +1111,47 @@ def main():
                 logger.info("上色     : #%s %s（%d 條規則）"
                             % (row.get("no") or "?", one["title_filter"],
                                len(one["rules"])))
+                record = _entry(data, "highlight_table", row,
+                                one["title_filter"], True, "上色") \
+                    if entries is not None else None
                 if run_script(highlight_argv(scripts["highlight"],
                                              log_path, one, args),
                               args.dry_run,
                               what="上色 %s" % one["title_filter"],
-                              watch=watch, strict=not args.all_patterns):
+                              watch=watch, strict=not args.all_patterns,
+                              record=record):
                     failures += 1
+                if record is not None:
+                    entries.append(record)
+
         # 沒有規則的那幾張：一次跑完，一樣走這一支（規則給空陣列），所以圖
         # 和同一列其他表的圖落在同一個資料夾裡。
+        #
+        # --manifest 的時候改成**一張一次**：要認得出哪一個檔是哪一張表，只能
+        # 靠「跑之前、跑之後」的差集，而一次跑好幾張的話那個差集是混在一起的。
+        # 代價是多開幾次子行程（一次大約十分之一秒，log 重解一遍）。
+        plain_rows = [(row, name) for row in rows
+                      for name in (row.get("plain_table_name") or [])]
         plain = titles_of(rows, "plain_table_name")
         if plain:
-            ran += 1
-            logger.info("不上色   : %d 張表（在 highlight_table 裡，沒有規則）"
-                        "：%s" % (len(plain), "、".join(plain)))
-            if run_script(plain_argv(scripts["highlight"], log_path, plain,
-                                     args),
-                          args.dry_run, what="不上色（highlight_table）",
-                          watch=watch, strict=not args.all_patterns):
-                failures += 1
+            batches = ([[one] for one in plain_rows] if entries is not None
+                       else [plain_rows])
+            for batch in batches:
+                titles = [name for _row, name in batch]
+                ran += 1
+                logger.info("不上色   : %d 張表（在 highlight_table 裡，沒有"
+                            "規則）：%s" % (len(titles), "、".join(titles)))
+                record = _entry(data, "highlight_table", batch[0][0],
+                                titles[0], False, "不上色") \
+                    if entries is not None else None
+                if run_script(plain_argv(scripts["highlight"], log_path,
+                                         titles, args),
+                              args.dry_run, what="不上色（highlight_table）",
+                              watch=watch, strict=not args.all_patterns,
+                              record=record):
+                    failures += 1
+                if record is not None:
+                    entries.append(record)
 
         tally.append(("highlight_table",
                       len(data.get("highlight_table") or []), len(rows),
@@ -1067,14 +1169,33 @@ def main():
                                                    row.get("pattern") or ""))
             failures += 1
         elif titles:
-            ran += 1
-            logger.info("不上色   : %d 張表：%s"
-                        % (len(titles), "、".join(titles)))
-            if run_script(normal_argv(scripts["normal"], log_path, titles,
-                                      args),
-                          args.dry_run, what="不上色", watch=watch,
-                          strict=not args.all_patterns):
-                failures += 1
+            # --manifest 的時候一張一次，理由同上面那一段。
+            lowered = set()
+            jobs = []
+            for row in rows:
+                for name in row.get("variadic_table_name") or []:
+                    if name.lower() in lowered:
+                        continue
+                    lowered.add(name.lower())
+                    jobs.append((row, name))
+
+            batches = ([[one] for one in jobs] if entries is not None
+                       else [jobs])
+            for batch in batches:
+                names = [name for _row, name in batch]
+                ran += 1
+                logger.info("不上色   : %d 張表：%s"
+                            % (len(names), "、".join(names)))
+                record = _entry(data, "normal_table", batch[0][0], names[0],
+                                False, "不上色") \
+                    if entries is not None else None
+                if run_script(normal_argv(scripts["normal"], log_path, names,
+                                          args),
+                              args.dry_run, what="不上色", watch=watch,
+                              strict=not args.all_patterns, record=record):
+                    failures += 1
+                if record is not None:
+                    entries.append(record)
         tally.append(("normal_table",
                       len(data.get("normal_table") or []), len(rows),
                       "%d 張表" % len(titles)))
@@ -1094,6 +1215,12 @@ def main():
                          " --all-patterns 把那個篩選關掉再試一次。")
         logger.error("想看產物裡到底有什麼就跑：--list")
         return 2
+
+    if entries is not None:
+        # 寫不出清單算一件事沒做成：呼叫端（host 模式那一支）就是靠它決定要上傳
+        # 哪幾個檔、照什麼順序，沒有它等於這一次白跑。
+        failures += write_manifest(os.path.abspath(args.manifest), data,
+                                   log_path, watch, entries, args.dry_run)
 
     # 「沒做成」而不是「失敗」：裡面有一種是根本沒跑到的（選到了卻無事可做的
     # 列），算成「失敗 N 次」會和前面的「跑了 N 次」對不起來。
