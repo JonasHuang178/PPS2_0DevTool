@@ -95,11 +95,16 @@ def new_session(headers=None):
 
 def send(session, method, url, params=None, json_body=None,
          timeout=DEFAULT_TIMEOUT, verify_ssl=True, error_class=HttpError,
-         stream=False):
+         stream=False, files=None):
     """送出一次請求，必要時重試，回傳 requests 的 response。
 
     重試只針對限流與伺服器端暫時狀況（見 RETRY_STATUS）。連線錯誤與逾時也
     重試 —— 那多半是網路抖動。
+
+    files 是上傳用的 multipart 欄位（requests 原生的形狀）。給了 files 就不要
+    再給 json_body —— 一次請求只能有一種 body，而兩個都給的時候 requests 會
+    默默丟掉其中一個。**重試時檔案物件要能回到開頭**，所以呼叫端給的應該是
+    路徑或 bytes，不是已經讀過一半的檔案物件。
 
     stream=True 時內容不會先讀進記憶體，由呼叫端自行以 iter_content 取用並
     負責關閉 response。下載附件那類「可能幾百 MB」的回應一定要走這條，否則
@@ -118,8 +123,9 @@ def send(session, method, url, params=None, json_body=None,
 
         try:
             response = session.request(method, url, params=params,
-                                       json=json_body, timeout=timeout,
-                                       verify=verify_ssl, stream=stream)
+                                       json=json_body, files=files,
+                                       timeout=timeout, verify=verify_ssl,
+                                       stream=stream)
         except requests.exceptions.RequestException as exc:
             last_error = error_class("無法連線：%s" % exc, url=url)
             continue
