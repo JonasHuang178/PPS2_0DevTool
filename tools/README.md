@@ -52,7 +52,9 @@ python tools/add_analysis_note.py mylog.log        # 四步跑完
 `tools/` 底下其餘幾個和這條流程無關。Variadic Table 那條自成一組，三支：
 [`get_variadic_tables.py`](get_variadic_tables.py) 收表（[§8](#8-另一支get_variadic_tablespy)）、
 [`run_variadic_tables.py`](run_variadic_tables.py) 跑圖（[§9](#9-第三支run_variadic_tablespy)）、
-[`variadic_tables.py`](variadic_tables.py) 一個指令跑完那兩步（[§10](#10-一個指令跑完variadic_tablespy)）。
+[`variadic_tables.py`](variadic_tables.py) 一個指令跑完那兩步（[§10](#10-一個指令跑完variadic_tablespy)）、
+[`attach_variadic_tables.py`](attach_variadic_tables.py) 那個 FA 系統上跑的那一支，
+把圖掛到票上（[§11](#11-掛到票上attach_variadic_tablespy)）。
 其餘兩個：[`make_app_icon.py`](make_app_icon.py) 是圖示產生器，
 [`test.log`](test.log) 是範例 log。
 
@@ -3144,3 +3146,151 @@ python tools/variadic_tables.py --log run.log --dry-run --script-dir <那兩支�
 # 離線頁面，不連線
 python tools/variadic_tables.py --file page.xml --log run.log --script-dir <那兩支在哪>
 ```
+
+---
+
+## 11. 掛到票上：`attach_variadic_tables.py`
+
+那個 FA 系統上跑的那一支：**一個參數都不給**，單號和 log 都向 `fa_helper` 要，
+跑完把圖上傳到那張 Jira 單，再把結果交給 `fa.emit()`。
+
+```
+1. fa.payload() / fa.issue_key() / fa.log_file()   單號、log 在哪
+2. 開這一次的資料夾，把那份 log 複製進去
+3. get_variadic_tables.py   Confluence 那一頁 → variadic_tables.json
+4. run_variadic_tables.py   那份 JSON + log → 一堆 PNG + manifest.json
+5. 讀 manifest（已經照頁面順序排好了）
+6. jira_utils.add_issue_attachment()  照那個順序一張一張傳
+7. fa.emit(…)
+```
+
+和 `add_analysis_note.py` 同一套 host 模式：**匯入得到 `fa_helper` 就是 host
+模式**，匯不到就是命令列模式（`--issue` / `--log` 自己給）。所以整條路徑在本機
+就測得完 —— 見下面「本機怎麼驗」。
+
+### 為什麼要把 log 複製進這一次的資料夾
+
+消費端算輸出位置用的是 **log 自己的資料夾**（`dirname(abspath(log_path))` +
+`output/<腳本>/<pattern>/`）。所以同一隻 pattern 的兩張單，只要 log 放在同一個
+資料夾，圖就會寫到同一個路徑、同一個檔名，**後跑的那一次直接蓋掉前一次** ——
+而且沒有人會喊，上傳到票上的會是別張單的圖。log 在唯讀位置時更乾脆：連
+`output/` 都建不出來。
+
+複製一份進這一次自己的資料夾就兩件事一起解決，而且這一次的全部東西都在同一個
+run id 底下。
+
+### 這一次的資料夾
+
+填了 `HOST_LOG_DIR` 就長這樣（**建議填**，臨時資料夾會被系統清掉，而「出事之後
+才想去看」的時候它多半已經不在了）：
+
+```
+/var/log/attach_variadic_tables/
+└── 20261222/                       ← 第一層：日期
+    ├── runs.jsonl                  ← 這一天每一次執行各一行
+    └── 160600-FA-1234/             ← 第二層：時間-單號
+        ├── run.log                 ← 這一次的訊息全文（DEBUG 全開）
+        ├── three.log               ← fa 給的那份 log，複製進來的
+        ├── variadic_tables.json    ← 第 3 步的產物
+        ├── manifest.json           ← 第 4 步的清單（照頁面順序）
+        └── output/…/VariadicTable_*.png
+```
+
+**run id 是兩邊唯一的橋**：`20261222-160600-FA-1234` 加在每一行訊息前面，而那個
+字串就是磁碟上資料夾的路徑。看到任何一行訊息就知道去哪裡找那一次的檔案。
+
+`runs.jsonl` 一次一行（JSON Lines，附加寫入）：
+
+```json
+{"run": "20261222-160600-FA-1234", "start": "2026-12-22T16:06:00", "secs": 1.2, "issue": "FA-1234", "log": "/data/logs/three.log", "code": 0, "dir": "/var/log/.../160600-FA-1234", "uploaded": ["VariadicTable_Device_Check.png", "…"], "skipped": [], "failed": [], "missing": [], "stage": ""}
+```
+
+| 要查什麼 | 怎麼查 |
+|---|---|
+| 某一個單號 | `ls -d /var/log/attach_variadic_tables/*/*FA-1234*` |
+| 今天哪幾次失敗 | `grep '"code": [12]' .../20261222/runs.jsonl` |
+| 哪幾次卡在上傳 | `grep '"stage": "upload"' .../*/runs.jsonl` |
+
+**子行程自己的輸出也收進 run.log**（`|` 開頭那些行）。那幾支最有用的訊息都在
+它們自己的輸出裡（「跳過（不在指定的標題裡）」、沒裝 Pillow 那一句、argparse
+的錯誤），而 host 模式下那個系統只看得到 `fa.log()` —— 不收的話那些話會憑空
+消失，留下一個「回了 2」卻沒有原因的紀錄。
+
+### 只傳 PNG
+
+`.txt` 照樣產出（留在這一次的資料夾裡當證據），但**不上傳** —— 票上要的是看得
+懂的圖，純文字在那裡只是把附件清單洗長。要改用設定區的 `UPLOAD_SUFFIX`。
+
+### 順序
+
+Jira **不保證附件面板怎麼排**（看票的人可以改成照檔名或日期），所以「照頁面
+順序上傳」這件事，票上不一定看得出來。因此順序由 `fa.emit()` 那一段文字講出來，
+而那一段列的就是實際上傳的順序。
+
+### 失敗的時候
+
+| 情況 | 退出碼 | emit |
+|---|---|---|
+| 都成功 | 0 | 那一份清單 |
+| 有幾張傳不上去、但至少一張成功 | 1 | 那一份清單**加上**「這幾張沒有傳上來」 |
+| 一張都沒傳上去 | 1 | 看 `HOST_EMIT_ON_FAIL`（預設 `upload`：上傳那一步的失敗才 emit）|
+| 收表／跑圖整個沒跑起來 | 2 | 預設**不** emit —— 原因全在 `run.log` 裡，貼到票上只是讓看票的人讀一段他幫不上忙的訊息 |
+
+「有幾張傳不上去」也走成功那一段，是因為**只報成功的那幾張等於在票上說謊** ——
+看票的人會以為圖齊了。
+
+### 憑證
+
+`attach_variadic_tables.conf`（範本在
+[`samples/`](samples/attach_variadic_tables.conf.example)）。這一支只要 **Jira**
+的網址和權杖，而且要**寫入權限**（上傳附件）。Confluence 那一組填在
+`get_variadic_tables.conf` 裡，這一支不碰 —— 收表是開子行程叫那一支，權杖留在
+它那邊。
+
+### 本機怎麼驗
+
+命令列模式（`fa_helper` 匯不到的時候）：
+
+```bash
+# 不真的傳，只看會傳什麼、照什麼順序
+python tools/attach_variadic_tables.py --issue FA-1234 --log run.log \
+    --out-dir /tmp/try --script-dir <那兩支在哪> --no-upload
+
+# 連 Confluence 都不連（拿存下來的 storage 檔）
+python tools/attach_variadic_tables.py --issue FA-1234 --log run.log \
+    --out-dir /tmp/try --file page.xml --no-upload
+```
+
+要連 host 模式那一段（`fa.payload()` / `fa.emit()`）一起驗，照
+`add_analysis_note.py` 那一套放一份假的 `fa_helper`：
+
+```bash
+mkdir /tmp/try && cd /tmp/try
+cp .../tools/attach_variadic_tables.py .
+cp .../tools/samples/fa_helper_fake.py ./fa_helper.py   # 改裡面的 LOG_NAME
+cp .../your.log .
+ln -s .../scripts .                                      # 讓那兩支也找得到
+# attach_variadic_tables.conf 裡填 UTILS_PATH / TOOLS_PATH / SCRIPT_DIR 與 Jira
+python attach_variadic_tables.py                         # 一個參數都不給
+```
+
+訊息會印成 `FA-LOG | …`、`fa.emit()` 收到的會寫進 `emitted.txt`。
+
+### 參數（命令列模式才有）
+
+| | |
+|---|---|
+| `--issue` / `--log` | 單號與 log（host 模式向 `fa_helper` 要）|
+| `--out-dir` | 這一次的東西放哪（預設看 `HOST_LOG_DIR`）|
+| `--script-dir` | 消費端那兩支在哪 |
+| `--page` / `--file` | 轉給收表那一步（`--file` 是離線解析，不連 Confluence）|
+| `--no-upload` | 跑完就停，不真的傳 —— 只把會傳什麼、照什麼順序印出來。這時**不檢查 Jira 的設定**（它根本不碰 Jira）|
+| `-v` | 連 DEBUG 也印 |
+
+### 退出碼
+
+| | |
+|---|---|
+| 0 | 都傳上去了 |
+| 1 | 跑完了，但有事情沒做成（幾張傳不上去、或某張表在這份 log 裡沒有圖）|
+| 2 | 根本沒跑成（設定還是範本值、log 不是檔案、收表或跑圖整個沒跑起來、清單讀不開）|

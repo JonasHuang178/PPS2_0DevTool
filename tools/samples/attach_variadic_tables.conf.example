@@ -1,0 +1,107 @@
+# attach_variadic_tables.conf —— attach_variadic_tables.py 的外部設定檔
+#
+# 用法：複製到 attach_variadic_tables.py 的**同一層資料夾**，改名成
+#
+#     attach_variadic_tables.conf
+#
+# 然後 chmod 600（裡面有權杖）：
+#
+#     cp samples/attach_variadic_tables.conf.example attach_variadic_tables.conf
+#     chmod 600 attach_variadic_tables.conf
+#
+# 優先序：**這個檔案 → attach_variadic_tables.py 的設定區**。檔案不在不是
+# 錯誤，那時候就是設定區說了算。
+#
+#
+# ## 為什麼整份都是註解掉的
+#
+# 因為**取消註解但沒改值，會蓋掉你設定區裡填好的真值**。這個檔案裡的
+# JIRA_URL 是範例站台，不是你的站台 —— 蓋掉之後最後一步會回 401 或 404，而
+# 那時候圖都畫好了，訊息看起來像 Jira 壞掉。
+#
+# 所以：**要哪一行，就把那一行的 # 拿掉並且填上你的值。** 還留著範本值的話，
+# 腳本會在上傳之前就喊停並且指出是哪幾個（--no-upload 不檢查，它不碰 Jira）。
+#
+#
+# ## Confluence 的那一組不在這裡
+#
+# 這一支不連 Confluence —— 收表是開子行程叫 get_variadic_tables.py，而那一支
+# 讀的是它自己旁邊的 get_variadic_tables.conf。兩組權杖各自獨立，這一支只碰
+# Jira 的。
+#
+#
+# ## 寫法
+#
+#   名字 = 值          一行一個
+#   # 開頭             註解
+#   TITLE = " x "      要保留前後空白就用引號包起來
+#
+# 認得的名字只有下面這些，其餘會被跳過並留一行訊息。
+
+
+# --- 這台機器上的佈局 ----------------------------------------------------
+#
+# 三個路徑。版控裡的佈局（tools/ 和 scripts/ 同一層）和佈署到那個系統上的
+# 佈局多半不一樣，所以它們歸設定檔管 —— 不然每次佈署都得改那個 .py 本身。
+
+# script_utils 在哪。留空＝這個 .py 的上一層底下的 scripts/。
+#UTILS_PATH = /opt/pps2/scripts
+
+# get_variadic_tables.py 與 run_variadic_tables.py 在哪。留空＝這個 .py 旁邊。
+#
+# ⚠️ 那兩支自己也要找得到 script_utils（它們算的是「自己的上一層底下的
+# scripts/」），所以搬它們的時候整棵樹要一起搬。
+#TOOLS_PATH = /opt/pps2/tools
+
+# 消費端那兩支（parsing_VariadicTable*.py）在哪。留空＝交給
+# run_variadic_tables.py 自己的預設。
+#SCRIPT_DIR = /opt/pps2/scripts/log_info/log_script
+
+
+# --- Jira ----------------------------------------------------------------
+
+# 站台網址，**要帶 context path**（API 的根是這個值後面接 /rest/api/2）。
+#JIRA_URL = https://jira.your-company.com
+
+# personal access token。**上傳附件要寫入權限** —— 唯讀的權杖會在最後一步才
+# 回 403，而那時候圖都畫好了。
+#JIRA_TOKEN = your-jira-pat-here
+
+# 自簽憑證的站台設成 false。
+#VERIFY_SSL = true
+
+# 一次請求等多久（秒）。附件是 multipart，比一般請求久一點。
+#TIMEOUT_SECONDS = 60
+
+
+# --- 上傳 ----------------------------------------------------------------
+
+# 同名的附件已經在那張單上了就跳過。Jira 不會覆蓋同名附件，它會在檔名後面加
+# 序號，所以關掉之後同一張單跑第二次就會多一份長得幾乎一樣的附件。
+#SKIP_EXISTING = true
+
+# 要不要叫消費端只產 PNG（不產 .txt）。.txt 本來就不上傳，留著是出事時的線索。
+#RUN_PNG_ONLY = false
+
+
+# --- 那個系統上 ----------------------------------------------------------
+
+# run.log、runs.jsonl、產物、圖放哪。留空＝每一次跑開一個臨時資料夾。
+#
+# **建議填一個固定路徑** —— 臨時資料夾會被系統清掉，而「出事之後才想去看」的
+# 時候它多半已經不在了。底下會自己分成 <日期>/<時間-單號>/。
+#HOST_LOG_DIR = /var/log/attach_variadic_tables
+
+# 要不要把 DEBUG 也送給那個系統的畫面。實務上留 false —— 它只有一種等級，而且
+# 所有單號的訊息混在一起，DEBUG 全送會把畫面淹掉。
+#HOST_VERBOSE = false
+
+# run.log 要不要連 DEBUG 一起寫。留 true —— 出事時要看的（每一次下的指令、
+# 子行程自己的輸出、產出了哪幾個檔）都在 DEBUG 等級。
+#HOST_FILE_VERBOSE = true
+
+# 失敗的時候要不要 emit 一段文字到票上。
+#   upload（預設）只有上傳那一步的失敗才 emit
+#   always        任何失敗都 emit
+#   never         一律不 emit
+#HOST_EMIT_ON_FAIL = upload

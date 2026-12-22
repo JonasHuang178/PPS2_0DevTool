@@ -68,6 +68,7 @@ tools/samples/output/
 # 與 key：
 #   add_analysis_note.conf      （檔名見 add_analysis_note.py 的 _CONFIG_NAME）
 #   get_variadic_tables.conf    （檔名見 get_variadic_tables.py 的 _CONFIG_NAME）
+#   attach_variadic_tables.conf （檔名見 attach_variadic_tables.py 的 _CONFIG_NAME）
 # CONFIG_PATH 指到別處的那一份也別放進來。
 #
 # 不寫成 *.conf —— 那會連「本來就該進版控的設定檔」一起悄悄藏掉，而症狀是

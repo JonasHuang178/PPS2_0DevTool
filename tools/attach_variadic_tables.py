@@ -1,0 +1,1016 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""attach_variadic_tables —— 把 Variadic Table 的圖掛到那張單上。
+
+那個 FA 系統上跑的那一支：**一個參數都不給**，單號和 log 都向 `fa_helper` 要，
+跑完把圖上傳到那張 Jira 單，再把結果交給 `fa.emit()`。
+
+    1. fa.payload() / fa.issue_key() / fa.log_file()   單號、log 在哪
+    2. 開這一次的資料夾，把那份 log 複製進去
+    3. get_variadic_tables.py   Confluence 那一頁 → variadic_tables.json
+    4. run_variadic_tables.py   那份 JSON + log → 一堆 PNG + manifest.json
+    5. 讀 manifest（已經照頁面順序排好了）
+    6. jira_utils.add_issue_attachment()  照那個順序一張一張傳
+    7. fa.emit(…)
+
+和 `add_analysis_note.py` 同一套 host 模式：**匯入得到 `fa_helper` 就是 host
+模式**，匯不到就是命令列模式（`--log` / `--issue` 自己給），所以整條路徑在本機
+就測得完，不必為了試一行改動上傳一次。`samples/fa_helper_fake.py` 是本機用的
+假貨，改名成 `fa_helper.py` 放旁邊就行。
+
+## 為什麼要把 log 複製進這一次的資料夾
+
+消費端算輸出位置用的是 **log 自己的資料夾**（`dirname(abspath(log_path))` +
+`output/<腳本>/<pattern>/`）。所以同一隻 pattern 的兩張單，只要 log 放在同一個
+資料夾，圖就會寫到同一個路徑、同一個檔名，**後跑的那一次直接蓋掉前一次** ——
+而且沒有人會喊，上傳到票上的會是別張單的圖。log 在唯讀位置時更乾脆：連
+`output/` 都建不出來。
+
+複製一份進這一次自己的資料夾就兩件事一起解決，而且這一次的全部東西（訊息、
+產物、log、圖）都在同一個 run id 底下，出事只要看一個地方。
+
+## 這一次的資料夾長什麼樣
+
+填了 `HOST_LOG_DIR` 就長這樣（**建議填**，臨時資料夾會被系統清掉，而「出事之後
+才想去看」的時候它多半已經不在了）：
+
+    /var/log/attach_variadic_tables/
+    └── 20261222/                       ← 第一層：日期
+        ├── runs.jsonl                  ← 這一天每一次執行各一行
+        └── 104233-FA-1234/             ← 第二層：時間-單號
+            ├── run.log                 ← 這一次的訊息全文（DEBUG 全開）
+            ├── E21T_run.log            ← fa 給的那份 log，複製進來的
+            ├── variadic_tables.json    ← 第 3 步的產物
+            ├── manifest.json           ← 第 4 步的清單（照頁面順序）
+            └── output/parsing_VariadicTable_Highlight/PPS2_E21T_RDT/
+                ├── VariadicTable_Retry_Summary.png
+                └── VariadicTable_Retry_Summary.txt
+
+**run id 是兩邊唯一的橋**：`20261222-104233-FA-1234` 加在每一行訊息前面，而那個
+字串就是磁碟上資料夾的路徑（`20261222/104233-FA-1234`）。看到任何一行訊息就知道
+去哪裡找那一次的檔案。
+
+## 為什麼那兩步是開子行程
+
+和 `run_variadic_tables.py` 叫消費端同一個理由：一步爆掉不拖累另一步、那幾支
+模組層的設定不會互相污染、印出來的每一行都能直接貼到終端機重跑。憑證也因此
+留在各自那一支裡 —— Confluence 的權杖只有 `get_variadic_tables.conf` 知道，這
+一支只碰 Jira 的。
+
+## 憑證
+
+和那幾支同一套：**設定檔優先、設定區墊底**，設定檔是這個檔案旁邊的
+`attach_variadic_tables.conf`。這一支只要 Jira 的網址和權杖（上傳附件要寫入
+權限）；Confluence 那一組填在 `get_variadic_tables.conf` 裡，這一支不碰。
+
+## 只傳 PNG
+
+`.txt` 照樣產出（留在這一次的資料夾裡當證據），但不上傳 —— 票上要的是看得懂的
+圖，純文字在那裡只是把附件清單洗長。要改用 `UPLOAD_SUFFIX`。
+"""
+
+import datetime
+import io
+import json
+import os
+import re
+import shlex
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+
+
+# ===========================================================================
+# 設定區
+# ===========================================================================
+
+# script_utils 在哪。留空＝這個檔案的上一層底下的 scripts/。
+UTILS_PATH = ""
+
+# 那兩支工具在哪。留空＝這個檔案旁邊。
+TOOLS_PATH = ""
+
+GET_SCRIPT = "get_variadic_tables.py"
+RUN_SCRIPT = "run_variadic_tables.py"
+
+# 消費端那兩支（parsing_VariadicTable*.py）在哪。留空＝交給
+# run_variadic_tables.py 自己的預設（它的設定區／scripts/log_info/log_script）。
+#
+# 那兩支在 add-log-info-tab 那個 branch 上；兩邊合併之前，這裡要指到有它們的
+# 那一份 checkout。
+SCRIPT_DIR = ""
+
+# 子行程用哪一個 python。留空＝跑這一支的那一個。
+PYTHON = ""
+
+# --- Jira ----------------------------------------------------------------
+
+# 站台網址，**要帶 context path**（API 的根是這個值後面接 /rest/api/2）。
+JIRA_URL = "https://jira.example.com"
+
+# Jira 的 personal access token。**填在設定檔裡，不要填在這裡** —— 這個檔案會
+# 進版控。上傳附件要寫入權限，唯讀的權杖會在最後一步才回 403。
+JIRA_TOKEN = "PUT_YOUR_JIRA_PAT_HERE"
+
+# 自簽憑證的站台設成 False。
+VERIFY_SSL = True
+
+# 一次請求等多久（秒）。附件是 multipart，比一般請求久一點。
+TIMEOUT_SECONDS = 60
+
+# --- 上傳 ----------------------------------------------------------------
+
+# 要傳哪些副檔名。預設只傳 PNG —— 票上要的是看得懂的圖，`.txt` 在附件清單裡
+# 只是把它洗長（檔案照樣留在這一次的資料夾裡）。
+UPLOAD_SUFFIX = (".png",)
+
+# 同名的附件已經在那張單上了就跳過。
+#
+# Jira **不會覆蓋**同名附件，它會在檔名後面加序號，所以同一張單跑第二次就會
+# 多一份長得幾乎一樣的附件。一次 GET 換「重跑不會長出第二份」。
+#
+# 設成 False 就每次都傳（那張單上會有兩份）。
+SKIP_EXISTING = True
+
+# 要不要叫消費端只產 PNG（不產 .txt）。預設 False —— `.txt` 不上傳，但留在這
+# 一次的資料夾裡是出事時的線索（圖上看不出來的空白、對齊都在那裡面）。
+RUN_PNG_ONLY = False
+
+# --- 那個系統上（host 模式） ----------------------------------------------
+
+# run.log、runs.jsonl、產物、圖放哪。
+#   ""（預設）  每一次跑開一個臨時資料夾
+#   路徑        就放這裡，底下再分日期與那一次
+#
+# **建議填一個固定路徑** —— 臨時資料夾會被系統清掉，而「出事之後才想去看」的
+# 時候它多半已經不在了。
+HOST_LOG_DIR = ""
+
+# 要不要把 DEBUG 也送給那個系統。**這一個只管送給它的那一路** —— 寫進 run.log
+# 的那一路由 HOST_FILE_VERBOSE 決定，兩者分開。
+#
+# 分開是刻意的：那個系統只有一種等級，而且所有單號的訊息混在一起，DEBUG 全送
+# 會把畫面淹掉，所以這一個實務上永遠是 False；但出事時要看的正是 DEBUG 等級的
+# 東西（每一次下的指令、每一個產出的檔）。分開之後畫面乾淨、檔案齊全。
+HOST_VERBOSE = False
+
+# run.log 要不要連 DEBUG 一起寫。
+HOST_FILE_VERBOSE = True
+
+# 失敗的時候要不要 emit 一段文字到票上。
+#
+#   "upload"（預設）只有上傳那一步的失敗才 emit —— 等著看圖的人就在票上，
+#                   而「圖沒傳上去」是他唯一需要知道的事
+#   "always"        任何失敗都 emit
+#   "never"         一律不 emit
+#
+# 為什麼預設不是 "always"：收不到 Confluence 那一頁、消費端沒裝 Pillow、那兩支
+# 腳本不在 —— 這幾種的原因**全都在 run.log 裡**，貼到票上只是讓看票的人讀一段
+# 他幫不上忙的訊息。
+HOST_EMIT_ON_FAIL = "upload"
+
+# 每一行訊息前面要不要帶 run id。帶著它，那個系統的畫面上混了幾十個單號也撈得
+# 出同一次執行 —— 而且那個字串就是磁碟上資料夾的名字。那是兩邊唯一的橋。
+LOG_RUN_ID = True
+
+# 那個系統只有一種等級，不帶等級名的話 DEBUG 和 ERROR 在它的畫面上長得一樣。
+LEVEL_MARKS = {"debug": "[DEBUG] ", "info": "[INFO ] ",
+               "warn": "[WARN ] ", "error": "[ERROR] "}
+
+# 這一次的訊息全文寫到哪個檔。留空＝不寫。
+RUN_LOG_NAME = "run.log"
+
+# 一次一行的索引（JSON Lines），寫在日期那一層。留空＝不寫。
+RUNS_INDEX_NAME = "runs.jsonl"
+
+# run id 與資料夾名怎麼組。{date}／{time}／{issue} 會被換掉。
+RUN_ID_FORMAT = "{date}-{time}-{issue}"
+RUN_LEAF_FORMAT = "{time}-{issue}"
+
+# 拿不到單號時，名字裡那一段用什麼字。
+RUN_NO_ISSUE = "no-issue"
+
+# 同名資料夾最多往後找幾個（-2、-3…）。同一個單號在同一秒跑兩次才會用到。
+DIR_COLLISION_LIMIT = 50
+
+# 失敗時 emit 的那一段最多列幾行原因、每一行最多幾個字元。票上是給人讀的，而
+# requests 的連線錯誤一行就三百多個字元 —— 全文在 run.log 裡。
+MAX_EMIT_ERRORS = 5
+MAX_EMIT_ERROR_CHARS = 200
+
+# 中間那兩份產物的檔名（都落在這一次的資料夾裡）。
+ARTIFACT_NAME = "variadic_tables.json"
+MANIFEST_NAME = "manifest.json"
+
+
+# ===========================================================================
+# 外部設定檔
+# ===========================================================================
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_REPO_ROOT = os.path.dirname(_HERE)
+
+_CONFIG_NAME = "attach_variadic_tables.conf"
+_QUOTES = ("'", '"')
+
+
+def _as_bool(value):
+    text = value.strip().lower()
+    if text in ("1", "true", "yes", "on"):
+        return True
+    if text in ("0", "false", "no", "off"):
+        return False
+    raise ValueError("要 true 或 false，收到 %r" % value)
+
+
+def _as_int(value):
+    return int(value.strip())
+
+
+# 設定檔管得到哪些名字。值是轉型別的函式，None＝照字串收。
+#
+# 沒列在這裡的名字只能改這個檔案的設定區 —— 它們不是「每台機器不一樣」的東西。
+_CONFIG_KEYS = {
+    # 那個系統上這三個路徑多半和版控裡的佈局不一樣，所以它們也歸設定檔管 ——
+    # 不然每次佈署都得改這個檔案本身。
+    "UTILS_PATH": None,
+    "TOOLS_PATH": None,
+    "JIRA_URL": None,
+    "JIRA_TOKEN": None,
+    "VERIFY_SSL": _as_bool,
+    "TIMEOUT_SECONDS": _as_int,
+    "SCRIPT_DIR": None,
+    "HOST_LOG_DIR": None,
+    "HOST_VERBOSE": _as_bool,
+    "HOST_FILE_VERBOSE": _as_bool,
+    "HOST_EMIT_ON_FAIL": None,
+    "SKIP_EXISTING": _as_bool,
+    "RUN_PNG_ONLY": _as_bool,
+}
+
+_PLACEHOLDERS = {
+    "JIRA_URL": "https://jira.example.com",
+    "JIRA_TOKEN": "PUT_YOUR_JIRA_PAT_HERE",
+}
+
+
+def _config_file():
+    return os.path.join(_HERE, _CONFIG_NAME)
+
+
+def _complain(message):
+    """設定檔的毛病走 stderr。
+
+    讀設定的時候 logger 還沒掛上（它在 script_utils 底下，而 UTILS_PATH 本身
+    是設定區的東西），所以這幾行只能自己印。
+    """
+    sys.stderr.write("[設定檔] %s\n" % message)
+
+
+def _read_config():
+    """讀設定檔，回 {名字: 值}。檔案不在就回空的（不是錯誤）。"""
+    path = _config_file()
+    if not os.path.exists(path):
+        return {}
+
+    try:
+        info = os.stat(path)
+    except OSError as exc:
+        _complain("看不到 %s：%s" % (path, exc))
+        return {}
+
+    # 裡面有權杖。別人讀得到就喊一聲 —— 不擋，但這件事必須講。
+    if info.st_mode & (stat.S_IRWXG | stat.S_IRWXO):
+        _complain("%s 別人也讀得到（裡面有權杖）。建議 chmod 600 %s"
+                  % (path, path))
+
+    try:
+        text = io.open(path, encoding="utf-8").read()
+    except (OSError, UnicodeDecodeError) as exc:
+        _complain("讀不開 %s：%s" % (path, exc))
+        return {}
+
+    out = {}
+    for number, raw in enumerate(text.split("\n"), start=1):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if "=" not in line:
+            _complain("%s 第 %d 行沒有 '='，跳過：%s" % (path, number, line))
+            continue
+
+        name, _, value = line.partition("=")
+        name = name.strip()
+        value = value.strip()
+        if len(value) >= 2 and value[0] in _QUOTES and value[-1] == value[0]:
+            value = value[1:-1]
+
+        if name not in _CONFIG_KEYS:
+            _complain("%s 第 %d 行的 %r 不是這支看得懂的設定，跳過"
+                      % (path, number, name))
+            continue
+
+        convert = _CONFIG_KEYS[name]
+        if convert is None:
+            out[name] = value
+            continue
+        try:
+            out[name] = convert(value)
+        except (TypeError, ValueError) as exc:
+            _complain("%s 第 %d 行的 %s 轉不過去（%s），改用設定區的值"
+                      % (path, number, name, exc))
+    return out
+
+
+globals().update(_read_config())
+
+sys.path.insert(0, UTILS_PATH or os.path.join(_REPO_ROOT, "scripts"))
+
+from script_utils import logger                     # noqa: E402
+from script_utils import jira_utils                 # noqa: E402
+
+
+# ===========================================================================
+# host 轉接：訊息兩路、這一次自己的資料夾
+# ===========================================================================
+
+HOST_MODULE = "fa_helper"
+
+_fa = None          # fa_helper 本身。host 模式才有值。
+_run_id = ""        # 每一行訊息的前綴，也是磁碟上的路徑。
+_log_handle = None  # run.log 的檔案物件。開得成才有值。
+_log_pending = []   # run.log 還沒開之前的訊息，開好之後補寫進去。
+_errors = []        # 這一次喊過的 ERROR，失敗時 emit 的就是它們。
+
+
+def start():
+    """匯入得到 fa_helper 就是 host 模式；順手把 logger 接過來。
+
+    接 logger 是為了 `jira_utils` —— 它自己也會 log（送出去的請求、回來的狀態
+    碼），而那幾行在出事時正是要看的東西。不接的話它們會走 stderr，而那個系統
+    的畫面上看不到 stderr。
+    """
+    global _fa
+
+    try:
+        _fa = __import__(HOST_MODULE)
+    except ImportError:
+        return False
+
+    logger.debug = lambda msg, *a: _say("debug", msg, a)
+    logger.info = lambda msg, *a: _say("info", msg, a)
+    logger.warn = lambda msg, *a: _say("warn", msg, a)
+    logger.error = lambda msg, *a: _say("error", msg, a)
+    return True
+
+
+def _write_log(line):
+    """寫一行進 run.log。還沒開檔就先收著。
+
+    log 不能把流程弄死：磁碟滿了、資料夾被收回去，都只是少一份線索，不該讓
+    這一次上傳失敗。所以這裡任何例外都吞掉。
+    """
+    if not RUN_LOG_NAME:
+        return
+    if _log_handle is None:
+        _log_pending.append(line)
+        return
+    try:
+        _log_handle.write(line + "\n")
+        _log_handle.flush()         # 中途被砍掉時，寫到哪裡算哪裡
+    except Exception:               # noqa: BLE001
+        pass
+
+
+def _open_run_log(folder):
+    """在那一次的資料夾裡開 run.log，並把先前收著的訊息補寫進去。"""
+    global _log_handle
+
+    if not RUN_LOG_NAME or _log_handle is not None:
+        return
+    try:
+        handle = open(os.path.join(folder, RUN_LOG_NAME), "a",
+                      encoding="utf-8")
+    except (IOError, OSError) as exc:
+        _say("warn", "開不出 %s（%s）—— 這一次只有那個系統那一份 log",
+             (RUN_LOG_NAME, getattr(exc, "strerror", exc)))
+        return
+
+    _log_handle = handle
+    pending, _log_pending[:] = list(_log_pending), []
+    for one in pending:
+        _write_log(one)
+
+
+def _close_run_log():
+    global _log_handle
+    if _log_handle is None:
+        return
+    try:
+        _log_handle.close()
+    except Exception:               # noqa: BLE001
+        pass
+    _log_handle = None
+
+
+def _say(level, msg, args=(), to_host=True):
+    """一行訊息送出去，回那一行組好的文字。
+
+    兩個去處，等級不同：
+      那個系統   `fa.log()`。HOST_VERBOSE 關著時不送 DEBUG，所有單號混在一起
+      run.log    這一次自己的檔案。HOST_FILE_VERBOSE 開著就連 DEBUG 一起寫
+
+    命令列模式沒有 fa，那一路改走 logger（stderr），run.log 那一路照舊 ——
+    `--out-dir` 給了的話本機也留得下一份一模一樣的 run.log。
+
+    ERROR 順手記下來：失敗的時候 emit 的是原因，而原因就是這幾行。
+    """
+    text = msg
+    if args:
+        try:
+            text = msg % args
+        except (TypeError, ValueError):
+            # 格式字串和參數對不上不該讓流程死在 log 這一行上。
+            text = "%s %r" % (msg, args)
+    if level == "error":
+        _errors.append(text)
+
+    mark = LEVEL_MARKS.get(level, "")
+    tag = "[%s] " % _run_id if (LOG_RUN_ID and _run_id) else ""
+    line = "%s%s%s" % (mark, tag, text)
+
+    if _fa is None:
+        # 命令列：照原本的 logger，等級和格式都和其他幾支一致。to_host=False
+        # 的那幾行（子行程的輸出）不走這裡 —— 它們原樣往 stderr 流過去了，
+        # 再經過 logger 一次會變成每一行印兩遍。
+        if to_host:
+            getattr(logger, "warn" if level == "warn" else level)("%s", text)
+    elif to_host and (level != "debug" or HOST_VERBOSE):
+        _fa.log(line)
+
+    if level != "debug" or HOST_FILE_VERBOSE:
+        _write_log(line)
+    return text
+
+
+def _safe_name(text, fallback):
+    """把一段字變成能當檔名的樣子。
+
+    單號是那個系統給的，形狀不保證 —— 真的出現 "/" 或空白的話，不處理就會寫到
+    別的資料夾去，或是開檔直接失敗。
+    """
+    cleaned = re.sub(r"[^0-9A-Za-z._-]+", "_", (text or "").strip())
+    cleaned = cleaned.strip("_.")
+    return cleaned or fallback
+
+
+def _out_dir(day, leaf, given=""):
+    """開這一次的資料夾，回 (路徑, 是不是臨時的, 實際用的名字)。
+
+    撞名會讓路（`-2`、`-3`…）：同一個單號在同一秒跑兩次，不讓路的話兩次會寫進
+    同一個資料夾，而第二次的 manifest 會蓋掉第一次的 —— 兩次都還在，但兩次都
+    讀不懂。
+    """
+    root = given or HOST_LOG_DIR
+    if not root:
+        try:
+            return tempfile.mkdtemp(prefix="variadic-"), True, leaf
+        except OSError as exc:
+            _say("error", "開不出臨時資料夾：%s", (exc,))
+            return None, False, leaf
+
+    base = os.path.join(root, day)
+    for index in range(1, DIR_COLLISION_LIMIT + 1):
+        name = leaf if index == 1 else "%s-%d" % (leaf, index)
+        folder = os.path.join(base, name)
+        try:
+            os.makedirs(folder)
+            return folder, False, name
+        except OSError as exc:
+            if not os.path.isdir(folder):
+                _say("error", "開不出 %s：%s", (folder, exc))
+                return None, False, leaf
+            # 已經有了：讓路給下一個名字。
+    _say("error", "%s 底下連續 %d 個名字都被佔著", (base, DIR_COLLISION_LIMIT))
+    return None, False, leaf
+
+
+def _write_runs_index(folder, record):
+    """一次一行寫進日期那一層的 runs.jsonl。
+
+    附加寫入（"a"）而且一次一行：兩次執行同時結束也不會切掉對方。失敗只少一份
+    線索，不該讓這一次失敗，所以例外吞掉。
+    """
+    if not RUNS_INDEX_NAME or not folder:
+        return
+    path = os.path.join(os.path.dirname(folder.rstrip(os.sep)),
+                        RUNS_INDEX_NAME)
+    try:
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+    except Exception as exc:        # noqa: BLE001
+        _say("warn", "寫不進 %s：%s", (path, exc))
+
+
+# ===========================================================================
+# 流程
+# ===========================================================================
+
+def _tool(name):
+    return os.path.join(TOOLS_PATH or _HERE, name)
+
+
+def _run_step(number, title, argv):
+    """跑一步子行程。回它的退出碼；叫不動回 2。
+
+    **子行程的輸出要收進 run.log。** 那幾支最有用的訊息都在它們自己的輸出裡
+    （「跳過（不在指定的標題裡）」、沒裝 Pillow 的那一句、argparse 的錯誤），
+    而 host 模式下那個系統只看得到 `fa.log()` —— 不收的話那些話會憑空消失，
+    留下一個「回了 2」卻沒有原因的紀錄。
+
+    收進去的是 DEBUG 而且 `to_host=False`：那個系統的畫面一次只看得到幾十行，
+    塞一份開了 `-v` 的子行程輸出進去等於把別的訊息全部洗掉。檔案沒有這個問題。
+
+    代價是那幾行會**整批出現在這一步的訊息後面**，不是即時交錯 —— 一步大約
+    一秒，換到的是「原因留得住」。命令列模式照原樣往 stderr 流，所以本機看到
+    的和以前一樣。
+    """
+    shown = " ".join(shlex.quote(one) for one in argv)
+    _say("info", "第 %d 步 %s", (number, title))
+    _say("debug", "  %s", (shown,))
+
+    try:
+        done = subprocess.run(argv, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT)
+    except OSError as exc:
+        _say("error", "叫不動 %s：%s", (os.path.basename(argv[1]), exc))
+        return 2
+
+    text = (done.stdout or b"").decode("utf-8", "replace")
+    if _fa is None and text:
+        # 命令列：原樣流過去，和沒有接管的時候一樣。
+        sys.stderr.write(text if text.endswith("\n") else text + "\n")
+    for line in text.splitlines():
+        _say("debug", "  | %s", (line,), to_host=False)
+
+    if done.returncode:
+        _say("warn", "第 %d 步回了 %d", (number, done.returncode))
+    return done.returncode
+
+
+def copy_log(log_path, folder):
+    """把那份 log 複製進這一次的資料夾，回新的路徑。複製不成回 None。
+
+    **這是輸出位置的關鍵**：消費端把圖寫在「log 旁邊」，所以 log 在哪，圖就在
+    哪。複製進來之後，這一次的圖就只屬於這一次 —— 同 pattern 的另一張單蓋不到，
+    原本那個資料夾也不必寫得進去。
+    """
+    target = os.path.join(folder, os.path.basename(log_path))
+    try:
+        shutil.copyfile(log_path, target)
+    except (OSError, shutil.SameFileError) as exc:
+        _say("error", "複製不了 %s 到 %s：%s", (log_path, folder, exc))
+        return None
+    _say("debug", "log 複製進來：%s（%d bytes）",
+         (target, os.path.getsize(target)))
+    return target
+
+
+def read_manifest(path):
+    """讀 run_variadic_tables.py 寫的那一份清單。讀不開回 None。
+
+    `tables` 已經**照頁面順序**排好了（Normal_Table 整段在前、段內照列、列內照
+    「Variadic Table Name」那一欄），所以這一支照著走就是頁面順序，不必自己排。
+    """
+    try:
+        data = json.loads(io.open(path, encoding="utf-8").read())
+    except (OSError, UnicodeDecodeError, ValueError) as exc:
+        _say("error", "讀不開 %s：%s", (path, exc))
+        return None
+
+    if not isinstance(data, dict) or not isinstance(data.get("tables"), list):
+        _say("error", "%s 不像 --manifest 的產物（最外層要是 dict，要有 "
+                      "tables）", (path,))
+        return None
+    return data
+
+
+def pick_files(manifest):
+    """清單 → [(表名, 檔案路徑), ...]，照頁面順序。
+
+    只收 UPLOAD_SUFFIX 那幾種副檔名（預設只有 .png）。一張表在這份 log 裡沒有
+    對應的表時，`pngs` 會是空的 —— 那一張記進 missing，不是錯誤（那一頁本來就
+    可能列著別隻 log 才有的表），但要講出來，emit 用得到。
+    """
+    picked = []
+    missing = []
+
+    for one in manifest.get("tables") or []:
+        title = one.get("title") or "?"
+        files = [name for name in (one.get("files") or [])
+                 if name.lower().endswith(tuple(UPLOAD_SUFFIX))]
+        if not files:
+            missing.append(title)
+            continue
+        for name in files:
+            picked.append((title, name))
+
+    return picked, missing
+
+
+def existing_names(issue_key):
+    """那張單上已經有哪些附件檔名（小寫）。問不到回 None。
+
+    問不到不算失敗 —— 那只表示「不知道有沒有重複」，而上傳本身還是做得到的。
+    """
+    try:
+        items = jira_utils.get_issue_attachments(
+            JIRA_URL, JIRA_TOKEN, issue_key,
+            timeout=TIMEOUT_SECONDS, verify_ssl=VERIFY_SSL)
+    except jira_utils.JiraError as exc:
+        _say("warn", "問不到 %s 現有的附件（%s）—— 這一次不跳過重複的",
+             (issue_key, exc))
+        return None
+    return set((one.get("filename") or "").lower() for one in items)
+
+
+def upload(issue_key, picked):
+    """照順序一張一張傳。回 (傳上去的, 跳過的, 傳不上去的)。
+
+    **順序就是呼叫的順序** —— Jira 不保證附件面板怎麼排（看票的人可以改成照
+    檔名或日期），所以真正要靠的是 emit 那一段文字把順序講出來。傳上去的那一份
+    清單照順序留著給它用。
+    """
+    done = []
+    skipped = []
+    failed = []
+
+    already = existing_names(issue_key) if SKIP_EXISTING else None
+
+    for title, path in picked:
+        name = os.path.basename(path)
+        if already is not None and name.lower() in already:
+            _say("info", "跳過   : %s（那張單上已經有同名的附件了）", (name,))
+            skipped.append((title, name))
+            continue
+
+        try:
+            jira_utils.add_issue_attachment(
+                JIRA_URL, JIRA_TOKEN, issue_key, path,
+                timeout=TIMEOUT_SECONDS, verify_ssl=VERIFY_SSL)
+        except jira_utils.JiraError as exc:
+            _say("error", "傳不上去 %s：%s", (name, exc))
+            failed.append((title, name))
+            continue
+
+        _say("info", "上傳   : %s（%s）", (name, title))
+        done.append((title, name))
+        if already is not None:
+            already.add(name.lower())
+
+    return done, skipped, failed
+
+
+def emit_text(issue_key, done, skipped, missing, failed):
+    """要貼到票上的那一段。
+
+    ⚠️ **這一段是佔位的，等正式內容。** 現在只把「傳了哪幾張、照什麼順序」講
+    清楚 —— 順序是這一支唯一知道、而且票上看不出來的東西（Jira 的附件面板不保證
+    照上傳順序排），所以不管正式內容長什麼樣，這一段都得留著。
+
+    有幾張傳不上去的時候**也走這一支**（只要至少有一張傳上去了）：只報成功的
+    那幾張等於在票上說謊 —— 看票的人會以為圖齊了。
+    """
+    lines = ["Variadic Table 的圖已經掛上來了（照 Confluence 頁面的順序）："]
+    for index, (title, name) in enumerate(done, 1):
+        lines.append("%d. %s —— %s" % (index, title, name))
+
+    if skipped:
+        lines.append("")
+        lines.append("這幾張原本就在這張單上，沒有重複上傳：")
+        for title, name in skipped:
+            lines.append("- %s —— %s" % (title, name))
+
+    if failed:
+        lines.append("")
+        lines.append("這幾張**沒有**傳上來（看 %s 那一次的紀錄）："
+                     % (_run_id or "run.log"))
+        for title, name in failed:
+            lines.append("- %s —— %s" % (title, name))
+
+    if missing:
+        lines.append("")
+        lines.append("這幾張在規則頁上有、但這份 log 裡沒有：%s"
+                     % "、".join(missing))
+
+    return "\n".join(lines) + "\n"
+
+
+def fail_text(code):
+    """失敗時要不要貼、貼什麼。
+
+    ⚠️ 同樣是佔位的。只講「這一次沒成」和原因那幾行 —— 原因就是 _errors。
+    """
+    lines = ["Variadic Table 的圖這一次沒有掛上來（退出碼 %d）。" % code]
+    if _run_id:
+        lines.append("這一次的紀錄：%s" % _run_id)
+    # 截短：票上是給人讀的，而 requests 的連線錯誤一行就三百多個字元，三行就
+    # 把整段話淹掉。全文在 run.log 裡，上面那一行指得過去。
+    for one in _errors[:MAX_EMIT_ERRORS]:
+        text = one if len(one) <= MAX_EMIT_ERROR_CHARS else \
+            one[:MAX_EMIT_ERROR_CHARS] + "…（全文在 run.log）"
+        lines.append("- %s" % text)
+    if len(_errors) > MAX_EMIT_ERRORS:
+        lines.append("- …另外還有 %d 行，看 run.log"
+                     % (len(_errors) - MAX_EMIT_ERRORS))
+    return "\n".join(lines) + "\n"
+
+
+def should_emit_on_fail(stage):
+    """失敗時要不要 emit。stage 是 "upload" 或別的。"""
+    value = HOST_EMIT_ON_FAIL
+    if value is True:
+        value = "always"
+    elif value is False:
+        value = "never"
+    value = str(value).strip().lower()
+
+    if value == "always":
+        return True
+    if value == "never":
+        return False
+    return stage == "upload"
+
+
+def _result(code, done=(), skipped=(), missing=(), failed=(), stage=""):
+    """flow() 的回傳。用 dict 不用 tuple —— 五、六個位置的 tuple 在呼叫端讀不
+    出誰是誰，而且加一個欄位就得改每一個 return。
+    """
+    return {"code": code, "done": list(done), "skipped": list(skipped),
+            "missing": list(missing), "failed": list(failed), "stage": stage}
+
+
+def flow(issue_key, log_path, folder, script_dir="", upload_enabled=True,
+         page="", storage=""):
+    """第 2～6 步。回 _result()。
+
+    page／storage 只有命令列模式會給（`--page`／`--file`），轉給收表那一步。
+    host 模式一律讀設定區的 PAGE_ID —— 那個系統上沒有人在旁邊挑頁面。
+    `--file` 是離線驗這條路徑用的：不連 Confluence 也能從頭跑到上傳前一步。
+    """
+    python = PYTHON or sys.executable
+
+    # 權杖還是範本值的話，前面幾步會照跑，到最後一步才回 401 —— 那時候圖都畫
+    # 好了，而訊息看起來像 Jira 壞掉。只在真的要上傳的時候檢查：--no-upload
+    # 根本不碰 Jira，不該被憑證擋住。
+    if upload_enabled:
+        blank = [name for name, example in _PLACEHOLDERS.items()
+                 if globals().get(name) == example]
+        if blank:
+            _say("error", "下面這幾個設定還是範本裡的值：%s",
+                 ("、".join(blank),))
+            _say("error", "填在 %s（設定檔優先）。", (_config_file(),))
+            return _result(2, stage="config")
+
+    copied = copy_log(log_path, folder)
+    if copied is None:
+        return _result(2, stage="copy")
+
+    artifact = os.path.join(folder, ARTIFACT_NAME)
+    manifest_path = os.path.join(folder, MANIFEST_NAME)
+
+    get_argv = [python, _tool(GET_SCRIPT), "-o", artifact]
+    if page:
+        get_argv += ["--page", page]
+    if storage:
+        get_argv += ["--file", storage]
+    if HOST_FILE_VERBOSE:
+        get_argv += ["-v"]
+
+    code = _run_step(3, "收表（%s → JSON）"
+                     % ("離線檔" if storage else "Confluence"), get_argv)
+    if code == 2:
+        _say("error", "收表那一步沒跑成 —— 沒有產物可以餵，後面不跑了。")
+        return _result(2, stage="get")
+
+    # 「回 1」在那一支的約定裡是「產出來了但不完整」，但**別只看退出碼** ——
+    # 它整個掛掉（例如 script_utils 不在 path 上，Python 丟 traceback）的時候
+    # 退出碼也是 1，而那時候一個檔都沒有。只看退出碼的話，這裡會報「那一頁有
+    # 解不開的地方」，而真正的原因（traceback）在子行程的輸出裡，訊息指錯方向
+    # 比沒有訊息更花時間。
+    if not os.path.isfile(artifact):
+        _say("error", "收表那一步回了 %d，而且 %s 根本沒產出來 —— 那一步不是"
+                      "「解不開幾列」，是整個沒跑起來。",
+             (code, os.path.basename(artifact)))
+        _say("error", "看上面那幾行它自己的輸出（run.log 裡 `|` 開頭的那些）。")
+        return _result(2, stage="get")
+
+    if code:
+        _say("warn", "收表那一步回了 %d：產物出來了，但那一頁有解不開的地方。"
+                     "下面跑的是解得開的那部分。", (code,))
+
+    argv = [python, _tool(RUN_SCRIPT),
+            "--json", artifact,
+            "--log", copied,
+            "--manifest", manifest_path]
+    if script_dir or SCRIPT_DIR:
+        argv += ["--script-dir", script_dir or SCRIPT_DIR]
+    if RUN_PNG_ONLY:
+        argv += ["--png-only"]
+    if HOST_FILE_VERBOSE:
+        argv += ["-v"]
+
+    run_code = _run_step(4, "跑圖（JSON + log → PNG）", argv)
+    if run_code == 2:
+        _say("error", "跑圖那一步沒跑成，沒有圖可以傳。")
+        return _result(2, stage="run")
+
+    manifest = read_manifest(manifest_path)
+    if manifest is None:
+        return _result(2, stage="manifest")
+
+    picked, missing = pick_files(manifest)
+    _say("info", "第 5 步 清單：%d 張表有圖、%d 張沒有",
+         (len(picked), len(missing)))
+    for title, path in picked:
+        _say("debug", "  %s -> %s", (title, path))
+    if missing:
+        _say("warn", "這幾張在規則頁上有、但這份 log 裡沒有：%s",
+             ("、".join(missing),))
+
+    if not picked:
+        _say("error", "一張圖都沒有 —— 沒東西可以傳。"
+                      "看上面跑圖那一步的訊息（沒裝 Pillow、或這份 log 裡"
+                      "沒有那幾張表）。")
+        return _result(1, missing=missing, stage="run")
+
+    if not upload_enabled:
+        _say("info", "第 6 步 上傳：跳過（--no-upload）")
+        for index, (title, path) in enumerate(picked, 1):
+            _say("info", "  %d. %s —— %s", (index, title,
+                                            os.path.basename(path)))
+        return _result(1 if run_code else 0, missing=missing)
+
+    _say("info", "第 6 步 上傳 %d 張到 %s", (len(picked), issue_key))
+    done, skipped, failed = upload(issue_key, picked)
+
+    if failed:
+        return _result(1, done=done, skipped=skipped, missing=missing,
+                       failed=failed, stage="upload")
+    # 跑圖那一步有幾次沒做成（某張表沒有圖之類）也要反映出來。
+    return _result(1 if run_code else 0, done=done, skipped=skipped,
+                   missing=missing)
+
+
+# ===========================================================================
+# 入口
+# ===========================================================================
+
+def _prepare(issue_key, out_dir=""):
+    """定下這一次的名字、開資料夾、開 run.log。回 (資料夾, 是不是臨時的)。
+
+    名字要在**第一行訊息之前**定下來 —— 不然開頭那幾行沒有 run id，而開頭正是
+    「單號是什麼、log 在哪」這些最該認得出來的訊息。
+    """
+    global _run_id
+
+    started = datetime.datetime.now()
+    issue_name = _safe_name(issue_key, RUN_NO_ISSUE)
+    fields = {"date": started.strftime("%Y%m%d"),
+              "time": started.strftime("%H%M%S"),
+              "issue": issue_name}
+    leaf = RUN_LEAF_FORMAT.format(**fields)
+    _run_id = RUN_ID_FORMAT.format(**fields)
+
+    folder, temporary, used = _out_dir(fields["date"], leaf, out_dir)
+    if folder is None:
+        return None, False, started
+    if used != leaf:
+        # 撞名讓了路，run id 跟著走 —— 訊息上那個字串必須就是資料夾的名字。
+        _run_id += used[len(leaf):]
+
+    _open_run_log(folder)
+    return folder, temporary, started
+
+
+def _finish(folder, record):
+    _write_runs_index(folder, record)
+    _close_run_log()
+
+
+def run_once(issue_key, log_path, out_dir="", script_dir="",
+             upload_enabled=True, page="", storage=""):
+    """一次完整的流程。回退出碼。命令列與 host 模式共用這一支。"""
+    del _errors[:]
+    _log_pending[:] = []
+
+    folder, temporary, started = _prepare(issue_key, out_dir)
+    if folder is None:
+        return 2
+
+    _say("info", "單號     : %s", (issue_key,))
+    _say("info", "log      : %s", (log_path,))
+    _say("info", "產物     : %s%s", (folder, "（臨時資料夾）" if temporary
+                                     else ""))
+    if temporary:
+        _say("warn", "HOST_LOG_DIR 沒填，這一次的東西放在臨時資料夾裡 —— "
+                     "系統清掉之後就查不到了，建議填一個固定路徑。")
+
+    if not log_path or not os.path.isfile(log_path):
+        _say("error", "log 不是一個檔案：%r", (log_path,))
+        result = _result(2, stage="log")
+    else:
+        result = flow(issue_key, log_path, folder, script_dir, upload_enabled,
+                      page, storage)
+
+    code = result["code"]
+    done, skipped = result["done"], result["skipped"]
+    missing, failed, stage = result["missing"], result["failed"], \
+        result["stage"]
+
+    record = {"run": _run_id,
+              "start": started.isoformat(timespec="seconds"),
+              "secs": round((datetime.datetime.now() - started)
+                            .total_seconds(), 1),
+              "issue": issue_key or "",
+              "log": log_path or "",
+              "code": code,
+              "dir": folder,
+              "uploaded": [name for _title, name in done],
+              "skipped": [name for _title, name in skipped],
+              "failed": [name for _title, name in failed],
+              "missing": missing,
+              "stage": stage}
+
+    if _fa is not None:
+        # 有東西傳上去了就報那一份清單（連同沒傳上去的那幾張）—— 只報成功的
+        # 那幾張等於在票上說謊。一張都沒傳上去才走「這一次沒成」那一段。
+        if code == 0 or done:
+            _fa.emit(emit_text(issue_key, done, skipped, missing, failed))
+        elif should_emit_on_fail(stage):
+            _fa.emit(fail_text(code))
+
+    _say("info", "這一次回 %d（上傳 %d、跳過 %d、傳不上去 %d、沒有圖 %d）",
+         (code, len(done), len(skipped), len(failed), len(missing)))
+    _finish(folder, record)
+    return code
+
+
+def host_main():
+    """那個系統上的入口：一個參數都不給。
+
+    設定值的檢查不在這裡，在 flow() 裡面 —— 那時候 run id 和資料夾都已經定下來
+    了，所以「這一次因為沒填權杖而失敗」這件事一樣會進 run.log 和 runs.jsonl。
+    擋在這裡的話那一次在索引上不存在，而「這一次失敗了」正是之後要查的事。
+    """
+    payload = _fa.payload()
+    return run_once(_fa.issue_key(payload), _fa.log_file())
+
+
+def main():
+    import argparse
+
+    parser = argparse.ArgumentParser(
+        description="把 Variadic Table 的圖掛到那張 Jira 單上（host 模式用的"
+                    "那一支；命令列是為了在本機驗同一條路徑）",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""那個系統上一個參數都不給（單號和 log 向 fa_helper 要）。
+本機要驗就自己給：
+
+  %(prog)s --issue FA-1234 --log run.log --out-dir /tmp/try --no-upload
+  %(prog)s --issue FA-1234 --log run.log --script-dir ../info-tab/scripts/log_info/log_script
+""")
+    parser.add_argument("--issue", help="單號（host 模式向 fa_helper 要）")
+    parser.add_argument("--log", help="要處理的 log（host 模式向 fa_helper 要）")
+    parser.add_argument("--out-dir", help="這一次的東西放哪（預設看設定區的 "
+                                          "HOST_LOG_DIR）")
+    parser.add_argument("--script-dir", help="消費端那兩支在哪")
+    parser.add_argument("--page", help="轉給收表那一步：改讀別的頁面 id")
+    parser.add_argument("--file", help="轉給收表那一步：離線解析存下來的 "
+                                      "storage 檔，不連 Confluence")
+    parser.add_argument("--no-upload", action="store_true",
+                        help="跑完就停，不真的傳到 Jira（只把會傳什麼、照什麼"
+                             "順序印出來）")
+    parser.add_argument("-v", "--verbose", action="store_true",
+                        help="連 DEBUG 也印")
+    args = parser.parse_args()
+
+    if args.verbose:
+        logger.set_verbose(True)
+
+    if not args.log or not args.issue:
+        parser.error("命令列模式要給 --issue 和 --log"
+                     "（host 模式才會自己向 fa_helper 要）")
+
+    return run_once(args.issue, os.path.abspath(args.log),
+                    out_dir=args.out_dir or "",
+                    script_dir=args.script_dir or "",
+                    upload_enabled=not args.no_upload,
+                    page=args.page or "",
+                    storage=os.path.abspath(args.file) if args.file else "")
+
+
+if __name__ == "__main__":
+    sys.exit(host_main() if start() else main())
