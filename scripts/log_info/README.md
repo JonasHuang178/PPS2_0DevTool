@@ -107,4 +107,5 @@
 | `v3.42.0` | 2026-12-20 | `parsing_VariadicTable.py` 也有命令列入口了（`--log` / `--tables` / `--png-only` / `--title` / `--source-path` / `-v`）。新的 `--tables` 吃一份 JSON（`[{"title": "..."}]`）指定要擷取哪幾張表，兩支腳本都有；Highlight 的 `--rules` 維持管底色 |
 | `v3.42.1` | 2026-12-21 | Highlight 的底色在 `--rules` 解析時就驗過，寫錯（少打 `#` 之類）會指出是第幾條並說明合法寫法；寫死在 `HIGHLIGHT_RULES` 裡的錯字也在畫圖時擋下來，不再是 Pillow 的 traceback |
 | `v3.43.0` | 2026-12-21 | 兩支 Variadic Table 腳本對齊：修掉子資料夾裡的複本從命令列跑會 `ModuleNotFoundError`（`sys.path` 原本寫死往上數三層），`script_relpath` 改成往上找 `log_script/` 以對齊工具算的路徑，Highlight 的 `DESCRIPTION` 補回格式示意／Format 1 限制／Pillow，參數順序與 `--png-only` 的處理位置也對齊 |
-| `v3.44.0` | 2026-12-22 | 兩支 Variadic Table 腳本的 `--tables`／`--title` 支援萬用字元（`*`、`?`、`[abc]`，走 `fnmatch`）與一格多樣式的 `a\|b`；一張表都沒對上的樣式會連同「這份 log 裡有哪些表」一起報出來。順便修掉 `--tables` 的標題被串成逗號字串再切回去，名稱裡有逗號就分不回來的問題 |
+| `v3.44.0` | 2026-12-22 | 兩支 Variadic Table 腳本的 `--tables`／`--title` 支援萬用字元（`*`、`?`、`[abc]`，走 `fnmatch`）；一張表都沒對上的樣式會連同「這份 log 裡有哪些表」一起報出來。順便修掉 `--tables` 的標題被串成逗號字串再切回去，名稱裡有逗號就分不回來的問題 |
+| `v3.44.1` | 2026-12-22 | 拿掉 `a\|b` 這種一格多樣式的寫法：和分開寫成兩筆是同一件事，卻多一個「表名裡剛好有 `\|` 怎麼辦」的問題。`*`、`?`、`[abc]` 不受影響 |

@@ -107,10 +107,15 @@ python parsing_VariadicTable_Highlight.py --log run.log --tables my_tables.json
 | `*` | 任意長度的任意字 | `*_result` 對上 `PCIe_result`、`SATA_result` |
 | `?` | 剛好一個字 | `?ATA_result` 對上 `SATA_result` |
 | `[abc]` | 其中一個字 | `Retry[12]` 對上 `Retry1`、`Retry2` |
-| `\|` | 一格裡放好幾個樣式，中一個就算 | `*_result\|*Summary` |
 
-`a\|b` 和分開寫成兩筆是同一件事，只是比較短 —— 一行對上一整組長得像的表
-時，分成兩筆反而看不出它們是一組的。
+**一格一個樣式**，要好幾個就寫成好幾筆：
+
+```json
+[
+  {"title": "*_result"},
+  {"title": "*Summary"}
+]
+```
 
 比對不分大小寫（`*RESULT` 對得上 `PCIe_result`）。
 

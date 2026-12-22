@@ -79,7 +79,7 @@ DESCRIPTION = """把 log 裡的 Variadic Table 抓出來，每一張存成一張
 
     [{"title": "Retry Summary"}, {"title": "*_result"}]
 
-title 可以用萬用字元：* 任意字、? 一個字、a|b 兩個都算。
+title 可以用萬用字元：* 任意長度、? 一個字、[abc] 其中一個。
 
 輸出：<log 的資料夾>/output/<腳本>/<pattern 名稱>/ 底下的
 VariadicTable_<標題>.png 與同名的 .txt
@@ -123,12 +123,6 @@ SEPARATOR_RE = re.compile(r"^-{3,}$")
 
 # 資料列：以 `|` 開頭。結尾的 `|` 可有可無 —— 有些工具最後一欄後面不補。
 ROW_PREFIX = "|"
-
-# 要哪幾張表的時候，一格裡用這個字分成好幾個樣式："a|b" = a 或 b。
-#
-# 和分開寫成兩筆是一樣的意思，這只是比較短的寫法 —— 一行規則對上一整組
-# 長得像的表（"*_result|*_summary"）時，分成兩筆反而看不出它們是一組的。
-TITLE_ALTERNATIVE = "|"
 
 # 表格中間容許夾幾行不相干的訊息（多執行緒的 log 會插隊）。
 #
@@ -610,18 +604,15 @@ def _wanted_titles(raw):
 
     list **不再串成一行再切回去** —— 表名裡本來就可能有逗號，串起來就分不
     回來了。逗號只在使用者自己用逗號寫的那種輸入裡當分隔符號。
+
+    一格一個樣式。要好幾個就寫成好幾筆 —— `|` 之類的第二套分隔符號只是把
+    同一件事換個寫法，卻多一個「表名裡剛好有這個字怎麼辦」的問題。
     """
     parts = list(raw) if isinstance(raw, (list, tuple)) \
         else (raw or "").split(",")
 
-    wanted = []
-    for part in parts:
-        for one in part.split(TITLE_ALTERNATIVE):
-            one = one.strip().lower()
-            if one:
-                wanted.append(one)
-
-    return tuple(wanted)
+    return tuple(one for one in
+                 (part.strip().lower() for part in parts) if one)
 
 
 def _title_matches(title, wanted):
