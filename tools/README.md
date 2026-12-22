@@ -2491,10 +2491,49 @@ log 裡是 `Device Info` 就比不中，而且不會報錯，只是那張表沒�
 裡只有一個 `\|`）抓不到 —— 唯一的徵兆是最後一欄變成一個不像顏色的字串，所以
 `KNOWN_COLORS` 那個清單的警告其實是這個風險的安全網，不只是防打錯字。
 
-**`Variadic Table Name` 裡有、但規則一條都沒提到的表**：不會進 `runs`，只留一行
-WARN。因為消費端拒收空的規則陣列（`陣列是空的，一條規則也沒有`），那張表在上色
-腳本裡無處可去 —— 它要嘛是故意列著要走不上色那一支，要嘛是漏寫了，所以提醒但
-不當錯誤。
+### 同一列裡可以混「要上色」和「不要上色」
+
+`Highlight_Table` 的一列寫了四張表，`Rule` 只給其中兩張 —— 這是**支援的寫法**，
+不是漏寫：
+
+```
+| # | Pattern       | Variadic Table Name           | Rule                        |
+| 1 | PPS2_E27T_RDT | tableA | tableB                | tableA|Result|unsupport|red |
+|   |               | tableC | tableD                | tableC|Result|fail|orange   |
+```
+
+`tableB` 和 `tableD` 沒有規則，於是**照 `Normal_Table` 的方式處理：出圖，不上色**。
+產物裡它們不在 `runs` 裡，而是在同一列的 `plain_table_name`：
+
+```jsonc
+{ "no": "1", "pattern": "PPS2_E27T_RDT",
+  "variadic_table_name": ["tableA", "tableB", "tableC", "tableD"],
+  "runs": [ { "title_filter": "tableA", "rules": [ ... ] },
+            { "title_filter": "tableC", "rules": [ ... ] } ],
+  "plain_table_name": ["tableB", "tableD"] }
+```
+
+`run_variadic_tables.py` 會把 `plain_table_name` 和 `Normal_Table` 的表名**併成
+一份清單、跑同一次**不上色的腳本。
+
+為什麼不逼人把那兩張搬去 `Normal_Table`：一個 pattern 底下最常見的情形就是「四
+張表都要圖，其中兩張要標顏色」，為了那兩張把另外兩張拆到另一個區段，等於把一件
+事寫成兩列，而且兩列的 `Pattern` 還得各維護一份。
+
+**兩件要知道的事**：
+
+* 那幾張圖落在 `output/parsing_VariadicTable/` 而**不是** `_Highlight/` ——
+  輸出資料夾是消費端照**腳本檔名**決定的。想讓它們進 `_Highlight/` 是做不到的：
+  上色那一支明著拒收空的規則陣列（`陣列是空的，一條規則也沒有`），所以「要處理
+  但不要上色」這件事對它講不出來。
+* `--only` 選的是**哪一支腳本**，不是哪一個區段。所以 `--only normal` 會連
+  `Highlight_Table` 裡這幾張一起跑，`--only highlight` 不會碰它們（會留一行
+  WARN 說它們這一輪沒有事做）。
+
+代價講在前面：**「本來想上色但規則漏寫了」和「本來就不要上色」現在長得一樣**，
+兩個都是安靜地出一張沒有顏色的圖。規則的表名**打錯**仍然會報錯（那條規則指到
+一個不存在的名字），漏掉的那一種只會在 `get_variadic_tables.py` 的輸出裡留一行
+INFO 說哪幾張走了不上色那條路。
 
 ### 這三件事直接報錯、不「盡量解析」
 
@@ -2527,7 +2566,8 @@ WARN。因為消費端拒收空的規則陣列（`陣列是空的，一條規則
           "rules": [
             { "title": "device info check", "keyword": "fail", "color": "red" }
           ] }
-      ] }
+      ],
+      "plain_table_name": [] }
   ],
   "problems": []
 }
@@ -2552,6 +2592,10 @@ WARN。因為消費端拒收空的規則陣列（`陣列是空的，一條規則
 也會正規化成 `table1`。
 
 `no` 是**字串**不是數字 —— 有人寫 `01` 的話要留得住。
+
+`plain_table_name` 是這一列裡**沒有規則**的表名，它們走不上色那一支（見上面
+「同一列裡可以混『要上色』和『不要上色』」）。每一張表名不是在 `runs` 裡就是在
+這裡，不會兩邊都有，也不會兩邊都沒有。
 
 ### 怎麼餵給上色腳本
 

@@ -21,6 +21,10 @@ log_script/`，在 add-log-info-tab 那個 branch 上）。那支腳本有兩個
     Variadic Table Name  →  --title   要處理哪幾張表
     Rule                 →  --rules   哪一列要上色
 
+`Highlight_Table` 裡**沒有規則**的表名走的是另一支（`parsing_VariadicTable.py`，
+不上色），收在 `plain_table_name` 而不是 `runs` ——「四張表都要圖，其中兩張要標
+顏色」不必拆成兩列。
+
 和 add_analysis_note.py 共用 `script_utils/confluence_table_utils`：那邊負責把
 storage 拆成「表格 × 列 × 格 × 段」，這裡只放這一頁自己的規矩。
 
@@ -46,6 +50,9 @@ storage 拆成「表格 × 列 × 格 × 段」，這裡只放這一頁自己的
   設定區 RULE_SEPARATOR 上面那一段。
   規則和表名**沒有數量關係**：規則是靠第一欄的名字指過去的，一張表要幾條規則
   就寫幾條。指到不存在的名字會報錯。
+  **一條規則都沒有的表名不是錯**：那幾張照 `Normal_Table` 的方式處理（出圖、
+  不上色），收在同一列的 `plain_table_name` 裡。四張表只有兩張要上色是常態，
+  不必為了另外兩張拆成兩列 —— 見 read_runs。
   規則**按表分組**成 runs，一個 run 就是消費端跑一次 —— 為什麼不是一次跑完：
   消費端的 `--rules` 是全域的，每條規則自己去各表的表頭找欄位，所以「兩張表都
   有 Result 欄、但要塗不同顏色」一次跑不出來。分組跑就表達得出來。
@@ -451,21 +458,28 @@ def parse_rule(text, where, names, problems):
 
 
 def read_runs(cell, where, names, problems):
-    """規則那一格 → [{title_filter, rules}, ...]，一個元素＝消費端跑一次。
+    """規則那一格 → ([{title_filter, rules}, ...], [沒有規則的表名, ...])。
 
-    **一行一條規則**，空行跳過。一張表可以有好幾條（你的 Result 欄要分別對
-    unsupport 和 cmderror 上不同顏色，那就是同一張表兩條）。
+    runs 的一個元素＝消費端跑一次。**一行一條規則**，空行跳過。一張表可以有
+    好幾條（你的 Result 欄要分別對 unsupport 和 cmderror 上不同顏色，那就是
+    同一張表兩條）。
 
     `rules` 裡的順序照頁面上寫的順序 —— 消費端是「由上往下，第一條符合的就
     算數」，所以順序就是優先順序，不能重排。
 
-    表名在「Variadic Table Name」裡、但一條規則都沒有的，**不會出現在 runs
-    裡**，而且記一條 problems。消費端拒收空的規則陣列（「陣列是空的，一條規則
-    也沒有」），所以那張表在上色腳本裡無處可去 —— 一整列都是這種的話，那一列
-    的 `runs` 就是 `[]`，跑起來「什麼事也沒發生」。以前這裡只留 logger.warn，
-    產物裡找不到任何痕跡，等到跑驅動腳本才發現就已經沒線索了。
+    表名在「Variadic Table Name」裡、但一條規則都沒有的，**不進 runs**，而是
+    進第二個回傳值：那幾張表照 `Normal_Table` 的方式處理 —— 出圖，不上色。
 
-    本來就不要上色的表該寫在 `Normal_Table` 裡，不是寫在這一欄却不給規則。
+    為什麼不是寫一條 problems 叫人搬去 Normal_Table：一個 pattern 底下最常見
+    的情形就是「四張表都要圖，其中兩張要標顏色」，為了那兩張把另外兩張拆到
+    另一個區段去，等於把一件事寫成兩列，而且兩列的 Pattern 還得各維護一份。
+    這一欄本來就是「這一列有哪幾張表」，有沒有規則是另一件事。
+
+    為什麼不乾脆讓上色那一支收空的規則陣列：它明著拒收（「陣列是空的，一條
+    規則也沒有」），所以「要處理但不要上色」這件事對那一支講不出來 —— 只能
+    交給不上色那一支。代價是那幾張圖會落在
+    `output/parsing_VariadicTable/` 而不是 `_Highlight/`，因為輸出資料夾是
+    消費端照**腳本檔名**決定的。
     """
     by_table = {}
     seen = {}
@@ -491,17 +505,23 @@ def read_runs(cell, where, names, problems):
     # 照「Variadic Table Name」的順序排，不是照規則出現的順序 —— 那一欄的順序
     # 是填表的人看得到的，規則的順序不是。
     out = []
+    plain = []
     for name in names:
         rules = by_table.get(name)
-        if not rules:
-            problems.append(
-                "%s的「%s」裡有 %r，但規則裡一條都沒提到它 —— 不放進 runs"
-                "（上色腳本不收空的規則陣列）。這一張表在上色那一支無處可去；"
-                "本來就不要上色的話，它該在 %s 裡"
-                % (where, FIELD_NAMES, name, NORMAL_TITLE))
-            continue
-        out.append({"title_filter": name, "rules": rules})
-    return out
+        if rules:
+            out.append({"title_filter": name, "rules": rules})
+        else:
+            plain.append(name)
+
+    # 留一行，但**不是** WARN：沒有規則是一種合法的寫法，不是毛病。只是它和
+    # 「本來想上色卻把規則的表名打錯了」看起來一樣（那種會另外記一條
+    # problems），所以哪幾張走了不上色那條路要講出來。
+    if plain:
+        logger.info("%s的「%s」裡有 %d 張沒有規則，照 %s 的方式處理"
+                    "（出圖、不上色）：%s"
+                    % (where, FIELD_NAMES, len(plain), NORMAL_TITLE,
+                       "、".join(plain)))
+    return out, plain
 
 
 def one_line(cell, where, what, problems):
@@ -558,7 +578,12 @@ def read_table(table, where, with_rule, problems):
         if with_rule:
             # 規則和表名**沒有**數量關係 —— 規則是靠第一欄的表名指過去的，
             # 不是靠位置對應。見 parse_rule。
-            one["runs"] = read_runs(row["rule"], at, names, problems)
+            #
+            # 沒有規則的表名另外收成 plain_table_name：它們要走不上色那一支，
+            # 和 runs 是兩條路。留在同一列而不是逼人搬去 Normal_Table ——
+            # 見 read_runs。
+            one["runs"], one["plain_table_name"] = read_runs(
+                row["rule"], at, names, problems)
 
         out.append(one)
     return out
