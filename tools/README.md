@@ -3486,3 +3486,45 @@ python attach_variadic_tables.py                         # 一個參數都不給
 | 0 | 都傳上去了 |
 | 1 | 跑完了，但有事情沒做成（幾張傳不上去、或某張表在這份 log 裡沒有圖）|
 | 2 | 根本沒跑成（設定還是範本值、log 不是檔案、收表或跑圖整個沒跑起來、清單讀不開）|
+
+### 從 n8n／CI 一次跑好幾筆
+
+**非 0 會讓整串停下來** —— n8n 的 Execute Command、CI 的 step、`set -e` 的 shell
+一律把非 0 當失敗。而這幾支的非 0 有一半是「跑完了但不完整」（某張表在這份 log
+裡沒有圖、某一張傳不上去），不是「爆了」，後面那幾筆和它一點關係也沒有。
+
+```bash
+python attach_variadic_tables.py --issue FA-1234 --log run.log --exit-zero
+```
+
+`--exit-zero`（或設定檔的 `EXIT_ZERO_ALWAYS = true`）：**退出碼一律 0**，而且
+**stdout 會印出一行 JSON** —— 判斷改讀它：
+
+```json
+{"run": "20261223-153919-FA-1234", "code": 0, "stage": "", "issue": "FA-1234",
+ "log": "/…/run.log", "dir": "/…/20261223/153919-FA-1234",
+ "uploaded": ["VariadicTable_Device_Check.png", "…"], "skipped": [],
+ "failed": [], "missing": [], "attached": ["…"], "secs": 1.2,
+ "emit": "- [^VariadicTable_Device_Check.png]\n!…!"}
+```
+
+| 要判斷什麼 | 讀哪一個 |
+|---|---|
+| 這一筆成不成 | `code`（0／1／2，意思同上表）|
+| 卡在哪一步 | `stage`：`config`／`log`／`copy`／`get`／`run`／`manifest`／`upload` |
+| 票上有哪幾張、什麼順序 | `attached` |
+| 哪幾張沒傳上去 | `failed` |
+| 哪幾張在規則頁上有、但這份 log 裡沒有 | `missing` |
+| 要貼到票上的那一段 | `emit` |
+| 這一次的檔案在哪 | `dir`（裡面有 `run.log`）|
+
+**`emit` 兩種模式都會組**。命令列模式沒有 `fa_helper`，所以 `fa.emit()` 不會發生
+—— 但從 n8n 叫起來的人一樣需要那段文字（他要自己貼上去），所以它在 JSON 裡。
+
+**stdout 只有那一行 JSON**，所有訊息都走 stderr（`script-envelope`：stdout 是結果
+通道），所以可以直接 `json.loads` 整個 stdout，不必濾訊息。
+
+只要 JSON、不要動退出碼的話用 `--result-json <檔案或 ->`。
+
+⚠️ 打開 `--exit-zero` 就**一定要讀 JSON** —— 連「設定錯」「圖一張都沒有」「全部
+傳不上去」都會回 0，不讀的話失敗會變成完全沒有人知道。

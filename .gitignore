@@ -57,6 +57,10 @@ tools/01_log.json
 # 內容是公司內部那一頁的表格對應，不追蹤。
 tools/variadic_tables.json
 
+# --- attach_variadic_tables.py 出事時留下的那一行（產生物）---
+# HOST_LOG_DIR 沒填的時候，boot.log 會寫在那個 .py 旁邊（只有出事才寫）。
+tools/boot.log
+
 # --- 消費端畫出來的圖（產生物）---
 # 那兩支 Variadic Table 腳本把圖寫在「log 旁邊的 output/」，所以照 README
 # 「不用 Confluence 也能試」那幾行跑 samples/ 裡那份 log，就會在這裡長出一棵

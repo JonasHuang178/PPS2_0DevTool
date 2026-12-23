@@ -186,6 +186,37 @@ RUN_PNG_ONLY = False
 # 填 add_analysis_note.py（或 fa_helper.py）所在的那個資料夾就行。
 HOST_MODULE_PATH = ""
 
+# --- 被別人叫起來的時候（n8n、CI、排程…）---------------------------------
+
+# 退出碼一律回 0。
+#
+# 為什麼要有這一個：這幾支的非 0 有一半是**「跑完了但不完整」**（某張表在這份
+# log 裡沒有圖、某一張傳不上去），不是「爆了」。而 n8n 的 Execute Command、CI 的
+# step、`set -e` 的 shell **一律把非 0 當失敗** —— 於是一筆不完整就把整串都停
+# 下來，可是後面那幾筆和它一點關係也沒有。
+#
+# 打開之後真正的狀態**不會消失**，它在：
+#   * stdout 那一行 JSON（RESULT_JSON —— 打開這一個的時候預設就會印）
+#   * runs.jsonl 的 "code" 與 "stage"
+#   * run.log／boot.log
+# 叫的人要判斷就**讀那一行 JSON，不要讀退出碼**。
+#
+# ⚠️ 連「設定錯」「圖一張都沒有」「全部傳不上去」也會變成 0。所以打開它就一定要
+# 讀 JSON，不然失敗會變成完全沒有人知道。
+EXIT_ZERO_ALWAYS = False
+
+# 把這一次的結果寫成一行 JSON。
+#   ""        不寫
+#   "-"       寫到 stdout（叫的人直接接走）
+#   <路徑>    寫到那個檔（每一次覆蓋）
+#
+# 內容和 runs.jsonl 的那一行一樣：run、code、stage、issue、log、dir、uploaded、
+# skipped、failed、missing、attached、secs。
+#
+# EXIT_ZERO_ALWAYS 打開而這一個留空的時候**自動當成 "-"** —— 不然狀態就真的沒有
+# 任何地方看得到了。
+RESULT_JSON = ""
+
 # 子行程失敗的時候，把它自己輸出的最後幾行往上送（fa.log 與 boot.log）。
 #
 # 為什麼要有這一個：那兩支**自己把原因印得很清楚**（哪一列對不上、哪個標題在這份
@@ -364,6 +395,8 @@ _CONFIG_KEYS = {
     "HOST_MODULE_PATH": None,
     "BOOT_LOG_NAME": None,
     "CHILD_TAIL_ON_FAIL": _as_int,
+    "EXIT_ZERO_ALWAYS": _as_bool,
+    "RESULT_JSON": None,
     "HOST_VERBOSE": _as_bool,
     "HOST_FILE_VERBOSE": _as_bool,
     "HOST_EMIT_ON_FAIL": None,
@@ -1347,6 +1380,32 @@ def _prepare(issue_key, out_dir=""):
     return folder, temporary, started
 
 
+def _write_result(record):
+    """這一次的結果寫成一行 JSON。見設定區的 RESULT_JSON。
+
+    EXIT_ZERO_ALWAYS 打開而 RESULT_JSON 留空的時候自動寫到 stdout —— 退出碼被
+    收斂掉之後，那一行就是唯一還看得出成敗的東西，不能同時兩個都沒有。
+
+    **stdout 只有這一行。** 所有訊息都走 stderr／fa.log／run.log（見
+    script-envelope：stdout 是結果通道），所以叫的人可以直接 `json.loads` 整個
+    stdout，不必去濾訊息。
+    """
+    target = RESULT_JSON or ("-" if EXIT_ZERO_ALWAYS else "")
+    if not target:
+        return
+
+    line = json.dumps(record, ensure_ascii=False)
+    if target == "-":
+        sys.stdout.write(line + "\n")
+        sys.stdout.flush()
+        return
+
+    try:
+        io.open(target, "w", encoding="utf-8").write(line + "\n")
+    except (OSError, UnicodeEncodeError) as exc:
+        _say("error", "寫不出 %s：%s", (target, exc))
+
+
 def _finish(folder, record):
     _write_runs_index(folder, record)
     _close_run_log()
@@ -1399,13 +1458,24 @@ def run_once(issue_key, log_path, out_dir="", script_dir="",
               "attached": [name for _title, name in attached],
               "stage": stage}
 
-    if _fa is not None:
+    # 要 emit 的那一段**兩種模式都組**，而且放進結果 JSON 裡。
+    #
+    # 命令列模式沒有 fa，所以 emit 不會發生 —— 但從 n8n／CI 叫起來的人一樣需要
+    # 那段文字（他要自己貼到票上，或貼到別的地方去）。不放進 JSON 的話，那段
+    # 文字就只存在於「有 fa_helper 的那台機器」上。
+    payload = ""
+    if code == 0 or done:
+        payload = _emit_payload(issue_key, done, skipped, missing, failed,
+                                attached)
+    elif should_emit_on_fail(stage):
+        payload = EMIT_HELLO if EMIT_MODE == "hello" else fail_text(code)
+    record["emit"] = payload
+
+    if _fa is not None and payload:
         # 有東西在票上就報那一份清單。一張都沒傳上去才走「這一次沒成」那一段。
-        if code == 0 or done:
-            _fa.emit(_emit_payload(issue_key, done, skipped, missing, failed,
-                                   attached))
-        elif should_emit_on_fail(stage):
-            _fa.emit(EMIT_HELLO if EMIT_MODE == "hello" else fail_text(code))
+        _fa.emit(payload)
+
+    _write_result(record)
 
     _say("info", "這一次回 %d（上傳 %d、跳過 %d、傳不上去 %d、沒有圖 %d）",
          (code, len(done), len(skipped), len(failed), len(missing)))
@@ -1420,6 +1490,14 @@ def run_once(issue_key, log_path, out_dir="", script_dir="",
             _boot_log("  %s" % one)
 
     _finish(folder, record)
+
+    # 收斂退出碼：叫的人（n8n 的 Execute Command、CI 的 step、set -e 的 shell）
+    # 一律把非 0 當失敗，而這幾支的非 0 有一半是「跑完了但不完整」。真正的狀態
+    # 在那一行 JSON 和 runs.jsonl 裡，見設定區 EXIT_ZERO_ALWAYS。
+    if code and EXIT_ZERO_ALWAYS:
+        _say("info", "EXIT_ZERO_ALWAYS：實際是 %d，但退出碼回 0 —— 要判斷請讀"
+                     "那一行 JSON 的 \"code\"／\"stage\"", (code,))
+        return 0
     return code
 
 
@@ -1633,6 +1711,11 @@ def main():
     parser.add_argument("--page", help="轉給收表那一步：改讀別的頁面 id")
     parser.add_argument("--file", help="轉給收表那一步：離線解析存下來的 "
                                       "storage 檔，不連 Confluence")
+    parser.add_argument("--exit-zero", action="store_true",
+                        help="退出碼一律回 0（n8n／CI 用）。真正的狀態在那一行"
+                             " JSON 的 code／stage 裡 —— 這時預設就會印到 stdout")
+    parser.add_argument("--result-json", metavar="檔案或 -",
+                        help="把這一次的結果寫成一行 JSON。- ＝寫到 stdout")
     parser.add_argument("--selftest", action="store_true",
                         help="把「跑不起來」的每一個可能成因查一遍並印出來，"
                              "什麼都不跑、什麼都不碰。回 0＝都過")
@@ -1653,6 +1736,13 @@ def main():
 
     if args.verbose:
         logger.set_verbose(True)
+
+    # 命令列蓋過設定檔／設定區。
+    global EXIT_ZERO_ALWAYS, RESULT_JSON
+    if args.exit_zero:
+        EXIT_ZERO_ALWAYS = True
+    if args.result_json:
+        RESULT_JSON = args.result_json
 
     if not args.log or not args.issue:
         parser.error("命令列模式要給 --issue 和 --log"
