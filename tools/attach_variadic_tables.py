@@ -188,6 +188,23 @@ HOST_MODULE_PATH = ""
 
 # --- 被別人叫起來的時候（n8n、CI、排程…）---------------------------------
 
+# 「找不到」不算失敗 —— 退出碼回 0。
+#
+# 指的是這兩種（兩種都卡在 `run`，見 fail_reason()）：
+#
+#   規則頁上一列都沒對上這份 log 的 Pattern
+#   跑完了，但規則頁上那幾張表不在這份 log 裡
+#
+# 外加「有傳上去，只是其中幾張 log 裡沒有」。這幾種都是**這份 log 和那一頁對不
+# 起來**，不是工具壞了 —— 而對不起來是常態（一頁上本來就會有別隻 log 的列）。
+#
+# **不包含**這些，它們照樣非 0：設定沒填、log 路徑不對、Confluence 拿不到那一頁、
+# 清單讀不開、傳不上去，以及消費端那兩支**不在或太舊**（那是真的壞了，只是症狀
+# 剛好也是「什麼都沒產出」—— 靠它自己訊息裡的字樣認，見 _BROKEN_MARKERS）。
+#
+# 訊息照樣講得清清楚楚（fa.log／run.log／boot.log 都有），只是退出碼不喊。
+NOT_FOUND_IS_OK = True
+
 # 退出碼一律回 0。
 #
 # 為什麼要有這一個：這幾支的非 0 有一半是**「跑完了但不完整」**（某張表在這份
@@ -400,6 +417,7 @@ _CONFIG_KEYS = {
     "HOST_MODULE_PATH": None,
     "BOOT_LOG_NAME": None,
     "CHILD_TAIL_ON_FAIL": _as_int,
+    "NOT_FOUND_IS_OK": _as_bool,
     "EXIT_ZERO_ALWAYS": _as_bool,
     "RESULT_JSON": None,
     "HOST_VERBOSE": _as_bool,
@@ -1303,6 +1321,51 @@ def fail_text(code, stage="", missing=()):
 _ACTIONABLE_STAGES = ("upload", "run", "get")
 
 
+# 跑圖那一步「什麼都沒產出」的兩種成因，症狀一樣但性質完全不同：
+#
+#   這份 log 裡沒有那些表 ／ 一列都沒對上 Pattern   → 資料對不起來（算「找不到」）
+#   消費端那兩支不在、太舊、或產物壞了               → **真的壞了**
+#
+# 靠它自己訊息裡的字樣認。字樣改了這裡會失效 —— 失效的方向是「把壞了當成找不
+# 到」，所以這幾個字串要挑它**最穩定**的那幾句（都是給使用者看的結論句，不是
+# 中間過程）。
+_BROKEN_MARKERS = (
+    "checkout 太舊",
+    "找不到腳本資料夾",
+    "沒有命令列入口",
+    "不像 get_variadic_tables.py 的產物",
+    "不是合法的 JSON",
+    "叫不動",
+)
+
+
+def _not_found_only(result):
+    """這一次的非 0 是不是**只因為「找不到」**。
+
+    是的話退出碼回 0（見設定區的 NOT_FOUND_IS_OK）—— 那是這份 log 和那一頁對不
+    起來，不是工具壞了，而對不起來是常態。
+
+    四個條件都要成立：
+
+      有非 0            零本來就不用處理
+      沒有傳不上去的     那是真的失敗（Jira 拒絕、連不上）
+      卡在 run 或沒卡住  其餘幾步（config／log／copy／get／manifest／upload）
+                        都是真的失敗
+      訊息裡沒有壞掉的字樣  消費端不在／太舊／產物壞了，症狀也是「什麼都沒產出」
+    """
+    if not NOT_FOUND_IS_OK or not result["code"]:
+        return False
+    if result["failed"]:
+        return False
+    if result["stage"] not in ("", "run"):
+        return False
+    for one in _errors:
+        for marker in _BROKEN_MARKERS:
+            if marker in one:
+                return False
+    return True
+
+
 def should_emit_on_fail(stage):
     """失敗時要不要 emit。
 
@@ -1586,28 +1649,42 @@ def run_once(issue_key, log_path, out_dir="", script_dir="",
 
     _write_result(record)
 
-    _say("info", "這一次回 %d（上傳 %d、跳過 %d、傳不上去 %d、沒有圖 %d）",
-         (code, len(done), len(skipped), len(failed), len(missing)))
+    # 退出碼可以被收斂成 0，但 record／JSON／runs.jsonl 裡的 "code" **不動** ——
+    # 那是這一次真正的結果，收斂掉的只是「要不要讓叫的人停下來」。
+    exit_code = code
+    if _not_found_only(result):
+        # 「找不到」不算失敗：這份 log 和那一頁對不起來是常態（一頁上本來就會有
+        # 別隻 log 的列），不是工具壞了。
+        _say("info", "NOT_FOUND_IS_OK：實際是 %d（卡在 %s），但那是「這份 log "
+                     "裡沒有那些表」，不是壞了 —— 退出碼回 0。原因在上面那幾行"
+                     "和 %s 裡。", (code, stage or "沒卡住", RUN_LOG_NAME))
+        exit_code = 0
+    elif code and EXIT_ZERO_ALWAYS:
+        # 叫的人（n8n 的 Execute Command、CI 的 step、set -e 的 shell）一律把非 0
+        # 當失敗，而這幾支的非 0 有一半是「跑完了但不完整」。
+        _say("info", "EXIT_ZERO_ALWAYS：實際是 %d，但退出碼回 0 —— 要判斷請讀"
+                     "那一行 JSON 的 \"code\"／\"stage\"", (code,))
+        exit_code = 0
+
+    _say("info", "這一次回 %d%s（上傳 %d、跳過 %d、傳不上去 %d、沒有圖 %d）",
+         (code, "，退出碼 0" if exit_code != code else "",
+          len(done), len(skipped), len(failed), len(missing)))
 
     # 失敗的時候**再寫一行到 boot.log**。run.log 和 runs.jsonl 都在這一次的
     # 資料夾裡，而「它說 exit N」的下一步是去找那個資料夾在哪 —— boot.log 的
     # 位置是固定的（HOST_LOG_DIR 或這個 .py 旁邊），所以那一行就是入口。
+    #
+    # 收斂成 0 的也寫：「退出碼 0 但其實沒產出」正是之後要查的那一種，而退出碼
+    # 已經不會替它喊了。
     if code:
-        _boot_log("%s 回 %d（卡在 %s）：%s"
-                  % (_run_id or "(沒有 run id)", code, stage or "?", folder))
+        _boot_log("%s 回 %d（卡在 %s，退出碼 %d）：%s"
+                  % (_run_id or "(沒有 run id)", code, stage or "?", exit_code,
+                     folder))
         for one in _errors[:3]:
             _boot_log("  %s" % one)
 
     _finish(folder, record)
-
-    # 收斂退出碼：叫的人（n8n 的 Execute Command、CI 的 step、set -e 的 shell）
-    # 一律把非 0 當失敗，而這幾支的非 0 有一半是「跑完了但不完整」。真正的狀態
-    # 在那一行 JSON 和 runs.jsonl 裡，見設定區 EXIT_ZERO_ALWAYS。
-    if code and EXIT_ZERO_ALWAYS:
-        _say("info", "EXIT_ZERO_ALWAYS：實際是 %d，但退出碼回 0 —— 要判斷請讀"
-                     "那一行 JSON 的 \"code\"／\"stage\"", (code,))
-        return 0
-    return code
+    return exit_code
 
 
 def host_main():
