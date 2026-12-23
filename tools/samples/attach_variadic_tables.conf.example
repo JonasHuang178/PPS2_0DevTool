@@ -23,11 +23,18 @@
 # 腳本會在上傳之前就喊停並且指出是哪幾個（--no-upload 不檢查，它不碰 Jira）。
 #
 #
-# ## Confluence 的那一組不在這裡
+# ## 一份設定檔可以管兩支
 #
-# 這一支不連 Confluence —— 收表是開子行程叫 get_variadic_tables.py，而那一支
-# 讀的是它自己旁邊的 get_variadic_tables.conf。兩組權杖各自獨立，這一支只碰
-# Jira 的。
+# 這一支不連 Confluence —— 收表是開子行程叫 get_variadic_tables.py。但
+# **Confluence 那一組填在這裡也可以**：填了的話這一支會用 `--config` 把這一份
+# 設定檔傳給它，於是整個佈署只要一份設定檔、一次 chmod 600，不必在兩個地方各填
+# 一次權杖。
+#
+# 留空＝不傳，那一支照舊讀它自己旁邊的 get_variadic_tables.conf。兩邊都有的
+# 時候**這一份算數**。
+#
+# 兩支各自認得的名字不一樣，但看到對方的名字會**安靜地跳過**（不是打錯，不喊），
+# 打錯的名字照樣會被指出來。
 #
 #
 # ## 寫法
@@ -61,6 +68,23 @@
 #SCRIPT_DIR = /opt/pps2/scripts/log_info/log_script
 
 
+# --- Confluence（轉給收表那一步）-----------------------------------------
+#
+# 這三個不是這一支自己用的，是 get_variadic_tables.py 的 —— 填了就會被一起
+# 傳下去（見上面「一份設定檔可以管兩支」）。
+
+# 頁面 id。網址裡 pageId= 後面那一串。
+#PAGE_ID = 123456789
+
+# 站台網址，**要帶 context path**（API 的根是這個值後面接 /rest/api）。
+#CONFLUENCE_URL = https://wiki.your-company.com/confluence
+
+# Confluence 的 personal access token。只讀頁面，唯讀的服務帳號權杖就夠。
+#
+# ⚠️ 和 Jira 的是**兩組不同的權杖**，不能互用。
+#CONFLUENCE_TOKEN = your-confluence-pat-here
+
+
 # --- Jira ----------------------------------------------------------------
 
 # 站台網址，**要帶 context path**（API 的根是這個值後面接 /rest/api/2）。
@@ -74,6 +98,9 @@
 #VERIFY_SSL = true
 
 # 一次請求等多久（秒）。附件是 multipart，比一般請求久一點。
+#
+# ⚠️ 兩支共用一份設定檔的時候，VERIFY_SSL 和 TIMEOUT_SECONDS 這**兩個名字在兩支
+# 都認得**，所以會同時套用到 Jira 與 Confluence。想各給各的值就得分成兩份設定檔。
 #TIMEOUT_SECONDS = 60
 
 

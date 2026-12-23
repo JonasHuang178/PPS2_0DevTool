@@ -228,7 +228,21 @@ _CONFIG_KEYS = {
     "VERIFY_SSL": _as_bool,
     "TIMEOUT_SECONDS": _as_int,
     "OUTPUT_JSON": None,
+    # 佈署上去的佈局和版控裡的不一樣時用得到（host 模式那一支就是這樣叫的）。
+    "UTILS_PATH": None,
 }
+
+# 這幾個名字是 attach_variadic_tables.py 的。**兩支可以共用同一份設定檔**
+# （它會用 --config 把自己那一份傳下來），所以看到它們要安靜地跳過 —— 那不是
+# 打錯，不該喊；但也不能收下，`JIRA_TOKEN` 對這一支沒有意義。
+#
+# 刻意列名字而不是「不認得的一律安靜跳過」：打錯的設定名如果被當成沒填，症狀是
+# 「我明明設了」，而那是這張清單真正要擋的事。
+_FOREIGN_KEYS = (
+    "JIRA_URL", "JIRA_TOKEN", "SCRIPT_DIR", "HOST_LOG_DIR", "HOST_VERBOSE",
+    "HOST_FILE_VERBOSE", "HOST_EMIT_ON_FAIL", "SKIP_EXISTING", "RUN_PNG_ONLY",
+    "TOOLS_PATH",
+)
 
 # 還是範本值就擋下來。不擋的話會變成一個看起來像「找不到頁面」的 404。
 _PLACEHOLDERS = {
@@ -238,8 +252,27 @@ _PLACEHOLDERS = {
 }
 
 
+def _config_from_argv():
+    """`--config` 指到哪一份。沒給回空字串。
+
+    自己掃 argv 而不是等 argparse —— 這個旗標決定的正是「讀哪一份設定檔」，而
+    設定檔要在 argparse 跑之前就讀完（`--help` 要印出設定檔的位置，而且設定區
+    的值是其他預設值的來源）。先有蛋才有雞的那個蛋。
+
+    掃錯不要緊：argparse 之後還會再認一次這個旗標，打錯的寫法在那裡會被擋下來。
+    """
+    argv = sys.argv[1:]
+    for index, one in enumerate(argv):
+        if one == "--config" and index + 1 < len(argv):
+            return argv[index + 1]
+        if one.startswith("--config="):
+            return one.split("=", 1)[1]
+    return ""
+
+
 def _config_file():
-    return CONFIG_PATH or os.path.join(_HERE, _CONFIG_NAME)
+    return _config_from_argv() or CONFIG_PATH or os.path.join(_HERE,
+                                                              _CONFIG_NAME)
 
 
 def _complain(message):
@@ -294,6 +327,8 @@ def _read_config():
         if len(value) >= 2 and value[0] in _QUOTES and value[-1] == value[0]:
             value = value[1:-1]
 
+        if name in _FOREIGN_KEYS:
+            continue        # 另一支的設定，見 _FOREIGN_KEYS
         if name not in _CONFIG_KEYS:
             _complain("%s 第 %d 行的 %r 不是這支看得懂的設定，跳過"
                       % (path, number, name))
@@ -676,6 +711,10 @@ def main():
         description="把 Confluence 那一頁的 Normal_Table 與 Highlight_Table "
                     "收成一份 JSON",
         epilog="例：get_variadic_tables.py -o variadic_tables.json")
+    parser.add_argument("--config", metavar="檔案",
+                        help="改讀別的設定檔（預設是這個腳本旁邊的 %s）。"
+                             "host 模式那一支就是用它把自己那一份傳下來的，"
+                             "整個佈署因此只要一份設定檔" % _CONFIG_NAME)
     parser.add_argument("--page", help="改讀別的頁面 id，不動設定區的 PAGE_ID")
     parser.add_argument("--file", help="離線模式：解析存下來的 storage 檔，"
                                       "不連線（驗解析用）")

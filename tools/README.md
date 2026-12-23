@@ -2373,6 +2373,7 @@ get_variadic_tables.py  ──→  variadic_tables.json
 python tools/get_variadic_tables.py                     # 讀設定區的 PAGE_ID
 python tools/get_variadic_tables.py --page 123456789    # 臨時換一頁
 python tools/get_variadic_tables.py --file saved.xml    # 離線解析存下來的 storage
+python tools/get_variadic_tables.py --config other.conf # 改讀別的設定檔
 ```
 
 ### 頁面要長什麼樣
@@ -2636,15 +2637,21 @@ jq -c '.highlight_table[0].runs[0].rules' tools/variadic_tables.json
 
 ### 設定
 
-和 `add_analysis_note.py` 同一套「設定檔優先、設定區墊底」，但**各自一份**：
-這支讀旁邊的 `get_variadic_tables.conf`，範本在
+和 `add_analysis_note.py` 同一套「設定檔優先、設定區墊底」：這支讀旁邊的
+`get_variadic_tables.conf`，範本在
 [`samples/get_variadic_tables.conf.example`](samples/get_variadic_tables.conf.example)。
 
-代價是**權杖有兩份**，換的時候兩個檔案都要改。
-
-`PAGE_ID` 刻意留在 `.py` 的設定區（它不是機密）；`CONFLUENCE_TOKEN` 刻意留給
+`PAGE_ID` 可以留在 `.py` 的設定區（它不是機密）；`CONFLUENCE_TOKEN` 刻意留給
 設定檔（`.py` 會進版控）。這支只讀頁面、不寫任何東西，所以**唯讀權限的服務
 帳號權杖就夠了**。
+
+**`--config` 可以改讀別的設定檔。** `attach_variadic_tables.py`（[§11](#11-掛到票上attach_variadic_tablespy)）
+就是用它把自己那一份傳下來的 —— 那個佈署因此只要一份設定檔、一次 `chmod 600`，
+不必在兩個地方各填一次權杖。優先序：`--config` → 設定區的 `CONFIG_PATH` →
+旁邊的 `get_variadic_tables.conf`。
+
+那一份設定檔裡會有這一支看不懂的名字（`JIRA_TOKEN` 之類），**看到會安靜地跳過**
+—— 那不是打錯，不該喊；打錯的名字照樣會被指出來。
 
 ---
 
@@ -3261,13 +3268,35 @@ Jira **不保證附件面板怎麼排**（看票的人可以改成照檔名或�
 一段不跑，而它還要 `from log_info import …`，那個只有它自己的樹裡才有。症狀是
 消費端丟 `ModuleNotFoundError: log_info`，看起來像那個 branch 壞了。
 
-### 憑證
+### 憑證：一份設定檔可以管兩支
 
 `attach_variadic_tables.conf`（範本在
-[`samples/`](samples/attach_variadic_tables.conf.example)）。這一支只要 **Jira**
-的網址和權杖，而且要**寫入權限**（上傳附件）。Confluence 那一組填在
-`get_variadic_tables.conf` 裡，這一支不碰 —— 收表是開子行程叫那一支，權杖留在
-它那邊。
+[`samples/`](samples/attach_variadic_tables.conf.example)）。這一支自己只要
+**Jira** 的網址和權杖，而且要**寫入權限**（上傳附件）。
+
+但 **Confluence 那一組填在這裡也可以**：填了的話這一支會用 `--config` 把這一份
+設定檔傳給 `get_variadic_tables.py`，整個佈署因此只要一份設定檔、一次
+`chmod 600`。**權杖不上命令列**（`ps` 看得到）—— 傳的是檔案路徑，值由那一支
+自己去讀。
+
+| 名字 | `get_variadic_tables.conf` | `attach_variadic_tables.conf` |
+|---|---|---|
+| `PAGE_ID`／`CONFLUENCE_URL`／`CONFLUENCE_TOKEN` | ✅ 它自己的 | ✅ 填了就**轉下去** |
+| `JIRA_URL`／`JIRA_TOKEN` | — | ✅ |
+| `VERIFY_SSL`／`TIMEOUT_SECONDS` | Confluence 的 | Jira 的 ⚠️ |
+| `OUTPUT_JSON` | ✅ | — |
+| `UTILS_PATH` | ✅ | ✅ |
+| `TOOLS_PATH`／`SCRIPT_DIR` | — | ✅ |
+| `HOST_*`／`SKIP_EXISTING`／`RUN_PNG_ONLY` | — | ✅ |
+
+⚠️ `VERIFY_SSL` 與 `TIMEOUT_SECONDS` 這兩個名字**兩支都認得**，所以共用一份的
+時候會同時套用到 Jira 與 Confluence。要各給各的值就分成兩份。
+
+兩支看到**對方的**設定名會安靜地跳過（那不是打錯，不該喊），而打錯的名字照樣
+會被指出來（`'JIRA_TOKN' 不是這支看得懂的設定，跳過`）。
+
+優先序：三個 Confluence 的值**三個裡有任何一個填了**就整份傳下去，那一支自己
+旁邊的 `get_variadic_tables.conf` 就不讀了；都留空＝不傳，照舊讀它自己那一份。
 
 ### 本機怎麼驗
 

@@ -117,6 +117,18 @@ SCRIPT_DIR = ""
 # 子行程用哪一個 python。留空＝跑這一支的那一個。
 PYTHON = ""
 
+# --- Confluence（這三個是轉給收表那一步的）--------------------------------
+#
+# 這三個**不是這一支自己用的** —— 它不連 Confluence。填在這裡的話，這一支會把
+# **這一份設定檔**用 `--config` 傳給 get_variadic_tables.py，於是整個佈署只要
+# 一份設定檔、一次 chmod 600，不必在兩個地方各填一次權杖。
+#
+# 三個都留空＝不傳，那一支照舊讀它自己旁邊的 get_variadic_tables.conf。
+# 兩邊都有的時候**這一份算數**（`--config` 蓋過它自己那一份）。
+PAGE_ID = ""
+CONFLUENCE_URL = ""
+CONFLUENCE_TOKEN = ""
+
 # --- Jira ----------------------------------------------------------------
 
 # 站台網址，**要帶 context path**（API 的根是這個值後面接 /rest/api/2）。
@@ -249,6 +261,10 @@ _CONFIG_KEYS = {
     # 不然每次佈署都得改這個檔案本身。
     "UTILS_PATH": None,
     "TOOLS_PATH": None,
+    # 轉給收表那一步的（見設定區）。這一支只看它們「有沒有填」，不看值。
+    "PAGE_ID": None,
+    "CONFLUENCE_URL": None,
+    "CONFLUENCE_TOKEN": None,
     "JIRA_URL": None,
     "JIRA_TOKEN": None,
     "VERIFY_SSL": _as_bool,
@@ -261,6 +277,13 @@ _CONFIG_KEYS = {
     "SKIP_EXISTING": _as_bool,
     "RUN_PNG_ONLY": _as_bool,
 }
+
+# 這幾個名字是 get_variadic_tables.py 的。同一份設定檔兩支共用的時候，這一支
+# 看到它們要安靜地跳過 —— 那不是打錯。反過來那一支也有同一張清單。
+#
+# 刻意列名字而不是「不認得的一律安靜跳過」：打錯的設定名如果被當成沒填，症狀是
+# 「我明明設了」，而那是 _CONFIG_KEYS 那張清單真正要擋的事。
+_FOREIGN_KEYS = ("OUTPUT_JSON", "CONFIG_PATH")
 
 _PLACEHOLDERS = {
     "JIRA_URL": "https://jira.example.com",
@@ -319,6 +342,8 @@ def _read_config():
         if len(value) >= 2 and value[0] in _QUOTES and value[-1] == value[0]:
             value = value[1:-1]
 
+        if name in _FOREIGN_KEYS:
+            continue        # 另一支的設定，見 _FOREIGN_KEYS
         if name not in _CONFIG_KEYS:
             _complain("%s 第 %d 行的 %r 不是這支看得懂的設定，跳過"
                       % (path, number, name))
@@ -609,6 +634,16 @@ def _tool(name):
 # 的設定區裡也有 UTILS_PATH。
 
 
+def _share_config():
+    """這一份設定檔裡有沒有 Confluence 那一組 —— 有就把它傳給收表那一步。
+
+    看「有沒有填」而不是看值：值是什麼是那一支的事（它自己會擋還是範本值的
+    情形）。三個裡面有任何一個填了就傳 —— 只填一半是填表的人漏了，而那一支會
+    指出少了哪幾個，比這裡自己再判斷一次準。
+    """
+    return bool(PAGE_ID or CONFLUENCE_URL or CONFLUENCE_TOKEN)
+
+
 def _run_step(number, title, argv):
     """跑一步子行程。回它的退出碼；叫不動回 2。
 
@@ -869,6 +904,11 @@ def flow(issue_key, log_path, folder, script_dir="", upload_enabled=True,
     manifest_path = os.path.join(folder, MANIFEST_NAME)
 
     get_argv = [python, _tool(GET_SCRIPT), "-o", artifact]
+    if _share_config():
+        # 權杖**不上命令列**（`ps` 看得到，而且會進那個系統的紀錄）—— 傳的是
+        # 這一份設定檔的路徑，值由那一支自己去讀。
+        get_argv += ["--config", _config_file()]
+        _say("debug", "收表那一步改讀這一份設定檔：%s", (_config_file(),))
     if page:
         get_argv += ["--page", page]
     if storage:
