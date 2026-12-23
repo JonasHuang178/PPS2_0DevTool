@@ -3368,11 +3368,43 @@ sub-category。
 `main()`／`host_main()` 用 `fa.log()` 講出來。以前是「檢查不過就 `sys.exit(2)`」，
 在那個系統上等於無聲地結束。
 
-開頭還會印一行環境交代 —— 「跑不起來」的原因多半就在這一行裡：
+開頭還會印**兩行**交代 —— 「跑不起來」「我明明填了卻沒生效」的原因多半就在這裡：
 
 ```
 [INFO ] 環境     : python=/usr/bin/python3｜script_utils=/opt/pps2｜tools=/opt/pps2
+[INFO ] 設定     : /opt/pps2/attach_variadic_tables.conf｜HOST_LOG_DIR=/var/log/attach_variadic_tables
 ```
+
+第二行是**對帳用的**：它讀的是哪一份設定檔（不在的話會寫「（不在）」）、
+`HOST_LOG_DIR` 最後收到什麼。`HOST_LOG_DIR=(空的 → 臨時資料夾)` 就表示那一行沒
+生效 —— 見下面「填了 `HOST_LOG_DIR` 卻沒有 log」。
+
+#### 填了 `HOST_LOG_DIR` 卻沒有 log
+
+設定檔的毛病以前**只寫 stderr**，而那個系統看不到 stderr —— 所以「那一行打錯了」
+會完全無聲：設定沒收到 → 退回臨時資料夾 → 跑的人說「我明明填了，卻沒有 log」。
+
+現在那幾句會收著，等 `run.log` 開出來之後補講一次（`fa.log` 也看得到）：
+
+```
+[WARN ] [設定檔] /opt/pps2/attach_variadic_tables.conf 第 7 行沒有 '='，跳過：HOST_LOG_DIR: /var/log/…
+```
+
+`--selftest` 也會列出來：
+
+```
+[v] 設定檔                     /opt/pps2/attach_variadic_tables.conf
+[x]   設定檔的毛病              1 條：… 第 7 行沒有 '='，跳過：HOST_LOG_DIR: …
+[v]   HOST_LOG_DIR           (空的 —— 每次跑開臨時資料夾…)
+```
+
+三種會讓「填了卻沒生效」的情形：
+
+| | |
+|---|---|
+| 那一行被跳過 | 少一個 `=`（打成 `:`）、名字打錯、值轉不過去 —— 現在都會講 |
+| 讀的不是那一份設定檔 | `_config_file()` 是「**那個 `.py` 旁邊**的 `attach_variadic_tables.conf`」。腳本被複製到別處跑的話，conf 要跟著過去 |
+| 資料夾開不出來 | 權限不足 —— 會看到 `開不出 …：Permission denied` |
 
 四種會擋住它、而且**現在都講得出來**的情形：
 

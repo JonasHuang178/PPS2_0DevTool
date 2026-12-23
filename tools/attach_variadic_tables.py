@@ -451,12 +451,22 @@ def _config_file():
     return os.path.join(_HERE, _CONFIG_NAME)
 
 
+# 設定檔的毛病。讀設定的時候 fa.log 和 run.log 都還不存在，所以先收著，等
+# run.log 開出來再補講一次（見 run_once）。
+_CONFIG_NOTES = []
+
+
 def _complain(message):
-    """設定檔的毛病走 stderr。
+    """設定檔的毛病：先寫 stderr，並且收著等會兒補講。
+
+    **只寫 stderr 是不夠的** —— 那個系統看不到 stderr，所以「HOST_LOG_DIR 那一行
+    打錯了」會完全無聲：設定沒收到 → 退回臨時資料夾 → 跑的人說「我明明填了，
+    卻沒有 log」。收著之後 run.log 和 fa.log 都會看到同一句。
 
     讀設定的時候 logger 還沒掛上（它在 script_utils 底下，而 UTILS_PATH 本身
-    是設定區的東西），所以這幾行只能自己印。
+    是設定區的東西），所以這裡不能用 _say()。
     """
+    _CONFIG_NOTES.append(message)
     sys.stderr.write("[設定檔] %s\n" % message)
 
 
@@ -1601,6 +1611,11 @@ def run_once(issue_key, log_path, out_dir="", script_dir="",
     if folder is None:
         return 2
 
+    # 設定檔的毛病補講一次 —— 讀設定的時候 run.log 還沒開，而那幾句常常就是
+    # 「為什麼我填的東西沒生效」的答案。
+    for one in _CONFIG_NOTES:
+        _say("warn", "[設定檔] %s", (one,))
+
     _say("info", "單號     : %s", (issue_key,))
     _say("info", "log      : %s", (log_path,))
     _say("info", "產物     : %s%s", (folder, "（臨時資料夾）" if temporary
@@ -1716,6 +1731,10 @@ def host_main():
     _say("info", "環境     : python=%s｜script_utils=%s｜tools=%s",
          (sys.executable or "(不知道)", _utils_root() or "(找不到)",
           TOOLS_PATH or _HERE))
+    # 設定檔讀到哪一份、HOST_LOG_DIR 收到什麼 —— 「我明明填了」最快的對帳方式。
+    _say("info", "設定     : %s%s｜HOST_LOG_DIR=%s",
+         (_config_file(), "" if os.path.isfile(_config_file()) else "（不在）",
+          HOST_LOG_DIR or "(空的 → 臨時資料夾)"))
 
     payload = _fa.payload()
     return run_once(_fa.issue_key(payload), _fa.log_file())
@@ -1797,6 +1816,13 @@ def _selftest_rows():
     path = _config_file()
     check("設定檔", os.path.isfile(path),
           path + ("" if os.path.isfile(path) else "（不在 —— 用設定區的值）"))
+    # 設定檔讀得進來不代表每一行都收下了。打錯的名字、少一個 `=`、轉不過去的
+    # 值都只會被跳過 —— 而跳過的那一行就是「我明明填了卻沒生效」。
+    check("  設定檔的毛病", not _CONFIG_NOTES,
+          "沒有" if not _CONFIG_NOTES
+          else "%d 條：%s" % (len(_CONFIG_NOTES), _CONFIG_NOTES[0]))
+    for one in _CONFIG_NOTES[1:]:
+        check("  ", False, one)
     blank = [name for name, example in _PLACEHOLDERS.items()
              if globals().get(name) == example]
     check("  Jira 的設定", not blank,
