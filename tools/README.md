@@ -3230,19 +3230,34 @@ run id 底下。
 
 ### `fa.emit()` 送什麼
 
-**現在預設送的是 `"Hello world"`**（設定區的 `EMIT_MODE` 留空、`EMIT_HELLO`）——
-正式內容還沒定，先讓那個系統收得到一段看得出「這一次有跑完」的東西。
-
-組正式內容的程式**留著、照樣會跑**，只是改寫進 `run.log`：
+預設是 **Jira wiki markup**，照上傳順序一張圖一段（`EMIT_MODE = attachments`）：
 
 ```
-emit 送的是 'Hello world'；正式內容定下來之前，那一段只寫進 run.log：
-Variadic Table 的圖已經掛上來了（照 Confluence 頁面的順序）：
-1. Device Check —— VariadicTable_Device_Check.png
-…
+- [^VariadicTable_Device_Check.png]
+!VariadicTable_Device_Check.png|width=900,height=800!
+
+- [^VariadicTable_Retry_Summary.png]
+!VariadicTable_Retry_Summary.png|width=900,height=800!
 ```
 
-要切回去就把 `EMIT_MODE` 設成 `report`（設定區或設定檔都行）。
+兩行各做一件事：`[^檔名]` 是附件連結（點了下載），`!檔名|width=…,height=…!` 是
+把那張圖內嵌進去並指定顯示尺寸。**`!` 後面不可以有空白**，而且是 `|`（直線）不是
+`l`（小寫 L）—— 打錯的話 Jira 不當它是巨集，票上會看到字面的文字。
+
+版型在設定區：`EMIT_ITEM_FORMAT`（`{name}`／`{width}`／`{height}`）、
+`EMIT_IMAGE_WIDTH`、`EMIT_IMAGE_HEIGHT`、`EMIT_ITEM_JOIN`。
+
+**引用的是「真的在那張單上」的那一份，照頁面順序** —— 包含這一次跳過的（它本來
+就在票上），**不包含傳不上去的**（票上引用一個不存在的附件會變成一張破圖）。
+
+| `EMIT_MODE` | 送什麼 |
+|---|---|
+| `attachments`（預設）| 上面那段 markup |
+| `report` | 給人讀的那一段（上傳了哪幾張、哪幾張沒有圖）|
+| `hello` | 固定送 `EMIT_HELLO` —— 接通那個系統時用的 |
+
+**另外兩種版型也會寫進 `run.log`**（`另一種版型 … 長這樣`），想換之前先看它長什麼
+樣，不必為了這件事跑一次真的上傳。
 
 ### 順序
 

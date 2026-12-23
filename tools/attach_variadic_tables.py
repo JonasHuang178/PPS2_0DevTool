@@ -263,17 +263,35 @@ DIR_COLLISION_LIMIT = 50
 
 # emit 出去的內容。
 #
-#   ""（預設）  **固定送 "Hello world"** —— 正式內容還沒定，先讓那個系統收得到
-#               一段看得出「這一次有跑完」的東西。要換成真正的內容就填下面那個
-#               名字，或直接改 emit_text()／fail_text()
-#   "report"    送 emit_text() 組出來的那一段（上傳了哪幾張、照什麼順序）
-#
-# 組那一段的程式**留著**，沒有刪：順序是這一支唯一知道、而且票上看不出來的東西
-# （Jira 的附件面板不保證照上傳順序排），正式內容定下來之後要接的就是它。
-EMIT_MODE = ""
+#   "attachments"（預設）  Jira wiki markup：**照上傳順序**，一張圖一段附件連結
+#                          ＋內嵌圖。見 EMIT_ITEM_FORMAT
+#   "report"               給人讀的那一段（上傳了哪幾張、照什麼順序、哪幾張沒有圖）
+#   "hello"                固定送 EMIT_HELLO —— 接通那個系統時用的
+EMIT_MODE = "attachments"
 
-# EMIT_MODE 留空時送出去的字串。
+# EMIT_MODE 是 "hello" 時送出去的字串。
 EMIT_HELLO = "Hello world"
+
+# --- EMIT_MODE = "attachments" 的版型 ------------------------------------
+#
+# 一張圖一段，`{name}` 換成檔名、`{width}`／`{height}` 換成下面兩個值。
+#
+# 這是 **Jira 的 wiki markup**，兩行各做一件事：
+#
+#     - [^檔名.png]                        項目符號 + 附件連結（點了會下載）
+#     !檔名.png|width=900,height=800!      內嵌那張圖，指定顯示尺寸
+#
+# ⚠️ 內嵌那一行的 `!` 後面**不可以有空白**，而且檔名和 width 之間是 `|`（直線），
+# 不是 `l`（小寫 L）。這兩個打錯的話 Jira 不會把它當巨集，票上會看到字面的
+# `!檔名.png|width=…!`。
+EMIT_ITEM_FORMAT = "- [^{name}]\n!{name}|width={width},height={height}!"
+
+# 內嵌圖的顯示尺寸。
+EMIT_IMAGE_WIDTH = 900
+EMIT_IMAGE_HEIGHT = 800
+
+# 兩段之間放什麼。預設空一行。
+EMIT_ITEM_JOIN = "\n\n"
 
 # 失敗時 emit 的那一段最多列幾行原因、每一行最多幾個字元。票上是給人讀的，而
 # requests 的連線錯誤一行就三百多個字元 —— 全文在 run.log 裡。
@@ -335,6 +353,10 @@ _CONFIG_KEYS = {
     "HOST_EMIT_ON_FAIL": None,
     "EMIT_MODE": None,
     "EMIT_HELLO": None,
+    "EMIT_ITEM_FORMAT": None,
+    "EMIT_IMAGE_WIDTH": _as_int,
+    "EMIT_IMAGE_HEIGHT": _as_int,
+    "EMIT_ITEM_JOIN": None,
     "SKIP_EXISTING": _as_bool,
     "RUN_PNG_ONLY": _as_bool,
     "RUN_ALL_PATTERNS": _as_bool,
@@ -987,7 +1009,11 @@ def existing_names(issue_key):
 
 
 def upload(issue_key, picked):
-    """照順序一張一張傳。回 (傳上去的, 跳過的, 傳不上去的)。
+    """照順序一張一張傳。回 (傳上去的, 跳過的, 傳不上去的, 在票上的)。
+
+    最後那一份是 emit 要的：**真的在那張單上、照頁面順序**。它不等於「這一次傳
+    上去的」—— 跳過的那幾張也在票上（只是不是這一次傳的），而傳不上去的**不能**
+    放進去，票上引用一個不存在的附件會變成一張破圖。
 
     **順序就是呼叫的順序** —— Jira 不保證附件面板怎麼排（看票的人可以改成照
     檔名或日期），所以真正要靠的是 emit 那一段文字把順序講出來。傳上去的那一份
@@ -996,6 +1022,7 @@ def upload(issue_key, picked):
     done = []
     skipped = []
     failed = []
+    attached = []       # 真的在那張單上的，照頁面順序 —— emit 要的就是這一份
 
     already = existing_names(issue_key) if SKIP_EXISTING else None
 
@@ -1004,6 +1031,9 @@ def upload(issue_key, picked):
         if already is not None and name.lower() in already:
             _say("info", "跳過   : %s（那張單上已經有同名的附件了）", (name,))
             skipped.append((title, name))
+            # 跳過的照樣算「在票上」—— 它就在那裡，只是不是這一次傳的。emit
+            # 要是漏掉它，票上那份清單就少一張，而圖明明在。
+            attached.append((title, name))
             continue
 
         try:
@@ -1017,18 +1047,40 @@ def upload(issue_key, picked):
 
         _say("info", "上傳   : %s（%s）", (name, title))
         done.append((title, name))
+        attached.append((title, name))
         if already is not None:
             already.add(name.lower())
 
-    return done, skipped, failed
+    return done, skipped, failed, attached
+
+
+def attachment_text(attached):
+    """Jira wiki markup：照順序，一張圖一段附件連結＋內嵌圖。
+
+    `attached` 是**真的在那張單上、照頁面順序**的那一份（見 upload()）。順序是
+    這一支唯一知道、而票上看不出來的東西 —— Jira 的附件面板不保證照上傳順序排，
+    所以順序要靠這一段文字表達。
+
+    版型在設定區的 EMIT_ITEM_FORMAT。**檔名不做任何跳脫** —— Jira 的 markup 沒有
+    跳脫語法，而消費端取的檔名只會有字母、數字、底線、中括號、句點（空白會換成
+    底線）。真要有別的字元，那是消費端的命名規則該管的事。
+    """
+    items = []
+    for _title, name in attached:
+        try:
+            items.append(EMIT_ITEM_FORMAT.format(
+                name=name, width=EMIT_IMAGE_WIDTH, height=EMIT_IMAGE_HEIGHT))
+        except (KeyError, IndexError, ValueError) as exc:
+            # 版型是設定值，打錯的話不該讓整條流程死在最後一步 —— 退回只有
+            # 檔名的那一行，並且講清楚是版型的問題。
+            _say("error", "EMIT_ITEM_FORMAT 套不上去（%s）：%r",
+                 (exc, EMIT_ITEM_FORMAT))
+            items.append("- [^%s]" % name)
+    return EMIT_ITEM_JOIN.join(items) + "\n"
 
 
 def emit_text(issue_key, done, skipped, missing, failed):
-    """要貼到票上的那一段。
-
-    ⚠️ **這一段是佔位的，等正式內容。** 現在只把「傳了哪幾張、照什麼順序」講
-    清楚 —— 順序是這一支唯一知道、而且票上看不出來的東西（Jira 的附件面板不保證
-    照上傳順序排），所以不管正式內容長什麼樣，這一段都得留著。
+    """給人讀的那一段（EMIT_MODE = "report"）。
 
     有幾張傳不上去的時候**也走這一支**（只要至少有一張傳上去了）：只報成功的
     那幾張等於在票上說謊 —— 看票的人會以為圖齊了。
@@ -1056,6 +1108,31 @@ def emit_text(issue_key, done, skipped, missing, failed):
                      % "、".join(missing))
 
     return "\n".join(lines) + "\n"
+
+
+def _emit_payload(issue_key, done, skipped, missing, failed, attached):
+    """這一次要 emit 的字串，照 EMIT_MODE 決定形狀。
+
+    不管哪一種，**組出來的另外兩種也寫進 run.log** —— 換一種版型之前想先看看它
+    長什麼樣，不必為了這件事跑一次真的上傳。
+    """
+    report = emit_text(issue_key, done, skipped, missing, failed)
+    markup = attachment_text(attached)
+
+    if EMIT_MODE == "hello":
+        chosen = EMIT_HELLO
+    elif EMIT_MODE == "report":
+        chosen = report
+    else:
+        chosen = markup
+
+    _say("debug", "emit 送出去的（EMIT_MODE=%r）：\n%s", (EMIT_MODE, chosen),
+         to_host=False)
+    for name, text in (("attachments", markup), ("report", report)):
+        if text != chosen:
+            _say("debug", "（另一種版型 %s 長這樣）：\n%s", (name, text),
+                 to_host=False)
+    return chosen
 
 
 def fail_text(code):
@@ -1094,12 +1171,14 @@ def should_emit_on_fail(stage):
     return stage == "upload"
 
 
-def _result(code, done=(), skipped=(), missing=(), failed=(), stage=""):
+def _result(code, done=(), skipped=(), missing=(), failed=(), attached=(),
+            stage=""):
     """flow() 的回傳。用 dict 不用 tuple —— 五、六個位置的 tuple 在呼叫端讀不
     出誰是誰，而且加一個欄位就得改每一個 return。
     """
     return {"code": code, "done": list(done), "skipped": list(skipped),
-            "missing": list(missing), "failed": list(failed), "stage": stage}
+            "missing": list(missing), "failed": list(failed),
+            "attached": list(attached), "stage": stage}
 
 
 def flow(issue_key, log_path, folder, script_dir="", upload_enabled=True,
@@ -1211,14 +1290,14 @@ def flow(issue_key, log_path, folder, script_dir="", upload_enabled=True,
         return _result(1 if run_code else 0, missing=missing)
 
     _say("info", "第 6 步 上傳 %d 張到 %s", (len(picked), issue_key))
-    done, skipped, failed = upload(issue_key, picked)
+    done, skipped, failed, attached = upload(issue_key, picked)
 
     if failed:
         return _result(1, done=done, skipped=skipped, missing=missing,
-                       failed=failed, stage="upload")
+                       failed=failed, attached=attached, stage="upload")
     # 跑圖那一步有幾次沒做成（某張表沒有圖之類）也要反映出來。
     return _result(1 if run_code else 0, done=done, skipped=skipped,
-                   missing=missing)
+                   missing=missing, attached=attached)
 
 
 # ===========================================================================
@@ -1286,6 +1365,7 @@ def run_once(issue_key, log_path, out_dir="", script_dir="",
     done, skipped = result["done"], result["skipped"]
     missing, failed, stage = result["missing"], result["failed"], \
         result["stage"]
+    attached = result["attached"]
 
     record = {"run": _run_id,
               "start": started.isoformat(timespec="seconds"),
@@ -1299,27 +1379,17 @@ def run_once(issue_key, log_path, out_dir="", script_dir="",
               "skipped": [name for _title, name in skipped],
               "failed": [name for _title, name in failed],
               "missing": missing,
+              # 照頁面順序、真的在票上的那一份 —— emit 引用的就是它。
+              "attached": [name for _title, name in attached],
               "stage": stage}
 
     if _fa is not None:
-        # 有東西傳上去了就報那一份清單（連同沒傳上去的那幾張）—— 只報成功的
-        # 那幾張等於在票上說謊。一張都沒傳上去才走「這一次沒成」那一段。
-        #
-        # EMIT_MODE 留空（預設）的時候兩種都只送 EMIT_HELLO —— 正式內容還沒
-        # 定，見設定區。組那兩段的程式照樣跑得起來，只是沒有被送出去。
+        # 有東西在票上就報那一份清單。一張都沒傳上去才走「這一次沒成」那一段。
         if code == 0 or done:
-            text = emit_text(issue_key, done, skipped, missing, failed)
-            _fa.emit(text if EMIT_MODE == "report" else EMIT_HELLO)
-            if EMIT_MODE != "report":
-                _say("debug", "emit 送的是 %r；正式內容定下來之前，那一段只寫"
-                              "進 run.log：\n%s", (EMIT_HELLO, text),
-                     to_host=False)
+            _fa.emit(_emit_payload(issue_key, done, skipped, missing, failed,
+                                   attached))
         elif should_emit_on_fail(stage):
-            text = fail_text(code)
-            _fa.emit(text if EMIT_MODE == "report" else EMIT_HELLO)
-            if EMIT_MODE != "report":
-                _say("debug", "emit 送的是 %r；那一段只寫進 run.log：\n%s",
-                     (EMIT_HELLO, text), to_host=False)
+            _fa.emit(EMIT_HELLO if EMIT_MODE == "hello" else fail_text(code))
 
     _say("info", "這一次回 %d（上傳 %d、跳過 %d、傳不上去 %d、沒有圖 %d）",
          (code, len(done), len(skipped), len(failed), len(missing)))
