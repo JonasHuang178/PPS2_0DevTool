@@ -196,7 +196,10 @@
 #EMIT_IMAGE_HEIGHT = 800
 
 # 失敗的時候要不要 emit 一段文字到票上。
-#   upload（預設）只有上傳那一步的失敗才 emit
-#   always        任何失敗都 emit
-#   never         一律不 emit
-#HOST_EMIT_ON_FAIL = upload
+#   actionable（預設）upload／run／get —— 看票的人幫得上忙的那幾步（圖還沒到、
+#                     規則頁要改）。config／log／copy／manifest 是這台機器自己的
+#                     事，貼上去沒有用，原因都在 run.log 裡
+#   upload            只有上傳那一步（以前的預設）
+#   always            任何失敗都 emit
+#   never             一律不 emit
+#HOST_EMIT_ON_FAIL = actionable

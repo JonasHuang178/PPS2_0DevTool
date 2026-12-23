@@ -258,15 +258,20 @@ HOST_FILE_VERBOSE = True
 
 # 失敗的時候要不要 emit 一段文字到票上。
 #
-#   "upload"（預設）只有上傳那一步的失敗才 emit —— 等著看圖的人就在票上，
-#                   而「圖沒傳上去」是他唯一需要知道的事
-#   "always"        任何失敗都 emit
-#   "never"         一律不 emit
+#   "actionable"（預設）只在**看票的人幫得上忙**的那幾步 emit：upload（傳不
+#                       上去）、run（規則頁和這份 log 對不起來）、get（那一頁
+#                       拿不到或解不開）。那幾種都是「頁面要改」或「圖還沒到」，
+#                       而看票的人正是能處理的人
+#   "upload"            只有上傳那一步（以前的預設）
+#   "always"            任何失敗都 emit
+#   "never"             一律不 emit
 #
-# 為什麼預設不是 "always"：收不到 Confluence 那一頁、消費端沒裝 Pillow、那兩支
-# 腳本不在 —— 這幾種的原因**全都在 run.log 裡**，貼到票上只是讓看票的人讀一段
-# 他幫不上忙的訊息。
-HOST_EMIT_ON_FAIL = "upload"
+# 為什麼預設不是 "always"：設定沒填、log 路徑不對、清單讀不開 —— 這幾種是這台
+# 機器自己的事，原因**全都在 run.log 裡**，貼到票上只是讓看票的人讀一段他幫不上
+# 忙的訊息。
+#
+# 也收 true／false：true 等於 "always"、false 等於 "never"。
+HOST_EMIT_ON_FAIL = "actionable"
 
 # 每一行訊息前面要不要帶 run id。帶著它，那個系統的畫面上混了幾十個單號也撈得
 # 出同一次執行 —— 而且那個字串就是磁碟上資料夾的名字。那是兩邊唯一的橋。
@@ -568,6 +573,28 @@ _log_pending = []   # run.log 還沒開之前的訊息，開好之後補寫進�
 _errors = []        # 這一次喊過的 ERROR，失敗時 emit 的就是它們。
 
 
+_LOG_PREFIX_RE = re.compile(r"^\[[-0-9 :.]+\]\s*\[\s*PY\s+\w+\s*\]\s*")
+
+
+def _is_error_line(line):
+    """子行程那一行算不算「錯誤」。
+
+    認的是它自己的 logger 印出來的等級（script_utils/logger 的
+    `[ PY ERROR ]`），外加 argparse 的 `prog: error:` —— 那兩種才是成因，其餘的
+    INFO／DEBUG 是過程。
+    """
+    return "[ PY ERROR ]" in line or ": error:" in line
+
+
+def _strip_log_prefix(line):
+    """去掉 `[2026-12-23 16:21:25.828] [ PY ERROR ] ` 這一段。
+
+    票上是給人讀的：時間戳對看票的人沒有意義（要對時間就去 run.log），留著只會
+    把每一行推長一倍。
+    """
+    return _LOG_PREFIX_RE.sub("", line).strip()
+
+
 def _boot_log(message):
     """在 fa.log 接上之前，先把一行寫到磁碟上。
 
@@ -724,7 +751,7 @@ def _close_run_log():
     _log_handle = None
 
 
-def _say(level, msg, args=(), to_host=True):
+def _say(level, msg, args=(), to_host=True, remember=True):
     """一行訊息送出去，回那一行組好的文字。
 
     兩個去處，等級不同：
@@ -743,7 +770,10 @@ def _say(level, msg, args=(), to_host=True):
         except (TypeError, ValueError):
             # 格式字串和參數對不上不該讓流程死在 log 這一行上。
             text = "%s %r" % (msg, args)
-    if level == "error":
+    if level == "error" and remember:
+        # remember=False 的那幾行不算「原因」—— 子行程的輸出是整批往上送的
+        # （連它的 INFO／DEBUG 一起），收進 _errors 的話貼到票上會是一串時間戳
+        # 和診斷雜訊，而不是成因。要記的那幾行由呼叫端自己挑，見 _run_step。
         _errors.append(text)
 
     mark = LEVEL_MARKS.get(level, "")
@@ -968,15 +998,22 @@ def _run_step(number, title, argv):
         tail = [one for one in text.splitlines() if one.strip()]
         if CHILD_TAIL_ON_FAIL and tail:
             cut = tail[-CHILD_TAIL_ON_FAIL:]
+            # 這兩行是標題，不是成因 —— remember=False，不然票上會多一行
+            # 「（run_variadic_tables.py 自己說的）」而那句話對看票的人沒有用。
             if len(tail) > len(cut):
                 _say("error", "  （%s 自己說的，最後 %d 行；全文在 %s）",
-                     (os.path.basename(argv[1]), len(cut), RUN_LOG_NAME))
+                     (os.path.basename(argv[1]), len(cut), RUN_LOG_NAME),
+                     remember=False)
             else:
                 _say("error", "  （%s 自己說的）",
-                     (os.path.basename(argv[1]),))
+                     (os.path.basename(argv[1]),), remember=False)
             for one in cut:
-                _say("error", "  | %s", (one,))
+                _say("error", "  | %s", (one,), remember=False)
                 _boot_log("  | %s" % one)
+                # 票上只要它**真正的錯誤行**，而且去掉時間戳與等級的前綴 ——
+                # 那幾行才是成因（「沒有一列的 Pattern 對得上」「頁面上寫的是」）。
+                if _is_error_line(one):
+                    _errors.append(_strip_log_prefix(one))
 
     return done.returncode
 
@@ -1184,12 +1221,61 @@ def _emit_payload(issue_key, done, skipped, missing, failed, attached):
     return chosen
 
 
-def fail_text(code):
-    """失敗時要不要貼、貼什麼。
+# 卡在哪一步 → 一句人話。`run` 那一步要看退出碼才說得準，所以不在這張表裡。
+_FAIL_REASON = {
+    "config": "這一支的設定還沒填好（Jira 的網址或權杖）。",
+    "log": "FA 給的 log 路徑不是一個檔案。",
+    "copy": "那份 log 複製不進這一次的資料夾。",
+    "get": "收表那一步沒成 —— Confluence 那一頁拿不到，或那一頁解不開。",
+    "manifest": "跑圖那一步的清單讀不開。",
+    "upload": "圖都畫好了，但傳不上這張單。",
+}
 
-    ⚠️ 同樣是佔位的。只講「這一次沒成」和原因那幾行 —— 原因就是 _errors。
+
+def fail_reason(code, stage, missing=()):
+    """為什麼沒成，一兩句人話。回一串行。
+
+    **`run` 那一步要分退出碼**，而且這正是最容易問錯的一件事：
+
+      退出碼 2  跑圖那一支**沒跑起來** —— 最常見的是規則頁上一列都沒對上這份
+                log 的 Pattern（那一欄要填判定下一行 ` - ` 後面那一段）。也可能
+                是消費端那兩支不在、或那一份 checkout 太舊。
+      退出碼 1  它**跑完了，但一張圖都沒有** —— 規則頁上指定的那幾張 Variadic
+                Table 不在這份 log 裡（表名打錯、或這一隻 log 真的沒有那幾張）。
+
+    「log 裡找不到那幾張表」是**1**，不是 2。兩個都卡在 `run`，所以只看 stage
+    會把兩件事當成同一件。
+    """
+    lines = []
+    if stage == "run":
+        if code == 2:
+            lines.append("跑圖那一步沒跑起來。最常見的原因是**規則頁上一列都沒"
+                         "對上這份 log 的 Pattern** —— 那一欄要填判定下一行"
+                         " ` - ` 後面那一段（pattern name），不是 category 或"
+                         " sub-category。")
+            lines.append("（也可能是消費端那兩支腳本不在，或那一份 checkout "
+                         "太舊。run.log 裡那幾行 `|` 開頭的會直接講出來。）")
+        else:
+            lines.append("跑圖那一步跑完了，但**一張圖都沒有** —— 規則頁上指定"
+                         "的那幾張 Variadic Table 不在這份 log 裡。")
+    elif stage in _FAIL_REASON:
+        lines.append(_FAIL_REASON[stage])
+    elif stage:
+        lines.append("卡在「%s」那一步。" % stage)
+
+    if missing:
+        lines.append("規則頁上有、但這份 log 裡沒有的：%s" % "、".join(missing))
+    return lines
+
+
+def fail_text(code, stage="", missing=()):
+    """失敗的時候貼到票上的那一段。
+
+    先講**為什麼**（看票的人只能從這裡知道要去改什麼），再附原始訊息。只貼原始
+    訊息的話，看到的人得自己從「退出碼 2」反推成因 —— 而那正是這一段存在的理由。
     """
     lines = ["Variadic Table 的圖這一次沒有掛上來（退出碼 %d）。" % code]
+    lines += fail_reason(code, stage, missing)
     if _run_id:
         lines.append("這一次的紀錄：%s" % _run_id)
     # 截短：票上是給人讀的，而 requests 的連線錯誤一行就三百多個字元，三行就
@@ -1204,8 +1290,28 @@ def fail_text(code):
     return "\n".join(lines) + "\n"
 
 
+# 「看票的人幫得上忙」的那幾步。actionable（預設）只在這幾步 emit。
+#
+#   upload  圖畫好了但傳不上去 —— 等著看圖的人就在票上，而他至少知道「還沒好」
+#   run     規則頁和這份 log 對不起來（Pattern 填錯、表名不在這份 log 裡）——
+#           **那一頁就是人改的**，所以這一步最該講
+#   get     Confluence 那一頁拿不到或解不開 —— 同上
+#
+# 不在裡面的（config／log／copy／manifest）是這台機器自己的事：設定沒填、路徑
+# 不對、清單讀不開。那些貼到票上只是讓看票的人讀一段他幫不上忙的訊息，而原因
+# 全都在 run.log 裡。
+_ACTIONABLE_STAGES = ("upload", "run", "get")
+
+
 def should_emit_on_fail(stage):
-    """失敗時要不要 emit。stage 是 "upload" 或別的。"""
+    """失敗時要不要 emit。
+
+      "actionable"（預設）  只在看票的人幫得上忙的那幾步（見 _ACTIONABLE_STAGES）
+      "upload"              只有上傳那一步（舊的預設）
+      "always" / "never"    照字面
+
+    也收 true／false：true 等於 "always"、false 等於 "never"。
+    """
     value = HOST_EMIT_ON_FAIL
     if value is True:
         value = "always"
@@ -1217,7 +1323,9 @@ def should_emit_on_fail(stage):
         return True
     if value == "never":
         return False
-    return stage == "upload"
+    if value == "upload":
+        return stage == "upload"
+    return stage in _ACTIONABLE_STAGES
 
 
 def _result(code, done=(), skipped=(), missing=(), failed=(), attached=(),
@@ -1468,7 +1576,8 @@ def run_once(issue_key, log_path, out_dir="", script_dir="",
         payload = _emit_payload(issue_key, done, skipped, missing, failed,
                                 attached)
     elif should_emit_on_fail(stage):
-        payload = EMIT_HELLO if EMIT_MODE == "hello" else fail_text(code)
+        payload = EMIT_HELLO if EMIT_MODE == "hello" \
+            else fail_text(code, stage, missing)
     record["emit"] = payload
 
     if _fa is not None and payload:
