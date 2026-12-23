@@ -130,6 +130,13 @@
 # 子行程自己的輸出、產出了哪幾個檔）都在 DEBUG 等級。
 #HOST_FILE_VERBOSE = true
 
+# emit 出去的內容。留空＝固定送 EMIT_HELLO（正式內容還沒定）；設成 report 就送
+# 「上傳了哪幾張、照什麼順序」那一段。
+#EMIT_MODE = report
+
+# EMIT_MODE 留空時送出去的字串。
+#EMIT_HELLO = Hello world
+
 # 失敗的時候要不要 emit 一段文字到票上。
 #   upload（預設）只有上傳那一步的失敗才 emit
 #   always        任何失敗都 emit

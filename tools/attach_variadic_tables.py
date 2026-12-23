@@ -219,6 +219,20 @@ RUN_NO_ISSUE = "no-issue"
 # 同名資料夾最多往後找幾個（-2、-3…）。同一個單號在同一秒跑兩次才會用到。
 DIR_COLLISION_LIMIT = 50
 
+# emit 出去的內容。
+#
+#   ""（預設）  **固定送 "Hello world"** —— 正式內容還沒定，先讓那個系統收得到
+#               一段看得出「這一次有跑完」的東西。要換成真正的內容就填下面那個
+#               名字，或直接改 emit_text()／fail_text()
+#   "report"    送 emit_text() 組出來的那一段（上傳了哪幾張、照什麼順序）
+#
+# 組那一段的程式**留著**，沒有刪：順序是這一支唯一知道、而且票上看不出來的東西
+# （Jira 的附件面板不保證照上傳順序排），正式內容定下來之後要接的就是它。
+EMIT_MODE = ""
+
+# EMIT_MODE 留空時送出去的字串。
+EMIT_HELLO = "Hello world"
+
 # 失敗時 emit 的那一段最多列幾行原因、每一行最多幾個字元。票上是給人讀的，而
 # requests 的連線錯誤一行就三百多個字元 —— 全文在 run.log 裡。
 MAX_EMIT_ERRORS = 5
@@ -274,6 +288,8 @@ _CONFIG_KEYS = {
     "HOST_VERBOSE": _as_bool,
     "HOST_FILE_VERBOSE": _as_bool,
     "HOST_EMIT_ON_FAIL": None,
+    "EMIT_MODE": None,
+    "EMIT_HELLO": None,
     "SKIP_EXISTING": _as_bool,
     "RUN_PNG_ONLY": _as_bool,
 }
@@ -420,14 +436,6 @@ def _check_utils():
 _apply_config()
 _mount_utils()
 
-# 這一支是**直接** import jira_utils 的（不像 add_analysis_note.py 把那四步
-# exec 進來、到那時候才 import），所以檢查要擺在 import 之前，不能等到 main()。
-if not _check_utils():
-    sys.exit(2)
-
-from script_utils import logger                     # noqa: E402
-from script_utils import jira_utils                 # noqa: E402
-
 
 # ===========================================================================
 # host 轉接：訊息兩路、這一次自己的資料夾
@@ -443,11 +451,16 @@ _errors = []        # 這一次喊過的 ERROR，失敗時 emit 的就是它們�
 
 
 def start():
-    """匯入得到 fa_helper 就是 host 模式；順手把 logger 接過來。
+    """匯入得到 fa_helper 就是 host 模式。回 True／False。
 
-    接 logger 是為了 `jira_utils` —— 它自己也會 log（送出去的請求、回來的狀態
-    碼），而那幾行在出事時正是要看的東西。不接的話它們會走 stderr，而那個系統
-    的畫面上看不到 stderr。
+    **這一支要在 import script_utils 之前叫**，和 add_analysis_note.py 的順序
+    一樣（那一支是 `_HOST_MODE = start()` 之後才 `from script_utils import …`）。
+    理由是：在那個系統上，`fa.log()` 是唯一看得到的輸出通道。start() 之前出的
+    任何事（script_utils 不在、jira_utils 少一支、權限不對）都只會寫到 stderr，
+    而那裡**沒有人看得到** —— 症狀就是「它跑不起來，而且什麼都沒說」。
+
+    所以這裡只做 `__import__`，不碰 logger（那時候它還沒 import）。logger 的
+    轉接在 import 成功之後由 _install_logger() 做。
     """
     global _fa
 
@@ -455,12 +468,27 @@ def start():
         _fa = __import__(HOST_MODULE)
     except ImportError:
         return False
+    return True
 
+
+def _install_logger():
+    """把 script_utils 的 logger 接到 _say()。
+
+    為了 `jira_utils` —— 它自己也會 log（送出去的請求、回來的狀態碼），而那幾行
+    在出事時正是要看的東西。不接的話它們會走 stderr，而那個系統的畫面上看不到
+    stderr。
+
+    換的是**模組物件上的屬性**，不是 sys.modules 裡那一份（add_analysis_note.py
+    是換 sys.modules，因為它那四步是 exec 進來的，`from script_utils import
+    logger` 會在那時候才綁名字）。這裡 jira_utils 綁的就是同一個模組物件，所以
+    換屬性就夠，而且 import 之後再換也來得及。
+    """
+    if logger is None:
+        return
     logger.debug = lambda msg, *a: _say("debug", msg, a)
     logger.info = lambda msg, *a: _say("info", msg, a)
     logger.warn = lambda msg, *a: _say("warn", msg, a)
     logger.error = lambda msg, *a: _say("error", msg, a)
-    return True
 
 
 def _write_log(line):
@@ -542,8 +570,16 @@ def _say(level, msg, args=(), to_host=True):
         # 命令列：照原本的 logger，等級和格式都和其他幾支一致。to_host=False
         # 的那幾行（子行程的輸出）不走這裡 —— 它們原樣往 stderr 流過去了，
         # 再經過 logger 一次會變成每一行印兩遍。
+        #
+        # logger 可能是 None —— script_utils 還沒 import 成功的時候，而那正是
+        # 最需要講話的時刻（「找不到 script_utils」就是這樣報出來的）。
         if to_host:
-            getattr(logger, "warn" if level == "warn" else level)("%s", text)
+            if logger is None:
+                if level != "debug":
+                    sys.stderr.write(line + "\n")
+            else:
+                getattr(logger, "warn" if level == "warn" else level)(
+                    "%s", text)
     elif to_host and (level != "debug" or HOST_VERBOSE):
         _fa.log(line)
 
@@ -609,6 +645,68 @@ def _write_runs_index(folder, record):
             handle.write(json.dumps(record, ensure_ascii=False) + "\n")
     except Exception as exc:        # noqa: BLE001
         _say("warn", "寫不進 %s：%s", (path, exc))
+
+
+# ===========================================================================
+# script_utils：**start() 之後**才 import
+#
+# 順序照 add_analysis_note.py（它是 `_HOST_MODE = start()` 之後才
+# `from script_utils import …`）。在那個系統上 fa.log() 是唯一看得到的輸出，所以
+# 任何會失敗的事都要等到它接上之後再做。
+#
+# import 失敗**不在這裡爆掉**：記下來，等 main()／host_main() 用 _say() 講出來。
+# 以前這裡是「檢查不過就 sys.exit(2)」，而那在 host 模式下等於無聲地結束 ——
+# 「它跑不起來，而且什麼都沒說」。
+# ===========================================================================
+
+_HOST_MODE = start()
+
+logger = None
+jira_utils = None
+_IMPORT_ERROR = ""
+
+try:
+    from script_utils import logger                 # noqa: E402
+    from script_utils import jira_utils             # noqa: E402
+except ImportError as _exc:                         # noqa: F841
+    _IMPORT_ERROR = str(_exc)
+else:
+    if _HOST_MODE:
+        _install_logger()
+
+
+def _check_imports():
+    """script_utils 搆不搆得到。搆不到就把「要放哪」講清楚，回 False。
+
+    和 add_analysis_note.py 的 _check_utils() 同一個位置（main() 的第一件事），
+    只是這一支要多報一件事：資料夾在、但裡面少了 jira_utils 之類的情形。那個
+    系統上的 script_utils 可能是為了別的腳本佈的，不一定每一支都在。
+    """
+    if logger is not None and jira_utils is not None:
+        # import 得到不代表是夠新的那一份。add_issue_attachment() 是
+        # 「同步 script_utils：取 add-log-info-tab 的附件上傳」那個 commit 才加
+        # 的，而那個系統上的 script_utils 可能是為了別的腳本先佈上去的舊抄本 ——
+        # 不先問的話，前面幾步全部跑完、圖都畫好了，才在最後一步丟
+        # AttributeError。
+        if not hasattr(jira_utils, "add_issue_attachment"):
+            _say("error", "那一份 script_utils 的 jira_utils 沒有 "
+                          "add_issue_attachment()（%s）—— 太舊了。",
+                 (getattr(jira_utils, "__file__", "?"),))
+            _say("error", "上傳附件要那一支。換成和這個 branch 同一版的 "
+                          "script_utils 再跑一次。")
+            return False
+        return True
+
+    if not _utils_root():
+        _say("error", "找不到 script_utils。把那個資料夾放到 %s 旁邊，"
+                      "或填 UTILS_PATH（設定區或 %s 都可以）。",
+             (os.path.abspath(__file__), _CONFIG_NAME))
+    else:
+        _say("error", "script_utils 找到了（%s），但 import 不起來：%s",
+             (_utils_root(), _IMPORT_ERROR or "不知道為什麼"))
+        _say("error", "這一支要的是 logger 和 jira_utils 這兩支。"
+                      "那個資料夾裡少了哪一個檔，看上面那一行的名字。")
+    return False
 
 
 # ===========================================================================
@@ -1074,10 +1172,22 @@ def run_once(issue_key, log_path, out_dir="", script_dir="",
     if _fa is not None:
         # 有東西傳上去了就報那一份清單（連同沒傳上去的那幾張）—— 只報成功的
         # 那幾張等於在票上說謊。一張都沒傳上去才走「這一次沒成」那一段。
+        #
+        # EMIT_MODE 留空（預設）的時候兩種都只送 EMIT_HELLO —— 正式內容還沒
+        # 定，見設定區。組那兩段的程式照樣跑得起來，只是沒有被送出去。
         if code == 0 or done:
-            _fa.emit(emit_text(issue_key, done, skipped, missing, failed))
+            text = emit_text(issue_key, done, skipped, missing, failed)
+            _fa.emit(text if EMIT_MODE == "report" else EMIT_HELLO)
+            if EMIT_MODE != "report":
+                _say("debug", "emit 送的是 %r；正式內容定下來之前，那一段只寫"
+                              "進 run.log：\n%s", (EMIT_HELLO, text),
+                     to_host=False)
         elif should_emit_on_fail(stage):
-            _fa.emit(fail_text(code))
+            text = fail_text(code)
+            _fa.emit(text if EMIT_MODE == "report" else EMIT_HELLO)
+            if EMIT_MODE != "report":
+                _say("debug", "emit 送的是 %r；那一段只寫進 run.log：\n%s",
+                     (EMIT_HELLO, text), to_host=False)
 
     _say("info", "這一次回 %d（上傳 %d、跳過 %d、傳不上去 %d、沒有圖 %d）",
          (code, len(done), len(skipped), len(failed), len(missing)))
@@ -1092,6 +1202,15 @@ def host_main():
     了，所以「這一次因為沒填權杖而失敗」這件事一樣會進 run.log 和 runs.jsonl。
     擋在這裡的話那一次在索引上不存在，而「這一次失敗了」正是之後要查的事。
     """
+    if not _check_imports():
+        return 2
+
+    # 一行環境交代。那個系統上「跑不起來」最常見的原因都在這一行裡 ——
+    # 哪一個 python、script_utils 從哪裡來、那兩支在不在。
+    _say("info", "環境     : python=%s｜script_utils=%s｜tools=%s",
+         (sys.executable or "(不知道)", _utils_root() or "(找不到)",
+          TOOLS_PATH or _HERE))
+
     payload = _fa.payload()
     return run_once(_fa.issue_key(payload), _fa.log_file())
 
@@ -1124,6 +1243,9 @@ def main():
                         help="連 DEBUG 也印")
     args = parser.parse_args()
 
+    if not _check_imports():
+        return 2
+
     if args.verbose:
         logger.set_verbose(True)
 
@@ -1140,4 +1262,5 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(host_main() if start() else main())
+    # start() 已經在模組層叫過了（見「script_utils：start() 之後才 import」）。
+    sys.exit(host_main() if _HOST_MODE else main())

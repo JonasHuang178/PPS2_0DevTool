@@ -3228,6 +3228,22 @@ run id 底下。
 `.txt` 照樣產出（留在這一次的資料夾裡當證據），但**不上傳** —— 票上要的是看得
 懂的圖，純文字在那裡只是把附件清單洗長。要改用設定區的 `UPLOAD_SUFFIX`。
 
+### `fa.emit()` 送什麼
+
+**現在預設送的是 `"Hello world"`**（設定區的 `EMIT_MODE` 留空、`EMIT_HELLO`）——
+正式內容還沒定，先讓那個系統收得到一段看得出「這一次有跑完」的東西。
+
+組正式內容的程式**留著、照樣會跑**，只是改寫進 `run.log`：
+
+```
+emit 送的是 'Hello world'；正式內容定下來之前，那一段只寫進 run.log：
+Variadic Table 的圖已經掛上來了（照 Confluence 頁面的順序）：
+1. Device Check —— VariadicTable_Device_Check.png
+…
+```
+
+要切回去就把 `EMIT_MODE` 設成 `report`（設定區或設定檔都行）。
+
 ### 順序
 
 Jira **不保證附件面板怎麼排**（看票的人可以改成照檔名或日期），所以「照頁面
@@ -3245,6 +3261,36 @@ Jira **不保證附件面板怎麼排**（看票的人可以改成照檔名或�
 
 「有幾張傳不上去」也走成功那一段，是因為**只報成功的那幾張等於在票上說謊** ——
 看票的人會以為圖齊了。
+
+### 「跑不起來，而且什麼都沒說」
+
+在那個系統上，`fa.log()` 是**唯一看得到的輸出通道** —— 走 stderr 的訊息沒有人
+看得到。所以這一支的開頭刻意照 `add_analysis_note.py` 的順序：
+
+```
+設定檔 → 掛 script_utils → start()（匯入 fa_helper）→ 才 import script_utils
+```
+
+`start()` 之前不做任何會失敗的事，而 import 失敗**不在那裡爆掉**，是記下來等
+`main()`／`host_main()` 用 `fa.log()` 講出來。以前是「檢查不過就 `sys.exit(2)`」，
+在那個系統上等於無聲地結束。
+
+開頭還會印一行環境交代 —— 「跑不起來」的原因多半就在這一行裡：
+
+```
+[INFO ] 環境     : python=/usr/bin/python3｜script_utils=/opt/pps2｜tools=/opt/pps2
+```
+
+三種會擋住它、而且**現在都講得出來**的情形：
+
+| 看到什麼 | 怎麼修 |
+|---|---|
+| `找不到 script_utils。把那個資料夾放到 … 旁邊` | 把 `script_utils/` 放到那個 `.py` 旁邊，或填 `UTILS_PATH` |
+| `script_utils 找到了（…），但 import 不起來：cannot import name 'jira_utils'` | 那份 `script_utils` 少了 `jira_utils.py`（它可能是為了別的腳本先佈上去的）|
+| `那一份 script_utils 的 jira_utils 沒有 add_issue_attachment() —— 太舊了` | `add_issue_attachment()` 是後來才加的，換成和這個 branch 同一版 |
+
+第三種特別值得先問：import 得到不代表是夠新的那一份，不先檢查的話前面幾步全部
+跑完、圖都畫好了，才在最後一步丟 `AttributeError`。
 
 ### script_utils 放哪
 
