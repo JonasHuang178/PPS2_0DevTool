@@ -164,8 +164,15 @@
 
 # attachments 的版型。{name} 換成檔名、{width}／{height} 換成下面兩個值。
 #
+# **`\n` 會換成真正的換行**（設定檔一行一個設定，所以多行的值只能這樣寫）。
+# 要字面的反斜線加 n 就寫 `\\n`。
+#
 # ⚠️ 內嵌那一行的 `!` 後面**不可以有空白**，檔名和 width 之間是 `|`（直線）不是
 # `l`（小寫 L）。打錯的話 Jira 不會把它當巨集，票上會看到字面的文字。
+#
+# 表名裡有中括號（`[CFW]`）的時候，`[^檔名]` 這一行可能被 Jira 的連結語法咬到
+# （巢狀的中括號）—— 真的壞掉就只留內嵌那一行：
+#   EMIT_ITEM_FORMAT = !{name}|width={width},height={height}!
 #EMIT_ITEM_FORMAT = - [^{name}]\n!{name}|width={width},height={height}!
 
 # 內嵌圖的顯示尺寸。

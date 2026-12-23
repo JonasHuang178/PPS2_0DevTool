@@ -3245,7 +3245,15 @@ run id 底下。
 `l`（小寫 L）—— 打錯的話 Jira 不當它是巨集，票上會看到字面的文字。
 
 版型在設定區：`EMIT_ITEM_FORMAT`（`{name}`／`{width}`／`{height}`）、
-`EMIT_IMAGE_WIDTH`、`EMIT_IMAGE_HEIGHT`、`EMIT_ITEM_JOIN`。
+`EMIT_IMAGE_WIDTH`、`EMIT_IMAGE_HEIGHT`、`EMIT_ITEM_JOIN`。寫在**設定檔**裡的時候
+`\n` 會換成真正的換行（設定檔一行一個設定，多行的值只能這樣寫）。
+
+表名裡有中括號（`Support List Result [CFW]` → `…_[CFW].png`）的時候，`[^檔名]`
+那一行有可能被 Jira 的連結語法咬到（`[` 巢狀）。真的壞掉就只留內嵌那一行：
+
+```
+EMIT_ITEM_FORMAT = !{name}|width={width},height={height}!
+```
 
 **引用的是「真的在那張單上」的那一份，照頁面順序** —— 包含這一次跳過的（它本來
 就在票上），**不包含傳不上去的**（票上引用一個不存在的附件會變成一張破圖）。

@@ -327,6 +327,22 @@ def _as_int(value):
     return int(value.strip())
 
 
+def _as_text(value):
+    r"""設定檔裡的 \n 與 \t 換成真正的換行與 tab。
+
+    設定檔是**一行一個設定**，所以多行的值寫不進去 —— 而 EMIT_ITEM_FORMAT 本來
+    就是兩行的東西（附件連結一行、內嵌圖一行）。不解的話 `\n` 會原樣留在字串裡，
+    票上就看到字面的 `\n`，而那是用眼睛看設定檔**看不出來**的。
+
+    不用 codecs 的 unicode_escape：它會把中文（UTF-8 的位元組）解壞。只換這兩個
+    就夠，`\\n` 想要字面的反斜線加 n 的人自己寫 `\\\\n`。
+    """
+    return (value.replace("\\\\", "\x00")
+                 .replace("\\n", "\n")
+                 .replace("\\t", "\t")
+                 .replace("\x00", "\\"))
+
+
 # 設定檔管得到哪些名字。值是轉型別的函式，None＝照字串收。
 #
 # 沒列在這裡的名字只能改這個檔案的設定區 —— 它們不是「每台機器不一樣」的東西。
@@ -353,10 +369,10 @@ _CONFIG_KEYS = {
     "HOST_EMIT_ON_FAIL": None,
     "EMIT_MODE": None,
     "EMIT_HELLO": None,
-    "EMIT_ITEM_FORMAT": None,
+    "EMIT_ITEM_FORMAT": _as_text,
     "EMIT_IMAGE_WIDTH": _as_int,
     "EMIT_IMAGE_HEIGHT": _as_int,
-    "EMIT_ITEM_JOIN": None,
+    "EMIT_ITEM_JOIN": _as_text,
     "SKIP_EXISTING": _as_bool,
     "RUN_PNG_ONLY": _as_bool,
     "RUN_ALL_PATTERNS": _as_bool,
