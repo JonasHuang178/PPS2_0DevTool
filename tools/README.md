@@ -3323,6 +3323,22 @@ python attach_variadic_tables.py --selftest
 
 host 模式啟動失敗的時候，同一份報告也會寫進 `boot.log`。
 
+#### 「卡在 run：跑圖那一步沒跑成」
+
+`boot.log`／`fa.log` 說這一句，表示 `run_variadic_tables.py` 回了 **2**。它回 2
+只有四種原因，而**它自己都印了診斷** —— 失敗的時候那幾行會往上送（最後
+`CHILD_TAIL_ON_FAIL` 行，預設 20），前面標著 `|`：
+
+| 它說什麼 | 成因 | 怎麼修 |
+|---|---|---|
+| `一次都沒跑 —— 這份產物裡沒有這隻 log 要做的事` ＋ `沒有一列的 Pattern 對得上` | **最常見**：頁面上 `Pattern` 欄和這份 log 的 pattern name 對不上 | 改頁面那一格，或設定 `RUN_ALL_PATTERNS = true` 把篩選關掉 |
+| `沒有命令列入口 / 認不得這些旗標 —— checkout 太舊` | 消費端那兩支太舊 | 更新 `add-log-info-tab` |
+| `不收空的規則陣列 —— checkout 太舊` | 同上（`--rules []` 那個 commit）| 同上 |
+| `讀不開 … / 不像 get_variadic_tables.py 的產物` | 第 3 步的產物壞了 | 看第 3 步自己的訊息 |
+
+第一種的那幾行會直接把兩邊的值印出來（`頁面上寫的是：…`、`這份 log 的 '…'`），
+所以一眼看得出是哪一邊要改。
+
 #### `exit 2` 而且一行訊息都沒有
 
 那條路是這樣的：那個系統**不給參數**把它叫起來 → `import fa_helper` 失敗 → 它

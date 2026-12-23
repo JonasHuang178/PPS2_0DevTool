@@ -158,6 +158,16 @@ UPLOAD_SUFFIX = (".png",)
 # 設成 False 就每次都傳（那張單上會有兩份）。
 SKIP_EXISTING = True
 
+# 不照 Pattern 挑列，整份產物都跑（＝給跑圖那一步 --all-patterns）。
+#
+# 跑圖那一支預設把頁面上的 `Pattern` 欄當成「這一列適用於哪一隻 log」，拿它和
+# log 判定下一行的 **pattern name** 比。那個假設不成立的時候（那一欄寫的是別的
+# 東西、或是頁面就是要對所有 log 都套），**一列都挑不到 → 它回 2 → 這一支回 2
+# 並且說「跑圖那一步沒跑成」**。
+#
+# 設成 true 就把那個篩選整個關掉。
+RUN_ALL_PATTERNS = False
+
 # 要不要叫消費端只產 PNG（不產 .txt）。預設 False —— `.txt` 不上傳，但留在這
 # 一次的資料夾裡是出事時的線索（圖上看不出來的空白、對齊都在那裡面）。
 RUN_PNG_ONLY = False
@@ -175,6 +185,17 @@ RUN_PNG_ONLY = False
 #
 # 填 add_analysis_note.py（或 fa_helper.py）所在的那個資料夾就行。
 HOST_MODULE_PATH = ""
+
+# 子行程失敗的時候，把它自己輸出的最後幾行往上送（fa.log 與 boot.log）。
+#
+# 為什麼要有這一個：那兩支**自己把原因印得很清楚**（哪一列對不上、哪個標題在這份
+# log 裡沒有、那一份 checkout 太舊…），但那些話走的是它們的 stdout／stderr，
+# 被這一支收進 run.log 的 DEBUG 裡。於是那個系統上看到的只有「跑圖那一步沒跑成」
+# —— 真正的原因在磁碟上，而看訊息的人不知道要去翻。
+#
+# 只在**失敗**的時候送，而且只送最後幾行（開了 -v 的話那份輸出有上百行，整份
+# 送過去會把那個系統的畫面洗掉）。設成 0 就不送。
+CHILD_TAIL_ON_FAIL = 20
 
 # 最早的那幾行訊息寫到哪個檔（在 fa.log 接上之前就寫）。相對路徑是相對於
 # HOST_LOG_DIR，**HOST_LOG_DIR 沒填就寫在這個 .py 旁邊**。留空＝不寫。
@@ -308,6 +329,7 @@ _CONFIG_KEYS = {
     "HOST_LOG_DIR": None,
     "HOST_MODULE_PATH": None,
     "BOOT_LOG_NAME": None,
+    "CHILD_TAIL_ON_FAIL": _as_int,
     "HOST_VERBOSE": _as_bool,
     "HOST_FILE_VERBOSE": _as_bool,
     "HOST_EMIT_ON_FAIL": None,
@@ -315,6 +337,7 @@ _CONFIG_KEYS = {
     "EMIT_HELLO": None,
     "SKIP_EXISTING": _as_bool,
     "RUN_PNG_ONLY": _as_bool,
+    "RUN_ALL_PATTERNS": _as_bool,
 }
 
 # 這幾個名字是 get_variadic_tables.py 的。同一份設定檔兩支共用的時候，這一支
@@ -867,6 +890,23 @@ def _run_step(number, title, argv):
 
     if done.returncode:
         _say("warn", "第 %d 步回了 %d", (number, done.returncode))
+
+        # 那一支自己印的原因往上送。它說的比這一支準 —— 這一支只知道「回了 2」，
+        # 它知道是哪一列對不上、哪個標題不在這份 log 裡、還是那一份 checkout
+        # 太舊。
+        tail = [one for one in text.splitlines() if one.strip()]
+        if CHILD_TAIL_ON_FAIL and tail:
+            cut = tail[-CHILD_TAIL_ON_FAIL:]
+            if len(tail) > len(cut):
+                _say("error", "  （%s 自己說的，最後 %d 行；全文在 %s）",
+                     (os.path.basename(argv[1]), len(cut), RUN_LOG_NAME))
+            else:
+                _say("error", "  （%s 自己說的）",
+                     (os.path.basename(argv[1]),))
+            for one in cut:
+                _say("error", "  | %s", (one,))
+                _boot_log("  | %s" % one)
+
     return done.returncode
 
 
@@ -1132,6 +1172,8 @@ def flow(issue_key, log_path, folder, script_dir="", upload_enabled=True,
             "--manifest", manifest_path]
     if script_dir or SCRIPT_DIR:
         argv += ["--script-dir", script_dir or SCRIPT_DIR]
+    if RUN_ALL_PATTERNS:
+        argv += ["--all-patterns"]
     if RUN_PNG_ONLY:
         argv += ["--png-only"]
     if HOST_FILE_VERBOSE:
