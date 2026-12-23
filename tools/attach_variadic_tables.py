@@ -862,16 +862,25 @@ def _out_dir(day, leaf, given=""):
     return None, False, leaf
 
 
-def _write_runs_index(folder, record):
+def _write_runs_index(folder, record, temporary=False):
     """一次一行寫進日期那一層的 runs.jsonl。
 
     附加寫入（"a"）而且一次一行：兩次執行同時結束也不會切掉對方。失敗只少一份
     線索，不該讓這一次失敗，所以例外吞掉。
+
+    **臨時資料夾那一條例外：寫在資料夾裡面。** 平常的佈局是
+    `<HOST_LOG_DIR>/<日期>/<時間-單號>/`，索引寫在上一層（日期那一層）剛好是
+    「這一天每一次執行各一行」。但 HOST_LOG_DIR 沒填的時候資料夾是
+    `tempfile.mkdtemp()` 給的 `/tmp/variadic-XXXX`，它的上一層是 **/tmp** ——
+    索引就會寫成 `/tmp/runs.jsonl`：
+      * 跑的人永遠不會去那裡找
+      * 那是所有人都寫得到的地方（別人先放一個同名的符號連結就有樂子了）
+    所以臨時模式改寫進資料夾裡，那一次的東西全部待在一起。
     """
     if not RUNS_INDEX_NAME or not folder:
         return
-    path = os.path.join(os.path.dirname(folder.rstrip(os.sep)),
-                        RUNS_INDEX_NAME)
+    root = folder if temporary else os.path.dirname(folder.rstrip(os.sep))
+    path = os.path.join(root, RUNS_INDEX_NAME)
     try:
         with open(path, "a", encoding="utf-8") as handle:
             handle.write(json.dumps(record, ensure_ascii=False) + "\n")
@@ -1577,8 +1586,8 @@ def _write_result(record):
         _say("error", "寫不出 %s：%s", (target, exc))
 
 
-def _finish(folder, record):
-    _write_runs_index(folder, record)
+def _finish(folder, record, temporary=False):
+    _write_runs_index(folder, record, temporary)
     _close_run_log()
 
 
@@ -1683,7 +1692,7 @@ def run_once(issue_key, log_path, out_dir="", script_dir="",
         for one in _errors[:3]:
             _boot_log("  %s" % one)
 
-    _finish(folder, record)
+    _finish(folder, record, temporary)
     return exit_code
 
 
