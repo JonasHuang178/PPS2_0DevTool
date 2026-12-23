@@ -1281,6 +1281,16 @@ def run_once(issue_key, log_path, out_dir="", script_dir="",
 
     _say("info", "這一次回 %d（上傳 %d、跳過 %d、傳不上去 %d、沒有圖 %d）",
          (code, len(done), len(skipped), len(failed), len(missing)))
+
+    # 失敗的時候**再寫一行到 boot.log**。run.log 和 runs.jsonl 都在這一次的
+    # 資料夾裡，而「它說 exit N」的下一步是去找那個資料夾在哪 —— boot.log 的
+    # 位置是固定的（HOST_LOG_DIR 或這個 .py 旁邊），所以那一行就是入口。
+    if code:
+        _boot_log("%s 回 %d（卡在 %s）：%s"
+                  % (_run_id or "(沒有 run id)", code, stage or "?", folder))
+        for one in _errors[:3]:
+            _boot_log("  %s" % one)
+
     _finish(folder, record)
     return code
 
@@ -1293,6 +1303,11 @@ def host_main():
     擋在這裡的話那一次在索引上不存在，而「這一次失敗了」正是之後要查的事。
     """
     if not _check_imports():
+        # 那個系統上看不到 stdout，所以報告不是印給它看的 —— 是寫進 boot.log，
+        # 讓「它說 exit 2」的下一步有東西可以看。
+        _boot_log("host 模式啟動失敗，下面是 --selftest 的結果：")
+        for line in _selftest_lines():
+            _boot_log(line)
         return 2
 
     # 一行環境交代。那個系統上「跑不起來」最常見的原因都在這一行裡 ——
@@ -1303,6 +1318,130 @@ def host_main():
 
     payload = _fa.payload()
     return run_once(_fa.issue_key(payload), _fa.log_file())
+
+
+def _selftest_rows():
+    """把「跑不起來」的每一個可能成因一次查完。回 [(過了沒, 名字, 細節), …]。
+
+    為什麼要有這一支：那個系統上只看得到退出碼和 `fa.log()`，而「exit 2」可以
+    來自六七個地方。與其一次猜一個、改一行、再上傳一次，不如在**同一台機器、
+    同一個 Python、同一個資料夾**裡把環境整個攤開來看。
+
+    它不碰 Confluence、不碰 Jira、不動任何檔案 —— 只回答「該在的東西在不在」。
+    """
+    rows = []
+
+    def check(name, ok, detail):
+        rows.append((bool(ok), name, detail))
+
+    check("python", True, sys.version.split()[0] + "｜" +
+          (sys.executable or "(sys.executable 是空的！子行程會叫不動)"))
+    check("這個 .py", True, os.path.abspath(__file__))
+    try:
+        check("工作目錄", True, os.getcwd())
+    except OSError as exc:
+        check("工作目錄", False, str(exc))
+
+    # --- fa_helper -------------------------------------------------------
+    where = [one for one in _host_candidates()
+             if os.path.isfile(os.path.join(one, HOST_MODULE + ".py"))]
+    if _fa is not None:
+        check(HOST_MODULE, True, "匯得到：%s"
+              % getattr(_fa, "__file__", "(沒有 __file__)"))
+    elif where:
+        check(HOST_MODULE, False,
+              "%s.py 在 %s，但匯不動：%s"
+              % (HOST_MODULE, where[0], _HOST_IMPORT_ERROR or "?"))
+    else:
+        check(HOST_MODULE, False,
+              "找不到（命令列模式不需要它）。找過：%s"
+              % "、".join(_host_candidates()))
+
+    # --- script_utils ----------------------------------------------------
+    root = _utils_root()
+    check("script_utils", root, root or
+          "找不到。找過：%s、%s" % (_utils_parent(),
+                                  os.path.join(_REPO_ROOT, "scripts")))
+    check("  logger", logger is not None,
+          getattr(logger, "__file__", _IMPORT_ERROR or "沒有"))
+    check("  jira_utils", jira_utils is not None,
+          getattr(jira_utils, "__file__", _IMPORT_ERROR or "沒有"))
+    if jira_utils is not None:
+        check("  add_issue_attachment()",
+              hasattr(jira_utils, "add_issue_attachment"),
+              "有" if hasattr(jira_utils, "add_issue_attachment")
+              else "沒有 —— 那一份 script_utils 太舊")
+    check("  requests", *_probe("requests",
+                                "—— jira_utils 要它才連得上 Jira"))
+
+    # --- 那幾支腳本 -------------------------------------------------------
+    for name in (GET_SCRIPT, RUN_SCRIPT):
+        full = _tool(name)
+        check("  " + name, os.path.isfile(full), full)
+
+    folder = SCRIPT_DIR or "(交給 run_variadic_tables.py 的預設)"
+    if SCRIPT_DIR:
+        for name in ("parsing_VariadicTable.py",
+                     "parsing_VariadicTable_Highlight.py"):
+            full = os.path.join(SCRIPT_DIR, name)
+            check("  " + name, os.path.isfile(full), full)
+    else:
+        check("  消費端那兩支", True, folder)
+
+    check("  Pillow", *_probe(
+        "PIL", "—— 消費端畫不出 PNG（而且它那時候的退出碼是 0）。"
+               "要裝在**跑子行程的那個 python** 裡"))
+
+    # --- 設定 -------------------------------------------------------------
+    path = _config_file()
+    check("設定檔", os.path.isfile(path),
+          path + ("" if os.path.isfile(path) else "（不在 —— 用設定區的值）"))
+    blank = [name for name, example in _PLACEHOLDERS.items()
+             if globals().get(name) == example]
+    check("  Jira 的設定", not blank,
+          "還是範本值：%s" % "、".join(blank) if blank else "填好了")
+    check("  Confluence 那一組", True,
+          "填在這一份裡，會轉給收表那一步" if _share_config()
+          else "不在這一份裡 —— 收表那一支讀它自己的 get_variadic_tables.conf")
+    check("  HOST_LOG_DIR", True, HOST_LOG_DIR or
+          "(空的 —— 每次跑開臨時資料夾，出事之後多半已經被清掉了)")
+
+    return rows
+
+
+def _selftest_lines():
+    """selftest 的結果，一行一個字串。"""
+    return ["[%s] %-24s %s" % ("v" if ok else "x", name, detail)
+            for ok, name, detail in _selftest_rows()]
+
+
+def selftest():
+    """印出來給人看。回 0＝都過。"""
+    rows = _selftest_rows()
+    bad = 0
+    for ok, name, detail in rows:
+        if not ok:
+            bad += 1
+        sys.stdout.write("[%s] %-24s %s\n" % ("v" if ok else "x", name,
+                                               detail))
+    sys.stdout.write("\n%s\n" % ("都過了。" if not bad
+                                  else "有 %d 項沒過（上面 [x] 那幾行）。"
+                                       % bad))
+    return 1 if bad else 0
+
+
+def _probe(name, missing_note):
+    """那個套件在不在。回 (在不在, 要印的字)。
+
+    真的 import 一次，不用 find_spec —— 「裝了但壞了」（相依缺一半）也要算進
+    「不在」，而那只有真的 import 才看得出來。
+    """
+    try:
+        module = __import__(name)
+    except Exception as exc:                     # noqa: BLE001
+        return False, "沒有（%s: %s）%s" % (type(exc).__name__, exc,
+                                           missing_note)
+    return True, getattr(module, "__version__", "有")
 
 
 def _no_host_report():
@@ -1366,12 +1505,20 @@ def main():
     parser.add_argument("--page", help="轉給收表那一步：改讀別的頁面 id")
     parser.add_argument("--file", help="轉給收表那一步：離線解析存下來的 "
                                       "storage 檔，不連 Confluence")
+    parser.add_argument("--selftest", action="store_true",
+                        help="把「跑不起來」的每一個可能成因查一遍並印出來，"
+                             "什麼都不跑、什麼都不碰。回 0＝都過")
     parser.add_argument("--no-upload", action="store_true",
                         help="跑完就停，不真的傳到 Jira（只把會傳什麼、照什麼"
                              "順序印出來）")
     parser.add_argument("-v", "--verbose", action="store_true",
                         help="連 DEBUG 也印")
     args = parser.parse_args()
+
+    # --selftest 要在 _check_imports() **之前** —— 它存在的理由就是「有東西
+    # 搆不到」，那時候 _check_imports() 會先回 2，報告就印不出來了。
+    if args.selftest:
+        return selftest()
 
     if not _check_imports():
         return 2
@@ -1392,5 +1539,11 @@ def main():
 
 
 if __name__ == "__main__":
+    # --selftest 要擋在**分流之前**：host 模式不看 argv（那個系統一個參數都不
+    # 給），所以擺在 main() 裡的話，在「fa_helper 匯得到」的那台機器上就永遠
+    # 跑不到 —— 而那正是最需要它的那一台。
+    if "--selftest" in sys.argv[1:]:
+        sys.exit(selftest())
+
     # start() 已經在模組層叫過了（見「script_utils：start() 之後才 import」）。
     sys.exit(host_main() if _HOST_MODE else main())

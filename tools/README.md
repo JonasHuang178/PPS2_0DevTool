@@ -3293,6 +3293,36 @@ Jira **不保證附件面板怎麼排**（看票的人可以改成照檔名或�
 最後一種特別值得先問：import 得到不代表是夠新的那一份，不先檢查的話前面幾步全部
 跑完、圖都畫好了，才在最後一步丟 `AttributeError`。
 
+#### 先跑 `--selftest`
+
+「跑不起來」的時候**第一件事**：在那台機器上、那個 `.py` 旁邊、用同一個 Python 跑
+
+```bash
+python attach_variadic_tables.py --selftest
+```
+
+它什麼都不跑、什麼都不碰，只把每一個可能擋住它的東西查一遍：
+
+```
+[v] python                   3.11.4｜/usr/bin/python3
+[v] fa_helper                匯得到：/opt/pps2/fa_helper.py
+[v] script_utils             /opt/pps2
+[v]   jira_utils             /opt/pps2/script_utils/jira_utils.py
+[v]   add_issue_attachment() 有
+[v]   requests               2.31.0
+[x]   parsing_VariadicTable.py /opt/pps2/log_script/parsing_VariadicTable.py
+[v]   Pillow                 11.0.0
+[v] 設定檔                     /opt/pps2/attach_variadic_tables.conf
+[x]   Jira 的設定              還是範本值：JIRA_TOKEN
+
+有 2 項沒過（上面 [x] 那幾行）。
+```
+
+回 0＝都過。**`--selftest` 在 host 模式下也認得**（它擋在分流之前）—— 不然在
+「`fa_helper` 匯得到」的那台機器上就永遠跑不到它，而那正是最需要它的那一台。
+
+host 模式啟動失敗的時候，同一份報告也會寫進 `boot.log`。
+
 #### `exit 2` 而且一行訊息都沒有
 
 那條路是這樣的：那個系統**不給參數**把它叫起來 → `import fa_helper` 失敗 → 它
@@ -3406,6 +3436,7 @@ python attach_variadic_tables.py                         # 一個參數都不給
 | `--out-dir` | 這一次的東西放哪（預設看 `HOST_LOG_DIR`）|
 | `--script-dir` | 消費端那兩支在哪 |
 | `--page` / `--file` | 轉給收表那一步（`--file` 是離線解析，不連 Confluence）|
+| `--selftest` | 把每一個可能擋住它的東西查一遍並印出來，什麼都不跑。**host 模式也認得** |
 | `--no-upload` | 跑完就停，不真的傳 —— 只把會傳什麼、照什麼順序印出來。這時**不檢查 Jira 的設定**（它根本不碰 Jira）|
 | `-v` | 連 DEBUG 也印 |
 
