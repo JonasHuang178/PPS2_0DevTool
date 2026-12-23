@@ -164,6 +164,27 @@ RUN_PNG_ONLY = False
 
 # --- 那個系統上（host 模式） ----------------------------------------------
 
+# fa_helper.py 在哪個資料夾。留空＝只靠 Python 自己的搜尋路徑（跑腳本的時候，
+# `sys.path[0]` 就是**那個 .py 所在的資料夾**）。
+#
+# 為什麼需要這一個：`add_analysis_note.py` 跑得起來、這一支「exit 2 而且什麼都
+# 沒說」，最可能的成因就是**兩支不在同一個資料夾**，而 fa_helper.py 只在那一支
+# 旁邊。那時候這一支的 `import fa_helper` 會失敗 → 它以為自己是在命令列上跑 →
+# 沒有 --issue／--log → argparse 印一行 usage 到 stderr 並且 exit 2，而那個系統
+# 看不到 stderr。
+#
+# 填 add_analysis_note.py（或 fa_helper.py）所在的那個資料夾就行。
+HOST_MODULE_PATH = ""
+
+# 最早的那幾行訊息寫到哪個檔（在 fa.log 接上之前就寫）。相對路徑是相對於
+# HOST_LOG_DIR，**HOST_LOG_DIR 沒填就寫在這個 .py 旁邊**。留空＝不寫。
+#
+# 只有出事的時候才會寫到它，所以平常不會長出這個檔。
+#
+# 為什麼要有它：`fa.log()` 接上之前出的事，那個系統上一行都看不到。有這一份的話
+# 「exit 2 而且什麼都沒說」至少在磁碟上留得下原因。
+BOOT_LOG_NAME = "boot.log"
+
 # run.log、runs.jsonl、產物、圖放哪。
 #   ""（預設）  每一次跑開一個臨時資料夾
 #   路徑        就放這裡，底下再分日期與那一次
@@ -285,6 +306,8 @@ _CONFIG_KEYS = {
     "TIMEOUT_SECONDS": _as_int,
     "SCRIPT_DIR": None,
     "HOST_LOG_DIR": None,
+    "HOST_MODULE_PATH": None,
+    "BOOT_LOG_NAME": None,
     "HOST_VERBOSE": _as_bool,
     "HOST_FILE_VERBOSE": _as_bool,
     "HOST_EMIT_ON_FAIL": None,
@@ -444,10 +467,56 @@ _mount_utils()
 HOST_MODULE = "fa_helper"
 
 _fa = None          # fa_helper 本身。host 模式才有值。
+_HOST_IMPORT_ERROR = ""  # fa_helper 匯不動的原因。匯得動就是空的。
 _run_id = ""        # 每一行訊息的前綴，也是磁碟上的路徑。
 _log_handle = None  # run.log 的檔案物件。開得成才有值。
 _log_pending = []   # run.log 還沒開之前的訊息，開好之後補寫進去。
 _errors = []        # 這一次喊過的 ERROR，失敗時 emit 的就是它們。
+
+
+def _boot_log(message):
+    """在 fa.log 接上之前，先把一行寫到磁碟上。
+
+    那個系統看不到 stderr，而「exit 2 而且什麼都沒說」正是這種還沒接上通道就
+    結束的情形 —— 所以最早的那幾行要有地方可以留。寫不出來就算了（這一支不能
+    因為寫不了 log 而失敗）。
+    """
+    if not BOOT_LOG_NAME:
+        return
+    # HOST_LOG_DIR 沒填就寫在這個 .py 旁邊 —— 這幾行只在出事時才寫，而「出事」
+    # 正是最需要它的時候；放在腳本旁邊最好找（那個資料夾唯讀的話就寫不成，而
+    # 寫不成也不該讓這一支失敗）。
+    path = BOOT_LOG_NAME if os.path.isabs(BOOT_LOG_NAME) \
+        else os.path.join(HOST_LOG_DIR or _HERE, BOOT_LOG_NAME)
+    try:
+        folder = os.path.dirname(path)
+        if folder and not os.path.isdir(folder):
+            os.makedirs(folder)
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write("[%s] %s\n"
+                         % (datetime.datetime.now()
+                            .strftime("%Y-%m-%d %H:%M:%S"), message))
+    except Exception:               # noqa: BLE001
+        pass
+
+
+def _host_candidates():
+    """去哪裡找 fa_helper。順序就是優先序。
+
+    `sys.path` 本來就有「這個 .py 所在的資料夾」（跑腳本時的 sys.path[0]），所以
+    同一個資料夾的情形不必管。這裡多找的是**上一層**和**工作目錄** —— 那一支和
+    這一支不在同一層、而 fa_helper 只在那一支旁邊的時候，差的就是這一條。
+    """
+    out = []
+    if HOST_MODULE_PATH:
+        out.append(HOST_MODULE_PATH)
+    out.append(_HERE)
+    out.append(_REPO_ROOT)                      # 上一層
+    try:
+        out.append(os.getcwd())
+    except OSError:
+        pass
+    return [one for one in out if one and os.path.isdir(one)]
 
 
 def start():
@@ -462,11 +531,32 @@ def start():
     所以這裡只做 `__import__`，不碰 logger（那時候它還沒 import）。logger 的
     轉接在 import 成功之後由 _install_logger() 做。
     """
-    global _fa
+    global _fa, _HOST_IMPORT_ERROR
+
+    for where in _host_candidates():
+        if where not in sys.path:
+            sys.path.append(where)      # append：不要蓋掉任何既有的模組
 
     try:
         _fa = __import__(HOST_MODULE)
-    except ImportError:
+    except ImportError as exc:
+        # 兩種完全不同的情形，訊息要分得出來：
+        #   模組根本不在        → 這一支是在命令列上跑的（正常）
+        #   在、但它自己匯不動   → **那是個問題**，而且以前會被當成前一種，
+        #                        無聲地掉進命令列模式然後 exit 2
+        _HOST_IMPORT_ERROR = str(exc)
+        found = [os.path.join(one, HOST_MODULE + ".py")
+                 for one in _host_candidates()
+                 if os.path.isfile(os.path.join(one, HOST_MODULE + ".py"))]
+        if found:
+            _boot_log("%s.py 在 %s，但匯不動：%s"
+                      % (HOST_MODULE, found[0], exc))
+        return False
+    except Exception as exc:            # noqa: BLE001
+        # fa_helper 自己在 import 的時候爆掉（不是 ImportError）。吞掉會變成
+        # 「以為在命令列上跑」，而那是最難查的一種。
+        _HOST_IMPORT_ERROR = "%s: %s" % (type(exc).__name__, exc)
+        _boot_log("%s 匯入時爆掉：%s" % (HOST_MODULE, _HOST_IMPORT_ERROR))
         return False
     return True
 
@@ -1215,8 +1305,48 @@ def host_main():
     return run_once(_fa.issue_key(payload), _fa.log_file())
 
 
+def _no_host_report():
+    """一個參數都沒有、而 fa_helper 又匯不到 —— 把這件事講到看得見。
+
+    這就是「exit 2 而且什麼都沒說」的那一條路：那個系統不給參數地叫起來，這一支
+    卻以為自己在命令列上跑，於是 argparse 印一行 usage 到 **stderr**（那邊看不到）
+    並且 exit 2。
+
+    訊息同時寫 stderr 和 boot.log —— 兩個通道都走，因為在這個時間點我們還不知道
+    哪一個看得到。
+    """
+    lines = [
+        "這一支是不給參數叫起來的（那個系統的叫法），但 `import %s` 失敗 ——"
+        " 所以它不知道自己在 host 模式。" % HOST_MODULE,
+        "原因：%s" % (_HOST_IMPORT_ERROR or "找不到那個模組"),
+        "找過這幾個資料夾：",
+    ]
+    for one in _host_candidates():
+        mark = "有" if os.path.isfile(
+            os.path.join(one, HOST_MODULE + ".py")) else "沒有"
+        lines.append("  [%s] %s" % (mark, one))
+    lines += [
+        "最常見的成因：這一支和 add_analysis_note.py **不在同一個資料夾**，而"
+        " %s.py 只在那一支旁邊。" % HOST_MODULE,
+        "解法二選一：把這一支搬過去，或是在 %s 裡填"
+        " HOST_MODULE_PATH = <那個資料夾>。" % _CONFIG_NAME,
+        "（在本機手動跑的話，給 --issue 和 --log 就是命令列模式，不需要 %s。）"
+        % HOST_MODULE,
+    ]
+
+    for one in lines:
+        sys.stderr.write(one + "\n")
+        _boot_log(one)
+    return 2
+
+
 def main():
     import argparse
+
+    # 一個參數都沒有＝那個系統的叫法。走到這裡表示 fa_helper 匯不到，而 argparse
+    # 接下來只會印一行 usage 到 stderr 然後 exit 2 —— 那正是「什麼都沒說」。
+    if len(sys.argv) <= 1:
+        return _no_host_report()
 
     parser = argparse.ArgumentParser(
         description="把 Variadic Table 的圖掛到那張 Jira 單上（host 模式用的"

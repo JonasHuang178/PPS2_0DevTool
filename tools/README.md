@@ -3281,16 +3281,41 @@ Jira **不保證附件面板怎麼排**（看票的人可以改成照檔名或�
 [INFO ] 環境     : python=/usr/bin/python3｜script_utils=/opt/pps2｜tools=/opt/pps2
 ```
 
-三種會擋住它、而且**現在都講得出來**的情形：
+四種會擋住它、而且**現在都講得出來**的情形：
 
 | 看到什麼 | 怎麼修 |
 |---|---|
+| `這一支是不給參數叫起來的…但 import fa_helper 失敗` | 見下一段 |
 | `找不到 script_utils。把那個資料夾放到 … 旁邊` | 把 `script_utils/` 放到那個 `.py` 旁邊，或填 `UTILS_PATH` |
 | `script_utils 找到了（…），但 import 不起來：cannot import name 'jira_utils'` | 那份 `script_utils` 少了 `jira_utils.py`（它可能是為了別的腳本先佈上去的）|
 | `那一份 script_utils 的 jira_utils 沒有 add_issue_attachment() —— 太舊了` | `add_issue_attachment()` 是後來才加的，換成和這個 branch 同一版 |
 
-第三種特別值得先問：import 得到不代表是夠新的那一份，不先檢查的話前面幾步全部
+最後一種特別值得先問：import 得到不代表是夠新的那一份，不先檢查的話前面幾步全部
 跑完、圖都畫好了，才在最後一步丟 `AttributeError`。
+
+#### `exit 2` 而且一行訊息都沒有
+
+那條路是這樣的：那個系統**不給參數**把它叫起來 → `import fa_helper` 失敗 → 它
+以為自己在命令列上跑 → 沒有 `--issue`／`--log` → **argparse 印一行 usage 到
+stderr 然後 `exit 2`**，而那邊看不到 stderr。
+
+最常見的成因：這一支和 `add_analysis_note.py` **不在同一個資料夾**，而
+`fa_helper.py` 只在那一支旁邊（`sys.path[0]` 是「被叫起來的那個 `.py` 所在的
+資料夾」，所以兩支的搜尋路徑不一樣）。
+
+現在改成：
+
+* `start()` 多找幾個地方 —— `HOST_MODULE_PATH`（新設定）、這個 `.py` 旁邊、
+  **上一層**、工作目錄。
+* 一個參數都沒有、而 `fa_helper` 又匯不到的時候**不走 argparse**，改印一段話：
+  找過哪幾個資料夾、每一個有沒有那個檔、原因是什麼、怎麼修。
+* `fa_helper.py` **在、但它自己匯不動**（它 import 了別的東西而那個東西不在）
+  以前會被當成「不是 host 模式」而無聲地掉進命令列模式 —— 現在分得出來，而且
+  把原話帶出來。
+* 這幾行同時寫進 **`boot.log`**（`BOOT_LOG_NAME`）：`HOST_LOG_DIR` 底下，沒填
+  就寫在那個 `.py` 旁邊。**只有出事的時候才寫**，所以平常不會長出這個檔。
+
+所以下一次 `exit 2`，磁碟上一定留得下原因 —— 先看 `boot.log`。
 
 ### script_utils 放哪
 
