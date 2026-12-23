@@ -44,13 +44,16 @@
 # 三個路徑。版控裡的佈局（tools/ 和 scripts/ 同一層）和佈署到那個系統上的
 # 佈局多半不一樣，所以它們歸設定檔管 —— 不然每次佈署都得改那個 .py 本身。
 
-# script_utils 在哪。留空＝這個 .py 的上一層底下的 scripts/。
+# script_utils 在哪。**留空＝這個 .py 旁邊**（那個系統上的佈局）；在專案原樹裡
+# 跑的時候會自己多掛一條 ../scripts。所以「全部擠在同一個資料夾」這種佈署，
+# 這一行和下一行都不用填。
 #UTILS_PATH = /opt/pps2/scripts
 
 # get_variadic_tables.py 與 run_variadic_tables.py 在哪。留空＝這個 .py 旁邊。
 #
-# ⚠️ 那兩支自己也要找得到 script_utils（它們算的是「自己的上一層底下的
-# scripts/」），所以搬它們的時候整棵樹要一起搬。
+# 那兩支是用絕對路徑叫起來的，Python 會把它們所在的資料夾放在 sys.path[0]，
+# 所以只要 script_utils 也在那個資料夾（或在它的上一層底下的 scripts/），它們
+# 自己就找得到 —— 不必為它們另外設定什麼。
 #TOOLS_PATH = /opt/pps2/tools
 
 # 消費端那兩支（parsing_VariadicTable*.py）在哪。留空＝交給

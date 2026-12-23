@@ -3239,6 +3239,28 @@ Jira **不保證附件面板怎麼排**（看票的人可以改成照檔名或�
 「有幾張傳不上去」也走成功那一段，是因為**只報成功的那幾張等於在票上說謊** ——
 看票的人會以為圖齊了。
 
+### script_utils 放哪
+
+和 `add_analysis_note.py` 同一套：**預設就是那個 `.py` 旁邊**，不是版控裡的
+`../scripts`。那個系統上的佈局是「腳本和 `script_utils` 擺在同一個資料夾」，所以
+預設對準那一邊；在專案原樹裡跑的時候會自己多掛一條 `../scripts`，兩條都掛，誰在
+就用誰。找不到的時候講清楚要放哪：
+
+```
+找不到 script_utils。把那個資料夾放到 /opt/pps2/attach_variadic_tables.py 旁邊，
+或填最上面的 UTILS_PATH（也可以寫在 attach_variadic_tables.conf 裡）。
+```
+
+**那兩支子行程不必跟著設定**：它們是用絕對路徑叫起來的，Python 會把那個檔案所在
+的資料夾放在 `sys.path[0]`，所以「全部擠在同一個資料夾」這種佈署自己就成立 ——
+實測過，`UTILS_PATH` 與 `TOOLS_PATH` 兩行都空著照樣跑得完。
+
+⚠️ **不要替子行程設 `PYTHONPATH`。** 看起來很順手（這一支已經知道 script_utils
+在哪），但消費端那兩支的開頭是「先試 `from script_utils import logger`，失敗才
+往上找自己的樹」—— 餵一個 script_utils 給它，那個 try 就會成功，於是往上找的那
+一段不跑，而它還要 `from log_info import …`，那個只有它自己的樹裡才有。症狀是
+消費端丟 `ModuleNotFoundError: log_info`，看起來像那個 branch 壞了。
+
 ### 憑證
 
 `attach_variadic_tables.conf`（範本在

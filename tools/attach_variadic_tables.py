@@ -57,6 +57,17 @@
 留在各自那一支裡 —— Confluence 的權杖只有 `get_variadic_tables.conf` 知道，這
 一支只碰 Jira 的。
 
+## script_utils 放哪
+
+和 `add_analysis_note.py` 同一套（見「script_utils 掛在哪」那一段）：**預設就是
+這個檔案旁邊**，不是版控裡的 `../scripts`。那個系統上的佈局是「腳本和
+script_utils 擺在同一個資料夾」，所以預設對準那一邊；在專案原樹裡跑的時候再
+多掛一條 `../scripts`，兩條都掛，誰在就用誰。找不到的時候講清楚要放哪，不是
+丟一個 ImportError 出來。
+
+那兩支子行程**不必跟著設定**：它們是用絕對路徑叫起來的，Python 會把那個檔案
+所在的資料夾放在 `sys.path[0]`，所以同一個資料夾的佈局自己就成立。
+
 ## 憑證
 
 和那幾支同一套：**設定檔優先、設定區墊底**，設定檔是這個檔案旁邊的
@@ -86,7 +97,8 @@ import tempfile
 # 設定區
 # ===========================================================================
 
-# script_utils 在哪。留空＝這個檔案的上一層底下的 scripts/。
+# script_utils 在哪。**留空＝這個檔案旁邊**（那個系統上的佈局），在專案原樹裡
+# 跑的時候會自己多掛一條 ../scripts。見「script_utils 掛在哪」那一段。
 UTILS_PATH = ""
 
 # 那兩支工具在哪。留空＝這個檔案旁邊。
@@ -324,9 +336,69 @@ def _read_config():
     return out
 
 
-globals().update(_read_config())
+def _apply_config():
+    globals().update(_read_config())
 
-sys.path.insert(0, UTILS_PATH or os.path.join(_REPO_ROOT, "scripts"))
+
+# ===========================================================================
+# script_utils 掛在哪
+#
+# 和 add_analysis_note.py 同一套（那一支的「script_utils 掛在哪」那一段）：
+# **預設就是這個檔案旁邊**，而不是版控裡的 ../scripts。那個系統上的佈局是「腳本
+# 和 script_utils 放在同一個資料夾」，所以預設要對準那一邊；在專案原樹裡跑的
+# 時候再多掛一條 ../scripts。兩條都掛，誰在就用誰。
+# ===========================================================================
+
+def _utils_parent():
+    return UTILS_PATH or _HERE
+
+
+def _mount_utils():
+    """讓 `from script_utils import …` 找得到裝在這台機器上的那一份。
+
+    不靠 sys.path[0]：腳本被別的程式 import 進去的時候沒有那一條（本機用假的
+    fa_helper 驗 host 模式時就是這樣跑的）。所以自己算、自己掛。
+    """
+    where = _utils_parent()
+    if where not in sys.path:
+        sys.path.insert(0, where)
+    # 專案原樹裡跑的時候，script_utils 在 ../scripts 底下。
+    scripts = os.path.join(_REPO_ROOT, "scripts")
+    if os.path.isdir(os.path.join(scripts, "script_utils")) \
+            and scripts not in sys.path:
+        sys.path.insert(0, scripts)
+
+
+def _utils_root():
+    """真的找到 script_utils 的那一層；找不到回空字串。
+
+    子行程也要用它 —— 那兩支自己算的是「它們的上一層底下的 scripts/」，和這一支
+    的佈局不一定一樣，所以這裡把找到的那一層透過 PYTHONPATH 傳下去。
+    """
+    for where in (_utils_parent(), os.path.join(_REPO_ROOT, "scripts")):
+        if os.path.isdir(os.path.join(where, "script_utils")):
+            return where
+    return ""
+
+
+def _check_utils():
+    """script_utils 找不到的時候講清楚要放哪，而不是丟一個 ImportError。"""
+    if _utils_root():
+        return True
+    sys.stderr.write(
+        "找不到 script_utils。把那個資料夾放到 %s 旁邊，或填最上面的"
+        " UTILS_PATH（也可以寫在 %s 裡）。\n"
+        % (os.path.abspath(__file__), _CONFIG_NAME))
+    return False
+
+
+_apply_config()
+_mount_utils()
+
+# 這一支是**直接** import jira_utils 的（不像 add_analysis_note.py 把那四步
+# exec 進來、到那時候才 import），所以檢查要擺在 import 之前，不能等到 main()。
+if not _check_utils():
+    sys.exit(2)
 
 from script_utils import logger                     # noqa: E402
 from script_utils import jira_utils                 # noqa: E402
@@ -520,6 +592,21 @@ def _write_runs_index(folder, record):
 
 def _tool(name):
     return os.path.join(TOOLS_PATH or _HERE, name)
+
+
+# **不要**替子行程設 PYTHONPATH。
+#
+# 看起來很順手：這一支已經找到 script_utils 在哪，傳下去那兩支就一定搆得到。
+# 實測會壞事 —— 消費端那兩支的開頭是「先試 `from script_utils import logger`，
+# 失敗才往上找自己的樹」。PYTHONPATH 餵了一個 script_utils 給它，那個 try 就會
+# 成功，於是**往上找的那一段不跑**，而它還要 `from log_info import …`，那一個
+# 只有它自己的樹裡才有。症狀是消費端丟 ModuleNotFoundError: log_info，看起來
+# 像那個 branch 壞了。
+#
+# 而且本來就不需要：子行程是 `python <絕對路徑>/get_variadic_tables.py` 這樣叫
+# 的，Python 會把**那個檔案所在的資料夾**放在 sys.path[0]，所以「腳本和
+# script_utils 在同一個資料夾」的佈局自己就成立。要指到別處的那一份，那兩支各自
+# 的設定區裡也有 UTILS_PATH。
 
 
 def _run_step(number, title, argv):
