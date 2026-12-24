@@ -1,0 +1,214 @@
+# attach_variadic_tables.conf —— attach_variadic_tables.py 的外部設定檔
+#
+# 用法：複製到 attach_variadic_tables.py 的**同一層資料夾**，改名成
+#
+#     attach_variadic_tables.conf
+#
+# 然後 chmod 600（裡面有權杖）：
+#
+#     cp samples/attach_variadic_tables.conf.example attach_variadic_tables.conf
+#     chmod 600 attach_variadic_tables.conf
+#
+# 優先序：**這個檔案 → attach_variadic_tables.py 的設定區**。檔案不在不是
+# 錯誤，那時候就是設定區說了算。
+#
+#
+# ## 為什麼整份都是註解掉的
+#
+# 因為**取消註解但沒改值，會蓋掉你設定區裡填好的真值**。這個檔案裡的
+# JIRA_URL 是範例站台，不是你的站台 —— 蓋掉之後最後一步會回 401 或 404，而
+# 那時候圖都畫好了，訊息看起來像 Jira 壞掉。
+#
+# 所以：**要哪一行，就把那一行的 # 拿掉並且填上你的值。** 還留著範本值的話，
+# 腳本會在上傳之前就喊停並且指出是哪幾個（--no-upload 不檢查，它不碰 Jira）。
+#
+#
+# ## 一份設定檔可以管兩支
+#
+# 這一支不連 Confluence —— 收表是開子行程叫 get_variadic_tables.py。但
+# **Confluence 那一組填在這裡也可以**：填了的話這一支會用 `--config` 把這一份
+# 設定檔傳給它，於是整個佈署只要一份設定檔、一次 chmod 600，不必在兩個地方各填
+# 一次權杖。
+#
+# 留空＝不傳，那一支照舊讀它自己旁邊的 get_variadic_tables.conf。兩邊都有的
+# 時候**這一份算數**。
+#
+# 兩支各自認得的名字不一樣，但看到對方的名字會**安靜地跳過**（不是打錯，不喊），
+# 打錯的名字照樣會被指出來。
+#
+#
+# ## 寫法
+#
+#   名字 = 值          一行一個
+#   # 開頭             註解
+#   TITLE = " x "      要保留前後空白就用引號包起來
+#
+# 認得的名字只有下面這些，其餘會被跳過並留一行訊息。
+
+
+# --- 這台機器上的佈局 ----------------------------------------------------
+#
+# 三個路徑。版控裡的佈局（tools/ 和 scripts/ 同一層）和佈署到那個系統上的
+# 佈局多半不一樣，所以它們歸設定檔管 —— 不然每次佈署都得改那個 .py 本身。
+
+# script_utils 在哪。**留空＝這個 .py 旁邊**（那個系統上的佈局）；在專案原樹裡
+# 跑的時候會自己多掛一條 ../scripts。所以「全部擠在同一個資料夾」這種佈署，
+# 這一行和下一行都不用填。
+#UTILS_PATH = /opt/pps2/scripts
+
+# get_variadic_tables.py 與 run_variadic_tables.py 在哪。留空＝這個 .py 旁邊。
+#
+# 那兩支是用絕對路徑叫起來的，Python 會把它們所在的資料夾放在 sys.path[0]，
+# 所以只要 script_utils 也在那個資料夾（或在它的上一層底下的 scripts/），它們
+# 自己就找得到 —— 不必為它們另外設定什麼。
+#TOOLS_PATH = /opt/pps2/tools
+
+# 消費端那兩支（parsing_VariadicTable*.py）在哪。留空＝交給
+# run_variadic_tables.py 自己的預設。
+#SCRIPT_DIR = /opt/pps2/scripts/log_info/log_script
+
+
+# --- Confluence（轉給收表那一步）-----------------------------------------
+#
+# 這三個不是這一支自己用的，是 get_variadic_tables.py 的 —— 填了就會被一起
+# 傳下去（見上面「一份設定檔可以管兩支」）。
+
+# 頁面 id。網址裡 pageId= 後面那一串。
+#PAGE_ID = 123456789
+
+# 站台網址，**要帶 context path**（API 的根是這個值後面接 /rest/api）。
+#CONFLUENCE_URL = https://wiki.your-company.com/confluence
+
+# Confluence 的 personal access token。只讀頁面，唯讀的服務帳號權杖就夠。
+#
+# ⚠️ 和 Jira 的是**兩組不同的權杖**，不能互用。
+#CONFLUENCE_TOKEN = your-confluence-pat-here
+
+
+# --- Jira ----------------------------------------------------------------
+
+# 站台網址，**要帶 context path**（API 的根是這個值後面接 /rest/api/2）。
+#JIRA_URL = https://jira.your-company.com
+
+# personal access token。**上傳附件要寫入權限** —— 唯讀的權杖會在最後一步才
+# 回 403，而那時候圖都畫好了。
+#JIRA_TOKEN = your-jira-pat-here
+
+# 自簽憑證的站台設成 false。
+#VERIFY_SSL = true
+
+# 一次請求等多久（秒）。附件是 multipart，比一般請求久一點。
+#
+# ⚠️ 兩支共用一份設定檔的時候，VERIFY_SSL 和 TIMEOUT_SECONDS 這**兩個名字在兩支
+# 都認得**，所以會同時套用到 Jira 與 Confluence。想各給各的值就得分成兩份設定檔。
+#TIMEOUT_SECONDS = 60
+
+
+# --- 上傳 ----------------------------------------------------------------
+
+# 同名的附件已經在那張單上了就跳過。Jira 不會覆蓋同名附件，它會在檔名後面加
+# 序號，所以關掉之後同一張單跑第二次就會多一份長得幾乎一樣的附件。
+#SKIP_EXISTING = true
+
+# 要不要叫消費端只產 PNG（不產 .txt）。.txt 本來就不上傳，留著是出事時的線索。
+#RUN_PNG_ONLY = false
+
+# 不照 Pattern 挑列，整份產物都跑（＝給跑圖那一步 --all-patterns）。
+#
+# ⚠️ 「卡在 run：跑圖那一步沒跑成」最常見的成因就是**一列都挑不到** —— 跑圖那
+# 一支把頁面上的 Pattern 欄當成「這一列適用於哪一隻 log」，拿它和 log 判定下一
+# 行的 pattern name 比。那一欄寫的不是這個意思的話，設成 true 就把篩選關掉。
+#RUN_ALL_PATTERNS = false
+
+# 失敗時往上送幾行子行程自己的輸出（fa.log 與 boot.log）。0＝不送。
+#CHILD_TAIL_ON_FAIL = 20
+
+
+# --- 被別人叫起來的時候（n8n、CI、排程…）---------------------------------
+
+# 「找不到」不算失敗（預設 true）：
+#   * 規則頁上一列都沒對上這份 log 的 Pattern
+#   * 跑完了，但規則頁上那幾張表不在這份 log 裡
+# 這兩種退出碼回 0 —— 這份 log 和那一頁對不起來是常態，不是工具壞了。
+#
+# 照樣非 0：設定沒填、那一頁拿不到、傳不上去、消費端不在或太舊。
+# 收斂的只有退出碼，runs.jsonl 與結果 JSON 裡的 "code" 不變。
+#NOT_FOUND_IS_OK = true
+
+# 退出碼一律回 0。
+#
+# n8n 的 Execute Command、CI 的 step、set -e 的 shell 一律把非 0 當失敗，而這幾支
+# 的非 0 有一半是「跑完了但不完整」—— 一筆不完整就把整串停下來。
+#
+# ⚠️ 打開就**一定要讀那一行 JSON**（下一個設定）：連「設定錯」「圖一張都沒有」
+# 也會回 0。
+#EXIT_ZERO_ALWAYS = false
+
+# 把這一次的結果寫成一行 JSON。"-" ＝ stdout，或給一個檔名。
+# EXIT_ZERO_ALWAYS 打開而這一個留空的話，自動當成 "-"。
+#RESULT_JSON = -
+
+
+# --- 那個系統上 ----------------------------------------------------------
+
+# fa_helper.py 在哪個資料夾。留空＝只靠 Python 自己的搜尋路徑。
+#
+# ⚠️ 「add_analysis_note.py 跑得起來、這一支 exit 2 而且什麼都沒說」最常見的
+# 成因就是**兩支不在同一個資料夾**，而 fa_helper.py 只在那一支旁邊
+# （`sys.path[0]` 是「被叫起來的那個 .py 所在的資料夾」）。填那一支所在的
+# 資料夾就行。
+#HOST_MODULE_PATH = /opt/pps2
+
+# 最早那幾行訊息寫到哪個檔（fa.log 接上之前就寫）。相對路徑是相對於
+# HOST_LOG_DIR，HOST_LOG_DIR 沒填就寫在那個 .py 旁邊。**只有出事時才寫**，
+# 所以平常不會長出這個檔。
+#BOOT_LOG_NAME = boot.log
+
+# run.log、runs.jsonl、產物、圖放哪。留空＝每一次跑開一個臨時資料夾。
+#
+# **建議填一個固定路徑** —— 臨時資料夾會被系統清掉，而「出事之後才想去看」的
+# 時候它多半已經不在了。底下會自己分成 <日期>/<時間-單號>/。
+#HOST_LOG_DIR = /var/log/attach_variadic_tables
+
+# 要不要把 DEBUG 也送給那個系統的畫面。實務上留 false —— 它只有一種等級，而且
+# 所有單號的訊息混在一起，DEBUG 全送會把畫面淹掉。
+#HOST_VERBOSE = false
+
+# run.log 要不要連 DEBUG 一起寫。留 true —— 出事時要看的（每一次下的指令、
+# 子行程自己的輸出、產出了哪幾個檔）都在 DEBUG 等級。
+#HOST_FILE_VERBOSE = true
+
+# emit 出去的內容：
+#   attachments（預設）  Jira wiki markup，照上傳順序一張圖一段
+#   report               給人讀的那一段
+#   hello                固定送 EMIT_HELLO（接通那個系統時用的）
+#EMIT_MODE = attachments
+
+# EMIT_MODE = hello 時送出去的字串。
+#EMIT_HELLO = Hello world
+
+# attachments 的版型。{name} 換成檔名、{width}／{height} 換成下面兩個值。
+#
+# **`\n` 會換成真正的換行**（設定檔一行一個設定，所以多行的值只能這樣寫）。
+# 要字面的反斜線加 n 就寫 `\\n`。
+#
+# ⚠️ 內嵌那一行的 `!` 後面**不可以有空白**，檔名和 width 之間是 `|`（直線）不是
+# `l`（小寫 L）。打錯的話 Jira 不會把它當巨集，票上會看到字面的文字。
+#
+# 表名裡有中括號（`[CFW]`）的時候，`[^檔名]` 這一行可能被 Jira 的連結語法咬到
+# （巢狀的中括號）—— 真的壞掉就只留內嵌那一行：
+#   EMIT_ITEM_FORMAT = !{name}|width={width},height={height}!
+#EMIT_ITEM_FORMAT = - [^{name}]\n!{name}|width={width},height={height}!
+
+# 內嵌圖的顯示尺寸。
+#EMIT_IMAGE_WIDTH = 900
+#EMIT_IMAGE_HEIGHT = 800
+
+# 失敗的時候要不要 emit 一段文字到票上。
+#   actionable（預設）upload／run／get —— 看票的人幫得上忙的那幾步（圖還沒到、
+#                     規則頁要改）。config／log／copy／manifest 是這台機器自己的
+#                     事，貼上去沒有用，原因都在 run.log 裡
+#   upload            只有上傳那一步（以前的預設）
+#   always            任何失敗都 emit
+#   never             一律不 emit
+#HOST_EMIT_ON_FAIL = actionable

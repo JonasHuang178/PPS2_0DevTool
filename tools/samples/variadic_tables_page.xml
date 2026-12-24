@@ -1,0 +1,12 @@
+<ul><li><p>Normal_Table</p></li></ul>
+<table><tbody>
+<tr><th><p>#</p></th><th><p>Pattern</p></th><th><p>Variadic Table Name</p></th></tr>
+<tr><td><p>1</p></td><td><p>PPS2_E21T_RDT</p></td><td><p>Retry Summary | Device Check</p></td></tr>
+<tr><td><p>2</p></td><td><p>PPS2_E27T_RDT</p></td><td><p>Other Table</p></td></tr>
+</tbody></table>
+<ul><li><p>Highlight_Table</p></li></ul>
+<table><tbody>
+<tr><th><p>#</p></th><th><p>Pattern</p></th><th><p>Variadic Table Name</p></th><th><p>Rule</p></th></tr>
+<tr><td><p>1</p></td><td><p>PPS2_E21T_RDT</p></td><td><p>Retry Summary<br/>Device Check</p></td><td><p>Retry Summary|Result|unsupport|red</p><p>Retry Summary|Result|cmderror|orange</p><p>Device Check|device info check|fail|red</p></td></tr>
+<tr><td><p>2</p></td><td><p>PPS2_E27T_RDT</p></td><td><p>Other Table</p></td><td><p>Other Table|Result|FAIL</p></td></tr>
+</tbody></table>

@@ -1,0 +1,10 @@
+[2026-11-28 10:05:01] INFO  TestRunner start, suite=PPS2_Stress, device=COM7
+[2026-11-28 10:05:01] INFO  support mode:  debug mode
+[2026-11-28 10:05:02] INFO  Device connected: COM7 (baud 115200)
+[2026-11-28 10:05:03] INFO  Device connected: COM8 (baud 115200)
+[2026-11-28 10:05:10] INFO  [1/4] Test Case: Power_On_Check ... PASS
+[2026-11-28 10:05:21] ERROR Test Case Fail: Flash_Write_Verify (expected 0xA5, actual 0x00)
+[2026-11-28 10:05:35] ERROR Test Case Fail: Sensor_Calibration (expected 1024, actual 873)
+[2026-11-28 10:05:48] ERROR Test Case Fail: Thermal_Soak (expected <85C, actual 91C)
+[2026-11-28 10:05:50] ERROR connection timed out after 30s (host 192.168.1.50)
+[2026-11-28 10:06:02] INFO  TestRunner finished: 1 passed, 3 failed

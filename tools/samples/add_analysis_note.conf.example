@@ -1,0 +1,135 @@
+# add_analysis_note.py 的外部設定檔 —— 範本。
+#
+# 用法：複製到 add_analysis_note.py 旁邊、改名成 add_analysis_note.conf，
+# 把**你要覆寫的那幾行**取消註解並填上值，然後
+#
+#     chmod 600 add_analysis_note.conf
+#
+# 為什麼要它：那個系統上的 add_analysis_note.py 多半是大家都讀得到的，而且上傳
+# 過去的那一份還躺在它的資料庫和備份裡 —— chmod 磁碟上那一份也管不到那一層。
+#
+# ===========================================================================
+# ⚠️ 底下每一行都是註解掉的，這是刻意的。
+#
+# 設定檔**會蓋掉** add_analysis_note.py 設定區的值。所以留著一行範例值（例如
+# CONFLUENCE_URL = https://wiki.example.com）就等於把你在 .py 裡填好的真網址
+# 換成那個範例 —— 而症狀是 Confluence 回 404，訊息看起來像「頁面不存在」，
+# 於是人往路徑的方向查，其實根本還沒連上。
+#
+# 所以：**只取消註解你真的要覆寫的那幾行。** 整份都註解掉的設定檔，行為和
+# 沒有這個檔案完全一樣。
+# ===========================================================================
+#
+# 格式：一行一個「名字 = 值」，# 開頭是註解，只切第一個 =。
+# 值裡有 =、:、% 都沒關係；空值＝沒設定。
+#
+# 值的前後空白會被去掉。**要保留前後空白就用引號框起來**（成對的引號在 strip
+# 之後才去掉），例如 TITLE_JOIN = " / "。
+#
+# 名字打錯、值的型別看不懂（例如 true/false 那幾個填了別的字），都會喊一聲並
+# 略過那一行，退回設定區的值 —— 不會悄悄生效。
+#
+# ⚠️ 這個檔案不進版控（見 .gitignore）。
+
+# ===========================================================================
+# Confluence：去哪裡找那幾頁
+# ===========================================================================
+
+# 站台根網址。**不要帶 /display 或 /rest/api**，但 context path 要帶。
+#
+# API 的位址是「這個值 + /rest/api」，所以站台如果掛在子路徑下（內部部署很常
+# 見），這裡就要帶那一段：
+#
+#     https://wiki.example.com              → https://wiki.example.com/rest/api
+#     https://wiki.example.com/confluence   → https://wiki.example.com/confluence/rest/api
+#
+# 少了或多了那一段，拿到的是 404，而 404 的訊息看起來像「頁面不存在」。
+# 不確定的話：瀏覽器打開任何一頁，網址裡 /display 或 /pages 之前的那一段就是。
+# CONFLUENCE_URL   = https://wiki.example.com/confluence
+
+# Confluence 的 personal access token。**和 Jira 的 PAT 不能互用**，用錯的
+# 症狀一樣是 404。
+#
+# 這支對 Confluence 只讀不寫（find_page / get_page_info / get_page_body /
+# get_child_pages / get_descendant_pages，沒碰 create_page 和 update_page），
+# 所以**唯讀的 token 就夠**，最好是服務帳號而不是你個人的 —— 個人 PAT 在整個
+# Confluence／Jira 上就等於「你」。
+# CONFLUENCE_TOKEN = 你的 PAT
+
+# 起點二選一（兩個都填的話 ROOT_PAGE 優先）：
+#   ROOT_PAGE   版本頁（v1.0、v2.0…）的共同父頁面，數字 id 或網址
+#   SPACE_KEY   沒有共同父頁時，用「空間 + 第一層標題」查
+# ROOT_PAGE      = 123456
+# SPACE_KEY      = ENG
+
+# 第一層頁面的名稱（固定不變的那一層，產品）。**要和頁面標題一字不差。**
+# PATH_LEVEL_1   = validation
+
+# log 裡沒有 APP Release Version 時，第二層用這個字串。
+# PATH_LEVEL_2_WHEN_MISSING = develop
+
+# 某一層在頁面上叫什麼標題：path＝整條串起來（一定唯一）、name＝只有這一層自己的名字
+# TITLE_FORMAT   = path
+
+# TITLE_FORMAT = path 時，前綴和這一層的名字之間用什麼串。
+# 前後有空白，所以一定要框引號 —— 不框的話 " / " 會變成 "/"，標題就都對不上。
+# TITLE_JOIN     = " / "
+
+# 前幾層一定要有。走不到的那一層以下不收，前面幾層照收。整數。
+# REQUIRED_DEPTH = 2
+
+# 測項說明裡的超連結寫成什麼樣子。預設是 Jira 的 [顯示文字|網址]。
+# NOTE_LINK_FORMAT = [{text}|{url}]
+
+# ===========================================================================
+# AI
+# ===========================================================================
+
+# 連線字串，格式 provider:端點:shareCode。**整串寫在這裡** —— shareCode 不另外設。
+# AI_CONNECTION  = openai:https://ai.example.com/api/external/v1/chat:你的shareCode
+
+# AI_API_KEY     = 你的 key
+
+# AI 那一通打不通（逾時、連不上）時要不要照樣產出報告。
+# true＝照樣產出，判定那一筆寫「AI 分析失敗」、回傳 0；false＝回傳 1，什麼都不產。
+# AI_FAIL_REPORT = true
+
+# 判 main 時 prompt 裡放 log 的哪幾段，逗號隔開。
+# 額外資訊的規則指到前面那段的欄位時，改成 front_info, main。
+# MAIN_SECTIONS  = main
+
+# ===========================================================================
+# 那個系統上（host 模式）
+# ===========================================================================
+
+# run.log、runs.jsonl 與四個產物放哪。底下再分 <日期>/<時間>-<單號> 兩層。
+# **這一個建議填** —— 留空會用臨時資料夾，而「出事之後才想去看」的時候它多半
+# 已經被系統清掉了。
+# HOST_LOG_DIR   = /var/log/add_analysis_note
+
+# 四個產物另外放別的地方時才填；留空＝跟著 HOST_LOG_DIR。
+# HOST_OUT_DIR   =
+
+# 要不要把 DEBUG 也送到那個系統的畫面上。那個系統只有一種等級，開了會被淹掉，
+# 所以實務上永遠是 false —— 要看 DEBUG 去翻 run.log（見 HOST_FILE_VERBOSE）。
+# HOST_VERBOSE   = false
+
+# run.log 要不要連 DEBUG 一起寫。true＝prompt 全文、AI 的原始回覆都留下來。
+# HOST_FILE_VERBOSE = true
+
+# 失敗的時候要不要把錯誤文字 emit 到票上。三選一：
+#   ai      （預設）只有 AI 那一類的失敗才 emit —— 沒回應、逾時、prompt 太長
+#           （413）、限流、端點或金鑰不對。其餘一律不 emit，只回非 0
+#   always  任何失敗都 emit
+#   never   一律不 emit
+#
+# 預設不是 always 的理由：收不到規則頁、路徑走不到、404 這一類，原因全都在
+# run.log 裡（請求那一行、那一層有哪些頁面、404 的四種成因都印了），貼到票上
+# 只是讓看票的人讀一段他幫不上忙的訊息。
+#
+# 也收舊的 true／false：true 等於 always、false 等於 never。
+#
+# ⚠️ 和 AI_FAIL_REPORT 有關：AI_FAIL_REPORT = true（預設）時 AI 打不通會照樣
+# 產出報告、回 0，那是成功路徑，票上看到的是正常的 04_note.txt（判定寫
+# 「AI 分析失敗」）。這個設定的 ai 只蓋到 AI_FAIL_REPORT = false 那條路。
+# HOST_EMIT_ON_FAIL = ai

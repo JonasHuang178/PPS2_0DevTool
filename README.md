@@ -114,10 +114,21 @@ PPS2_0DevTool/
 │   ├── app_icon_{16..256}.png          去背後的多尺寸圖（內嵌進執行檔）
 │   └── PPS2_0DevTool.ico               多尺寸 ICO（給 RC_ICONS 用）
 │
-├── tools/                    開發用小工具（**不參與建置、不參與執行**）
+├── tools/                    命令列工具（**不參與 Qt 的建置與執行**）
+│   ├── README.md             這一區的使用說明
 │   ├── make_app_icon.py      圖示資產產生腳本
-│   └── pps_log.py            把一份 log 切段印出來，核對邊界
-│                             （`python3 tools/pps_log.py <log>`）
+│   ├── pps_log.py            把一份 log 切段印出來，核對邊界
+│   │                         （`python3 tools/pps_log.py <log>`）
+│   ├── add_analysis_note.py  一份 log + Confluence 上的規則 → AI 分析報告
+│   │                         → 可以往別處貼的一段文字（四步，可單獨跑）
+│   ├── get_variadic_tables.py  Confluence 那一頁的兩張表 → 一份 JSON
+│   ├── run_variadic_tables.py  那份 JSON + log → 一堆 PNG（開子行程叫
+│   │                         scripts/log_info/log_script/ 那兩支）
+│   ├── variadic_tables.py    上面兩步合成一個指令
+│   ├── attach_variadic_tables.py
+│   │                         那些圖 → 上傳到 Jira 單上（host／n8n 用的入口，
+│   │                         一個參數都不給時向 fa_helper 要單號與 log）
+│   └── samples/              設定檔範本、假的 fa_helper、sample log 與頁面
 │
 ├── ci/
 │   └── pps-ai-analysis.gitlab-ci.yml  五步分析流程的 GitLab CI 範例
