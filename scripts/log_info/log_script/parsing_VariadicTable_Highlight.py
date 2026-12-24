@@ -748,7 +748,7 @@ def _draw(path, lines):
 # --- 檔名 -------------------------------------------------------------------
 
 def _wanted_titles(raw):
-    """要哪幾張表的比對樣式；空的回空 tuple（= 全部都要）。
+    """要哪幾張表；空的回空 tuple（= 全部都要）。回的是**原字**。
 
     吃兩種形狀：`--tables` 解析出來的 list（一個元素一張表），或
     `TITLE_FILTER` / `--title` 那種逗號字串。
@@ -758,35 +758,54 @@ def _wanted_titles(raw):
 
     一格一個樣式。要好幾個就寫成好幾筆 —— `|` 之類的第二套分隔符號只是把
     同一件事換個寫法，卻多一個「表名裡剛好有這個字怎麼辦」的問題。
+
+    **不轉小寫**，大小寫在比對的時候才忽略。以前這裡就轉掉，於是「一張表都
+    沒對上」那段訊息印出來的是小寫化過的樣子，和使用者填的對不起來 ——
+    他要嘛以為是工具把他的字改了，要嘛以為小寫就是對不上的原因。
     """
     parts = list(raw) if isinstance(raw, (list, tuple)) \
         else (raw or "").split(",")
 
-    return tuple(one for one in
-                 (part.strip().lower() for part in parts) if one)
+    return tuple(one for one in (part.strip() for part in parts) if one)
+
+
+def _one_title_matches(name, pattern):
+    """一個標題對不對得上一個樣式。兩邊都已經是小寫。
+
+    **先比字面，再當樣式**。順序不能反 —— `fnmatch` 會把 `[...]` 當成字元
+    集合，所以 `Support List Result [CFW]` 這種名字拿去比它自己是**對不上
+    的**（`[cfw]` 的意思變成「c、f、w 其中一個字」）。而表名裡帶中括號是
+    常態（`[CFW]`、`[E2E]`…），那種名字一張都對不上，看起來就像這份 log
+    裡根本沒有那張表。
+
+    先比字面就同時保住兩件事：帶中括號的名字照樣對得上自己，而真的要拿
+    `[abc]` 當字元集合的人也還是有（字面比不中才會走到 fnmatch）。
+    """
+    if name == pattern:
+        return True
+    return fnmatch.fnmatchcase(name, pattern)
 
 
 def _title_matches(title, wanted):
-    """`wanted` 裡哪幾個樣式對上了這張表。沒有 wanted 時回空 list。"""
+    """`wanted` 裡哪幾個對上了這張表。沒有 wanted 時回空 list。"""
     name = title.strip().lower()
     return [pattern for pattern in wanted
-            if fnmatch.fnmatchcase(name, pattern)]
+            if _one_title_matches(name, pattern.lower())]
 
 
 def _title_wanted(title, wanted):
     """這張表要不要做。`wanted` 是空的就全部都要。
 
-    用 fnmatch 而不是自己刻比對：`*` 之外順便有 `?`（一個字）和 `[abc]`
-    （其中一個字），而且這就是檔名比對那一套，大家對它的直覺是對的。
-
-    代價是樣式裡的 `[` 會被當成字元集合的開頭。標題**本身**有中括號沒
-    問題（被比對的那一邊不解讀），只有寫樣式時要知道這件事。
+    用 fnmatch 而不是自己刻樣式比對：`*` 之外順便有 `?`（一個字）和
+    `[abc]`（其中一個字），而且這就是檔名比對那一套，大家對它的直覺是
+    對的。只是它要排在字面比對後面，見 _one_title_matches。
     """
     if not wanted:
         return True
 
     name = title.strip().lower()
-    return any(fnmatch.fnmatchcase(name, pattern) for pattern in wanted)
+    return any(_one_title_matches(name, pattern.lower())
+               for pattern in wanted)
 
 
 def _safe_path(relative):
@@ -891,8 +910,18 @@ def _parse_rules(text):
     if not isinstance(data, list):
         raise ValueError("最外層要是一個陣列 [ ... ]，現在是 %s"
                          % type(data).__name__)
+    # 空陣列是合法的：**這一輪不上色**。這張表要出圖、但一條規則都不套 ——
+    # 上色和不上色的差別只在規則，所以「沒有規則」就是「不上色」，不是填錯。
+    #
+    # 以前這裡擋下來，於是「要出圖但不要顏色」只能交給 parsing_VariadicTable，
+    # 而輸出資料夾是照腳本檔名分的，那幾張圖就會落到另一個資料夾去 —— 同一列
+    # 寫在 Highlight_Table 裡的表，圖卻分散在兩個地方。
+    #
+    # 打錯的風險不大：規則表是人寫的檔案，寫成 [] 要刻意。而且底下每一張表
+    # 都會照常輸出，一眼看得出沒有顏色。
     if not data:
-        raise ValueError("陣列是空的，一條規則也沒有")
+        logger.info("--rules 是一個空陣列 —— 這一輪不上色，照常輸出")
+        return []
 
     rules = []
 
@@ -1129,7 +1158,8 @@ def _main(argv=None):
         help="要擷取哪幾張表，一段 JSON 或一個 .json 檔。不給就全部")
     parser.add_argument(
         "--rules", metavar="JSON 或檔名",
-        help="底色條件表，一段 JSON 或一個 .json 檔。陣列的順序就是優先順序。"
+        help="底色條件表，一段 JSON 或一個 .json 檔。空陣列 [] ＝這一輪不上色。"
+             "陣列的順序就是優先順序。"
              "給了就整組取代腳本裡的預設")
     parser.add_argument(
         "--png-only", action="store_true",

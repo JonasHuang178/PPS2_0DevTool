@@ -31,7 +31,7 @@ python parsing_VariadicTable_Highlight.py --log run.log --rules my_rules.json
 | 參數 | 預設 | 做什麼 |
 |---|---|---|
 | `--log` | 必填 | 要處理的 log 檔 |
-| `--rules` | 腳本裡的預設 | 底色條件表，一段 JSON 或一個 `.json` 檔 |
+| `--rules` | 腳本裡的預設 | 底色條件表，一段 JSON 或一個 `.json` 檔。空陣列 `[]` ＝不上色 |
 | `--tables` | 全部 | 要擷取哪幾張表，一段 JSON 或一個 `.json` 檔 |
 | `--png-only` | 關 | 只產 PNG，不產純文字 |
 | `--match-mode` | `contains` | `contains`（含有）或 `equals`（一字不差）|
@@ -119,8 +119,15 @@ python parsing_VariadicTable_Highlight.py --log run.log --tables my_tables.json
 
 比對不分大小寫（`*RESULT` 對得上 `PCIe_result`）。
 
-要注意的只有一件事：樣式裡的 `[` 是字元集合的開頭。表的標題**本身**有中
-括號沒問題（被比對的那一邊不解讀），只有寫樣式時要知道。
+**先比字面，字面比不中才當樣式。** 所以 `Support List Result [CFW]` 這種
+帶中括號的名字，直接寫它自己就對得上 —— 雖然 `[CFW]` 在 `fnmatch` 眼裡是
+「`C`、`F`、`W` 其中一個字」。表名裡帶中括號是常態（`[CFW]`、`[E2E]`…），
+要是只當樣式比，那種名字會一張都對不上，而症狀看起來就像這份 log 裡根本
+沒有那張表。
+
+還剩下一種對不上的寫法：`[` 和 `*`／`?` **混在同一個樣式裡**（例如
+`*[CFW]`）。那種情況字面比不中，於是走 fnmatch，而 `[CFW]` 在那裡就是字元
+集合。要「結尾是 [CFW]」的話，寫完整的名字，或用 `*` 蓋掉整段。
 
 樣式一張表都沒對上時會講出來，不會安靜地給你一個空結果：
 
@@ -215,6 +222,21 @@ error: --rules：第 1 條的 color「ffd6d6」認不得。色碼要以 # 開頭
 
 **陣列的順序就是優先順序。** 給了 `--rules` 就整組取代腳本裡的預設。
 
+**空陣列 `[]` ＝這一輪不上色**：表照常抓、圖照常畫，只是一條規則也不套。
+這支和 `parsing_VariadicTable` 的差別本來就只在規則，所以「沒有規則」就是
+「不上色」，不是填錯。
+
+用途是「這幾張表要出圖，但不要顏色」，而且要和**這支腳本**的其他圖放在同一個
+資料夾 —— 輸出資料夾是照腳本檔名分的（`output/<腳本>/<pattern>/`），改叫
+`parsing_VariadicTable` 的話那幾張圖會落到另一個資料夾去：
+
+```bash
+python parsing_VariadicTable_Highlight.py --log run.log \
+    --tables '[{"title":"Device Check"}]' --rules '[]'
+```
+
+跑起來會先說一句 `--rules 是一個空陣列 —— 這一輪不上色，照常輸出`。
+
 `--rules` 吃檔名，也吃直接貼上來的一段 JSON（以 `[` 開頭就當 JSON）——
 條件多的時候存成檔案比較實際，還進得了版控、分得給同事；臨時試一條不用
 為它開一個檔：
@@ -232,8 +254,9 @@ python parsing_VariadicTable_Highlight.py --log run.log \
 error: --rules：第 1 條有不認得的欄位 titel，只吃 title / keyword / color
 error: --rules：第 2 條的 keyword 是必填的字串
 error: --rules：最外層要是一個陣列 [ ... ]，現在是 dict
-error: --rules：陣列是空的，一條規則也沒有
 ```
+
+空陣列**不在**這一類裡 —— 它是合法的，意思是這一輪不上色（見上面）。
 
 認不得的欄位直接擋下來 —— `titel` 這種打錯要是被當成「沒填」，那條規則會
 安靜地不生效，而圖看起來一切正常。這種錯最難發現。
