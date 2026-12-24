@@ -1,9 +1,0 @@
-Variadic Table 的圖這一次沒有掛上來（退出碼 2）。
-收表那一步沒成 —— Confluence 那一頁拿不到，或那一頁解不開。
-這一次的紀錄：20261224-130759-FA-1234
-- 下面這幾個設定還是範本裡的值，不是你的環境：
--   PAGE_ID = 'PUT_YOUR_PAGE_ID_HERE'
--   CONFLUENCE_URL = 'https://wiki.example.com'
--   CONFLUENCE_TOKEN = 'PUT_YOUR_CONFLUENCE_PAT_HERE'
-- 填在設定區，或旁邊的 /home/user/PPS2_0DevTool/tools/attach_variadic_tables.conf（設定檔優先）。
-- …另外還有 1 行，看 run.log

@@ -42,3 +42,11 @@ Thumbs.db
 # --- 使用者各自的設定（含憑證）---
 # 範本是 PPS2_0DevTool.example.json；實際的設定檔不追蹤，避免權杖被提交。
 PPS2_0DevTool.json
+
+# attach_variadic_tables.py 跑起來會在旁邊留下的東西（出事時的落地紀錄、
+# 假 fa_helper 的 emit 收件匣、本機驗 host 模式時複製進來的 log）。
+tools/boot.log
+tools/emitted.txt
+tools/fa_helper.py
+tools/sample_pass.log
+tools/*.conf
