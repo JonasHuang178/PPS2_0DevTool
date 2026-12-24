@@ -71,9 +71,13 @@
 （收表回 1 是「產出來了但那一頁有解不開的地方」，回 2 是「什麼都沒產」），
 而 `_run_step()` 的判斷因此一個字都不用改。
 
-它們印到 stdout 的東西照樣收進 run.log —— 呼叫的時候把 stdout 接走，走和以前
-收子行程輸出同一條路。走 logger 的訊息更單純：現在是同一個行程，本來就已經
-在 run.log 和 fa.log 上了。
+它們印出來的東西照樣收進 run.log —— 呼叫的時候**在 fd 這一層**把 1 和 2 接走
+（不是只換 `sys.stdout`），因為跑圖那一步自己會開子行程，而子行程繼承的是
+作業系統的 fd；只換 Python 那一層的話，消費端印的東西會直接流到這一支的真正
+輸出上，在那個系統上就是「設定全部關掉了，畫面上還是有字」。
+
+走 logger 的訊息則由 `_IN_STEP` 擋下來：那兩步的 INFO／DEBUG 只進 run.log，
+不送給那個系統（ERROR 例外，那是成因）。
 
 **消費端那兩支（parsing_VariadicTable*.py）還是子行程**，那沒有變：它們是另一
 棵樹裡的東西，有自己的 `log_info` 相依。
@@ -2727,20 +2731,51 @@ def _call_step(argv):
 
     global _IN_STEP
 
-    old_argv, old_stdout, old_in_step = sys.argv, sys.stdout, _IN_STEP
-    sink = io.StringIO()
+    # **要接在 fd 這一層，不能只換 sys.stdout。**
+    #
+    # 跑圖那一步自己會開子行程（消費端那兩支），而子行程繼承的是作業系統的
+    # fd 1／2 —— 換掉 Python 的 sys.stdout 物件對它們一點用都沒有，它們印的
+    # 東西會直接流到這一支的真正輸出上。host 模式下那就是「設定全部關掉了，
+    # 畫面上還是有字」。
+    #
+    # 併成一個檔案之前這件事是免費的：那一步整個是子行程，attach 用
+    # stdout=PIPE 一次收走全部，連它孫子的輸出一起。
+    sink = tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace")
+    old_argv, old_in_step = sys.argv, _IN_STEP
+    old_stdout, old_stderr = sys.stdout, sys.stderr
+    sys.stdout.flush()
+    sys.stderr.flush()
+    saved_fd1, saved_fd2 = os.dup(1), os.dup(2)
+
     sys.argv = [os.path.basename(argv[1])] + list(argv[2:])
-    sys.stdout = sink
     _IN_STEP = True
     try:
-        code = entry()
-    except SystemExit as exc:
-        code = exc.code
-        if isinstance(code, str):
-            sink.write(code + "\n")
-            code = 1
+        os.dup2(sink.fileno(), 1)
+        os.dup2(sink.fileno(), 2)
+        # Python 這一層也指到同一個檔，印出來的順序才和子行程的交錯得上。
+        sys.stdout = sys.stderr = sink
+        try:
+            code = entry()
+        except SystemExit as exc:
+            code = exc.code
+            if isinstance(code, str):
+                sink.write(code + "\n")
+                code = 1
     finally:
-        sys.argv, sys.stdout, _IN_STEP = old_argv, old_stdout, old_in_step
+        try:
+            sink.flush()
+        except ValueError:
+            pass
+        os.dup2(saved_fd1, 1)
+        os.dup2(saved_fd2, 2)
+        os.close(saved_fd1)
+        os.close(saved_fd2)
+        sys.argv, _IN_STEP = old_argv, old_in_step
+        sys.stdout, sys.stderr = old_stdout, old_stderr
+
+    sink.seek(0)
+    text = sink.read()
+    sink.close()
 
     if code is None:
         code = 0
@@ -2748,7 +2783,7 @@ def _call_step(argv):
         code = int(code)
     except (TypeError, ValueError):
         code = 1
-    return code, sink.getvalue()
+    return code, text
 
 
 def _run_step(number, title, argv):
