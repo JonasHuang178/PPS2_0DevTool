@@ -233,6 +233,8 @@ scripts/
     http_utils.py
     gitlab_utils.py
     jira_utils.py
+    confluence_utils.py
+    confluence_table_utils.py
     ai_utils.py
   <功能>/                        入口腳本依功能分組
     __init__.py                  這個功能自己的共用定義
@@ -422,6 +424,19 @@ script_utils/
                     複製、搬移、刪除
   json_utils.py     JSON 讀檔、解析字串（可給預設值）、寫檔、序列化
   http_utils.py     REST 共用底層：session、逾時、重試、HttpError 基底
+    send(session, method, url, params=None, json_body=None, timeout=30,
+         verify_ssl=True, error_class=HttpError, stream=False, files=None)
+            -> requests 的 response
+        files 是 multipart 上傳欄位（requests 原生形狀）。**給了 files 就不要
+        再給 json_body** —— 一次請求只能有一種 body，兩個都給時 requests 會默默
+        丟掉其中一個。重試時檔案要能回到開頭，所以給路徑或 bytes，不要給已經
+        讀過一半的檔案物件
+        stream=True 的回應不先進記憶體，由呼叫端 iter_content 取用並負責關閉；
+        可能幾百 MB 的下載一定要走這條
+    filename_from_response(response, download_url) -> 檔名
+        附件下載的存檔檔名：Content-Disposition 優先（含 RFC 5987 的
+        filename*=，中文檔名要靠它），取不到才用網址尾巴。jira_utils 與
+        confluence_utils 共用這一份
   gitlab_utils.py   GitLab REST
     get_all_mr(server_url, token, project_id, created_after,
                status=("opened",), target_branch=None, source_branch=None,
@@ -436,6 +451,83 @@ script_utils/
         完整收進的檔案、檔案總數、內容為空的檔案與截斷與否 —— 要知道「少了幾個
         檔案」的用這一支
   jira_utils.py     Jira REST（Server/DC）
+    get_issue_description(base_url, token, key) -> str
+        description 欄位的原文（HTML）。要「接在舊內容前面」這種改法時，先用
+        這一支讀、組好再整份寫回去
+    update_issue_description(base_url, token, key, description)
+        整份覆寫 description。Jira 沒有「附加一段」的 API
+    add_issue_comment(base_url, token, key, comment)
+        新增一則留言。**留言吃的是 wiki markup，不是 HTML** —— description 是
+        HTML，兩個欄位不一樣。留言裡要連到附件寫 [^檔名]
+    add_issue_attachment(base_url, token, key, path) -> [附件物件, ...]
+        上傳一個檔案。Jira 需要 X-Atlassian-Token: no-check 這個標頭，這一支
+        自己帶上。回來的物件裡的 filename 才是 Jira 實際存的名字（撞名時它會
+        自己改），要在留言裡連到它就用回來的那個名字，不要用本地檔名
+    get_issue_attachments(base_url, token, key, filename=None) -> list
+    download_issue_attachment(download_url, token, save_path) -> 絕對路徑
+        串流寫檔；save_path 是現存目錄時，檔名取自 Content-Disposition
+        （走 http_utils.filename_from_response）
+    create_issue(base_url, token, project, result_json) -> 新 issue 物件
+        **不可重入**，重跑會多開一張單。要可重入用 ensure_issue
+    ensure_issue(...) / search_issues(...) / get_issue_info(...) /
+        request(...) / get_paged(...)
+  confluence_utils.py  Confluence REST（Server）
+    page_id_from_url(page_url) -> "123456" 或 None
+        從瀏覽器複製的頁面連結取出數字 id；不連線。/display/SPACE/Title 這種
+        舊連結裡沒有 id，回 None，請改用 find_page()
+    get_page_body(base_url, token, page_id, fmt="storage") -> str
+        頁面內文。fmt 是 storage（原始碼，巨集不展開）／view（渲染後，巨集已
+        展開）／export_view／styled_view；回的是標記語言，沒有內文時回空字串
+    find_page(base_url, token, space_key, title, expand=None) -> dict 或 None
+        用空間 + 標題精確找一個頁面；傳 expand="body.storage" 可一次帶回內文
+    ensure_page(base_url, token, space_key, title, body, parent_id=None)
+            -> (page, "created"|"updated"|"unchanged")
+        可重入的建頁／改頁：沒有就建、有且內容不同就改、一模一樣就不送請求。
+        會出現在多步驟流程裡的呼叫端用這一支，不要用 create_page
+    update_page(base_url, token, page_id, body=None, title=None)
+        更新內文或標題。內部一定先讀一次拿版次 —— Confluence 的更新必須帶
+        version.number＝當前版次+1，否則回 409；409 是樂觀鎖，重試無用，
+        要重讀再改。每次呼叫都會長一個新版次，介意就用 ensure_page
+    create_page(base_url, token, space_key, title, body, parent_id=None)
+        建頁。**不可重入**，重跑會撞名失敗（同空間標題唯一）
+    寫入的 fmt 只能是 storage 或 wiki；view／export_view 是渲染結果，寫回去
+        會被當字面文字存起來
+    get_page_attachments(base_url, token, page_id, filename=None) -> list
+    attachment_download_url(base_url, attachment) -> str
+        把附件的 _links.download（相對路徑）拼成完整網址；不連線。Jira 的
+        attachment["content"] 已經是完整網址，Confluence 不是
+    download_page_attachment(download_url, token, save_path) -> 絕對路徑
+        串流寫檔；save_path 是現存目錄時，檔名取自 Content-Disposition
+    get_descendant_pages(base_url, token, page_id, max_depth=1, expand=None,
+                         max_items=None)
+            -> [{"depth": 幾層, "parent_id": 父頁 id, "page": 原樣物件}, ...]
+        往下走 max_depth 層，深度優先，**不含起點那一頁**。max_depth 數的是起點
+        底下幾層（1＝直接子頁，2＝再加孫頁）。expand 套用在每一層，所以傳
+        "body.storage" 可以一次把整棵樹的內文帶回來。
+        ⚠️ **一個節點一次請求** —— 50 個節點就是 50 次，寬或深的樹請用 max_items
+        設上限。Confluence 的 /descendant/page 可以一次要回所有子孫，但沒辦法
+        限制層數，而且回來攤平看不出父子關係
+    另有 request / get_paged / get_page_info / get_child_pages / search_pages
+  confluence_table_utils.py  Confluence storage（XHTML）的解析
+    read_page(storage, format_link=None) -> (tables, texts, spans)
+        一頁拆成「表格 × 列 × 格 × 段」與「格子外的那些字」。**不連線** ——
+        吃的是 confluence_utils.get_page_body() 回來的字串，所以存一份 storage
+        下來就能單獨測
+    table_after(tables, texts, name, problems) -> 表格 或 None
+    text_after(texts, tables, name, stops=()) -> str
+        照「區段標題」找它後面那張表／那段字
+    rows_as_dicts(table, fields, where, problems, optional=None)
+            -> [{欄位鍵: 段落清單}, ...]
+        fields 是 {想要的鍵: 頁面上的標頭名稱}。對欄靠**名稱**不是第幾欄，所以
+        頁面上欄位順序調了、多一欄備註都不受影響；缺的欄記進 problems。
+        optional 裡的欄有就收、沒有也不報錯，而且那一列的鍵不存在 ——
+        「這張表沒有這一欄」和「這一格是空的」分得出來
+    cell_text(cell) / cell_link(cell)
+    用 html.parser 而不是正規表示式：格子裡會有 <p>、<br/>、&quot;，巨集甚至
+        會帶一整張表進來。字串比對漏掉的症狀是「少了一列」，看起來像填表的人
+        忘了寫
+    一個功能自己的慣例不放這裡（格子裡 1. 2. 3. 怎麼配對、區段叫什麼名字、
+        超連結要印成哪種格式）—— 那些由入口腳本用掛鉤傳進來
   ai_utils.py       向 AI 服務提問
     split_connection(connection) -> (provider, url, share_code)
         連線字串 `provider:位址:shareCode` 拆成三段；provider 是選填的
