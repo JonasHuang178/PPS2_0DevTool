@@ -3163,8 +3163,29 @@ python attach_variadic_tables.py both --file page.xml --log run.log --script-dir
 
 兩條路是分開的：`fa.log()` 是過程、`fa.emit()` 是結果。要讓出去的只剩結果：
 
+**兩條路要分別關**，這是最容易漏的一點：
+
 ```ini
-HOST_LOG_LEVEL = off        # 一行 log 都不送（run.log 照樣寫滿）
+HOST_LOG_LEVEL = off         # fa.log()：一行都不送（run.log 照樣寫滿）
+HOST_EMIT_ON_FAIL = never    # fa.emit()：失敗時不要送那段「為什麼沒成」
+```
+
+這樣設完，出去的就只剩**成功時的 `EMIT_ITEM_FORMAT`**，一張圖一段：
+
+```
+- [^VariadicTable_Retry_Summary.png]
+!VariadicTable_Retry_Summary.png|width=900,height=800!
+
+- [^VariadicTable_Device_Check.png]
+!VariadicTable_Device_Check.png|width=900,height=800!
+```
+
+一張圖都沒有的時候 emit 不會送（不是送一個空白段落）。失敗的那一次則是整個
+不送 —— 票上不會多出任何東西。
+
+想換成固定一句話就改 `EMIT_MODE`：
+
+```ini
 EMIT_MODE = hello
 EMIT_HELLO = 這是我自訂的字串
 ```
@@ -3176,8 +3197,9 @@ EMIT_HELLO = 這是我自訂的字串
 | `EMIT_HELLO` | `EMIT_MODE = hello` 時送出去的那一串 |
 | `HOST_EMIT_ON_FAIL` | 失敗時要不要 emit：`actionable`（預設）/ `upload` / `always` / `never` |
 
-`HOST_LOG_LEVEL` 不影響 emit，也不影響 `run.log` —— 落地那一份永遠是全的，
-所以關掉之後出事照樣查得到（前提是 `HOST_LOG_DIR` 有填）。
+`HOST_LOG_LEVEL` **不影響 emit**（那是 `HOST_EMIT_ON_FAIL` 和 `EMIT_MODE` 的
+事），也不影響 `run.log` —— 落地那一份永遠是全的，所以關掉之後出事照樣查得到
+（前提是 `HOST_LOG_DIR` 有填）。
 
 第 3、4 步（收表、跑圖）的訊息**本來就不送**，只有那兩行「第 N 步 …」會出去：
 它們一次幾十行，是「這一次做了什麼」的細節，而那個系統的畫面上所有單號是混在

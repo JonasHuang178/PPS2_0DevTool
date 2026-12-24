@@ -326,6 +326,13 @@ HOST_FILE_VERBOSE = True
 # 忙的訊息。
 #
 # 也收 true／false：true 等於 "always"、false 等於 "never"。
+#
+# **這一個和 HOST_LOG_LEVEL 是兩回事。** HOST_LOG_LEVEL 管 fa.log() 那一路
+# （過程），這一個管 fa.emit() 那一路（結果）。只想讓 EMIT_ITEM_FORMAT 那一段
+# 出去、失敗時什麼都不要送的話，兩個都要設：
+#
+#     HOST_LOG_LEVEL = off
+#     HOST_EMIT_ON_FAIL = never
 HOST_EMIT_ON_FAIL = "actionable"
 
 # 每一行訊息前面要不要帶 run id。帶著它，那個系統的畫面上混了幾十個單號也撈得
@@ -2945,6 +2952,11 @@ def attachment_text(attached):
             _say("error", "EMIT_ITEM_FORMAT 套不上去（%s）：%r",
                  (exc, EMIT_ITEM_FORMAT))
             items.append("- [^%s]" % name)
+
+    # 一張都沒有就回空字串，不是一個換行 —— 回換行的話 emit 會照樣送出去，
+    # 票上多一個空白段落，而那沒有告訴任何人任何事。
+    if not items:
+        return ""
     return EMIT_ITEM_JOIN.join(items) + "\n"
 
 

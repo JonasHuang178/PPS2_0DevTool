@@ -170,6 +170,9 @@
 #
 # **只想在那個系統上看到自己那一段字就填 off** —— 一行 log 都不送，只有 emit
 # 會出去。run.log 照樣寫滿，出事還是查得到（前提是 HOST_LOG_DIR 有填）。
+#
+# 注意這一個只管 log 那一路。失敗時 emit 的那段「為什麼沒成」是另一個設定
+# （HOST_EMIT_ON_FAIL），要一起關成 never 才會真的只剩 EMIT_ITEM_FORMAT。
 #HOST_LOG_LEVEL = info
 
 # run.log 要不要連 DEBUG 一起寫。留 true —— 出事時要看的（每一次下的指令、
