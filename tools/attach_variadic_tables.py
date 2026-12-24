@@ -7,11 +7,25 @@
 
     1. fa.payload() / fa.issue_key() / fa.log_file()   單號、log 在哪
     2. 開這一次的資料夾，把那份 log 複製進去
-    3. get_variadic_tables.py   Confluence 那一頁 → variadic_tables.json
-    4. run_variadic_tables.py   那份 JSON + log → 一堆 PNG + manifest.json
+    3. 收表   Confluence 那一頁 → variadic_tables.json
+    4. 跑圖   那份 JSON + log → 一堆 PNG + manifest.json
     5. 讀 manifest（已經照頁面順序排好了）
     6. jira_utils.add_issue_attachment()  照那個順序一張一張傳
     7. fa.emit(…)
+
+## 一個檔案
+
+第 3、4 步原本是 `get_variadic_tables.py` 與 `run_variadic_tables.py` 兩支，
+現在併進這一個檔案（`add_analysis_note.py` 那一套）。**要佈署的東西只有這一個
+`.py` 和一份設定檔** —— 以前要把三支腳本一起複製過去，少一支的症狀是「跑到第
+3 步才說找不到檔案」。
+
+兩步照樣單獨跑得起來，旗標一個字都沒變：
+
+    attach_variadic_tables.py get  -o variadic_tables.json
+    attach_variadic_tables.py run  --json … --log …
+    attach_variadic_tables.py both --log …        兩步跑完，不上傳
+    attach_variadic_tables.py      …              七步跑完（預設）
 
 和 `add_analysis_note.py` 同一套 host 模式：**匯入得到 `fa_helper` 就是 host
 模式**，匯不到就是命令列模式（`--log` / `--issue` 自己給），所以整條路徑在本機
@@ -50,12 +64,19 @@
 字串就是磁碟上資料夾的路徑（`20261222/104233-FA-1234`）。看到任何一行訊息就知道
 去哪裡找那一次的檔案。
 
-## 為什麼那兩步是開子行程
+## 那兩步現在是同一個行程裡呼叫
 
-和 `run_variadic_tables.py` 叫消費端同一個理由：一步爆掉不拖累另一步、那幾支
-模組層的設定不會互相污染、印出來的每一行都能直接貼到終端機重跑。憑證也因此
-留在各自那一支裡 —— Confluence 的權杖只有 `get_variadic_tables.conf` 知道，這
-一支只碰 Jira 的。
+併成一個檔案之後，第 3、4 步不再開子行程 —— 查一張「腳本檔名 → 進入點」的表
+直接呼叫（`_ENTRY_BY_SCRIPT`）。那層間接留著不是多餘：回傳值的語意掛在上面
+（收表回 1 是「產出來了但那一頁有解不開的地方」，回 2 是「什麼都沒產」），
+而 `_run_step()` 的判斷因此一個字都不用改。
+
+它們印到 stdout 的東西照樣收進 run.log —— 呼叫的時候把 stdout 接走，走和以前
+收子行程輸出同一條路。走 logger 的訊息更單純：現在是同一個行程，本來就已經
+在 run.log 和 fa.log 上了。
+
+**消費端那兩支（parsing_VariadicTable*.py）還是子行程**，那沒有變：它們是另一
+棵樹裡的東西，有自己的 `log_info` 相依。
 
 ## script_utils 放哪
 
@@ -65,14 +86,16 @@ script_utils 擺在同一個資料夾」，所以預設對準那一邊；在專�
 多掛一條 `../scripts`，兩條都掛，誰在就用誰。找不到的時候講清楚要放哪，不是
 丟一個 ImportError 出來。
 
-那兩支子行程**不必跟著設定**：它們是用絕對路徑叫起來的，Python 會把那個檔案
-所在的資料夾放在 `sys.path[0]`，所以同一個資料夾的佈局自己就成立。
+消費端那兩支子行程**不必跟著設定**：它們是用絕對路徑叫起來的，Python 會把那個
+檔案所在的資料夾放在 `sys.path[0]`，所以同一個資料夾的佈局自己就成立。
 
 ## 憑證
 
-和那幾支同一套：**設定檔優先、設定區墊底**，設定檔是這個檔案旁邊的
-`attach_variadic_tables.conf`。這一支只要 Jira 的網址和權杖（上傳附件要寫入
-權限）；Confluence 那一組填在 `get_variadic_tables.conf` 裡，這一支不碰。
+**設定檔優先、設定區墊底**，設定檔是這個檔案旁邊的
+`attach_variadic_tables.conf`，而且**只有這一份** —— 收表那一步併進來之後，
+Confluence 那一組（`PAGE_ID`／`CONFLUENCE_URL`／`CONFLUENCE_TOKEN`）也填在
+這裡，不再有第二個 `get_variadic_tables.conf`，也不再需要把設定檔用
+`--config` 傳下去。Jira 那一組（網址、權杖，上傳附件要寫入權限）照舊。
 
 ## 只傳 PNG
 
@@ -80,6 +103,7 @@ script_utils 擺在同一個資料夾」，所以預設對準那一邊；在專�
 圖，純文字在那裡只是把附件清單洗長。要改用 `UPLOAD_SUFFIX`。
 """
 
+import argparse
 import datetime
 import io
 import json
@@ -92,7 +116,6 @@ import subprocess
 import sys
 import tempfile
 
-
 # ===========================================================================
 # 設定區
 # ===========================================================================
@@ -101,9 +124,8 @@ import tempfile
 # 跑的時候會自己多掛一條 ../scripts。見「script_utils 掛在哪」那一段。
 UTILS_PATH = ""
 
-# 那兩支工具在哪。留空＝這個檔案旁邊。
-TOOLS_PATH = ""
-
+# 第 3、4 步的名字。那兩步已經併進這個檔案，這兩個字串現在只是
+# _ENTRY_BY_SCRIPT 的鍵，以及印出來那一行「可以直接貼到終端機」的字樣。
 GET_SCRIPT = "get_variadic_tables.py"
 RUN_SCRIPT = "run_variadic_tables.py"
 
@@ -117,17 +139,21 @@ SCRIPT_DIR = ""
 # 子行程用哪一個 python。留空＝跑這一支的那一個。
 PYTHON = ""
 
-# --- Confluence（這三個是轉給收表那一步的）--------------------------------
+# --- Confluence（第 1 步「收表」用的）--------------------------------------
 #
-# 這三個**不是這一支自己用的** —— 它不連 Confluence。填在這裡的話，這一支會把
-# **這一份設定檔**用 `--config` 傳給 get_variadic_tables.py，於是整個佈署只要
-# 一份設定檔、一次 chmod 600，不必在兩個地方各填一次權杖。
+# 收表那一步併進這個檔案之後，這三個就是它直接讀的值，不再有第二個
+# get_variadic_tables.conf，也不再需要把設定檔用 --config 傳下去。
 #
-# 三個都留空＝不傳，那一支照舊讀它自己旁邊的 get_variadic_tables.conf。
-# 兩邊都有的時候**這一份算數**（`--config` 蓋過它自己那一份）。
-PAGE_ID = ""
-CONFLUENCE_URL = ""
-CONFLUENCE_TOKEN = ""
+# 離線（`--file`）不需要這三個 —— 那時候不連線，所以也不檢查範本值。
+# 要讀哪一頁。瀏覽器網址列那個 pageId。
+PAGE_ID = "PUT_YOUR_PAGE_ID_HERE"
+
+# 站台網址，**要帶 context path**（API 的根是這個值後面接 /rest/api）。
+CONFLUENCE_URL = "https://wiki.example.com"
+
+# Confluence 的 personal access token。**填在設定檔裡，不要填在這裡** ——
+# 這個檔案會進版控。
+CONFLUENCE_TOKEN = "PUT_YOUR_CONFLUENCE_PAT_HERE"
 
 # --- Jira ----------------------------------------------------------------
 
@@ -356,6 +382,88 @@ ARTIFACT_NAME = "variadic_tables.json"
 MANIFEST_NAME = "manifest.json"
 
 
+
+# --- 第 1 步：那一頁長什麼樣（原 get_variadic_tables.py 的設定區）---
+
+
+# 兩個區段的標題。要和頁面上**完全一樣**（前後的項目符號會自己剝掉）。
+NORMAL_TITLE = "Normal_Table"
+HIGHLIGHT_TITLE = "Highlight_Table"
+
+# 欄位的標頭。對欄靠的是**名稱**不是第幾欄，所以頁面上欄序可以調、可以多一欄
+# 備註。改這裡就等於改頁面上那一格要寫什麼字。
+FIELD_NO = "#"
+FIELD_PATTERN = "Pattern"
+FIELD_NAMES = "Variadic Table Name"
+FIELD_RULE = "Rule"
+
+# --- 切割 ----------------------------------------------------------------
+#
+# 兩欄的 `|` 是**兩個不同的意思**，這點填表的人最容易搞混：
+#
+#   Variadic Table Name   alpha | beta | gamma      ← 分開「項目」
+#   Rule                  alpha | ERROR | red       ← 分開一條規則的「欄位」
+#
+# 換行也是：表名那一欄的換行只是排版，規則那一欄**一行就是一條規則**。
+#
+# 為什麼這樣分配：切錯的時候，欄位數不對**抓得到**（固定 2 或 3 欄，數一下就
+# 知道），而規則之間黏在一起或斷開**抓不到**（沒有「應該有幾條」可以對照）。
+# 所以會出錯但抓得到的那一層交給符號，出錯就神不知鬼不覺的那一層交給換行 ——
+# 換行記在 storage 的結構裡（<p>、<br/>、<li>），不是記在文字裡，所以關鍵字裡
+# 不管打了什麼都污染不到隔壁那一條。
+
+# 「Variadic Table Name」那一欄，項目之間。
+SEPARATOR = "|"
+
+# 「Rule」那一欄，一條規則裡的欄位之間。
+#
+# 預設和 SEPARATOR 同一個字，但刻意分成兩個名字 —— 它們是兩個不同的概念，哪天
+# 要讓其中一個改掉的時候不會被迫兩個一起改。
+RULE_SEPARATOR = "|"
+
+# 相容寫法：用逗號寫的照樣吃，全形半形都收。
+#
+# **只用在「Variadic Table Name」那一欄。** 規則那一欄不吃 —— 關鍵字十之八九是
+# 從 log 抄出來的，而 log 裡逗號到處都是（七份範例 log：`|` 出現 0 次、逗號
+# 28 次）。
+#
+# 設成 () 就完全不吃逗號。
+SEPARATOR_ALIASES = (",", "，")
+
+# 認得的底色。**只用來警告，不會擋下來** —— 列不全的話擋人家的頁面更糟。
+#
+# 這個清單真正的用處是當「關鍵字或欄位標題裡混進一個 `|`」的安全網：那種情況會
+# 剛好切出四欄，而最後一欄會是一個不像顏色的字串。欄位數對的時候這是唯一看得
+# 出來的徵兆。
+#
+# 消費端（parsing_VariadicTable_Highlight.py）吃的是 Pillow 認得的字串，所以
+# `#ffd6d6` 和 `pink` 都行。**沒有 `default` 這個顏色** —— 要用預設就整個欄位
+# 不要寫，寫了 `default` 消費端會在畫圖的時候才爆掉，離這裡很遠。
+#
+# 設成 () 就完全不檢查。#RRGGBB 一律放行。
+KNOWN_COLORS = ("red", "orange", "yellow", "green", "blue", "purple",
+                "pink", "grey", "gray", "white")
+
+# --- 產物 ----------------------------------------------------------------
+
+# JSON 寫到哪個檔。相對路徑是**相對於這個腳本所在的資料夾**，不是執行時的工作
+# 目錄 —— 這樣從哪裡跑都會寫到同一個地方。命令列的 -o 優先，而且照一般習慣，
+# 相對於執行時的工作目錄。設成 "" 就印在 stdout。
+OUTPUT_JSON = "variadic_tables.json"
+
+
+
+# --- 第 2 步：消費端那兩支（原 run_variadic_tables.py 的設定區）---
+
+# 那兩支腳本的檔名。
+HIGHLIGHT_SCRIPT = "parsing_VariadicTable_Highlight.py"
+NORMAL_SCRIPT = "parsing_VariadicTable.py"
+
+# 預設吃哪一份產物。相對路徑是**相對於這個腳本所在的資料夾**，和
+# get_variadic_tables.py 的 OUTPUT_JSON 同一套，所以兩支不給參數就會對上。
+INPUT_JSON = "variadic_tables.json"
+
+
 # ===========================================================================
 # 外部設定檔
 # ===========================================================================
@@ -403,7 +511,6 @@ _CONFIG_KEYS = {
     # 那個系統上這三個路徑多半和版控裡的佈局不一樣，所以它們也歸設定檔管 ——
     # 不然每次佈署都得改這個檔案本身。
     "UTILS_PATH": None,
-    "TOOLS_PATH": None,
     # 轉給收表那一步的（見設定區）。這一支只看它們「有沒有填」，不看值。
     "PAGE_ID": None,
     "CONFLUENCE_URL": None,
@@ -413,6 +520,10 @@ _CONFIG_KEYS = {
     "VERIFY_SSL": _as_bool,
     "TIMEOUT_SECONDS": _as_int,
     "SCRIPT_DIR": None,
+    # 第 1 步寫出、第 2 步讀進的那一份 JSON（完整流程不看它們 —— 那時候檔名
+    # 是這一次資料夾裡的 ARTIFACT_NAME；單獨跑 get／run 子指令才用得到）。
+    "OUTPUT_JSON": None,
+    "INPUT_JSON": None,
     "HOST_LOG_DIR": None,
     "HOST_MODULE_PATH": None,
     "BOOT_LOG_NAME": None,
@@ -441,10 +552,31 @@ _CONFIG_KEYS = {
 # 「我明明設了」，而那是 _CONFIG_KEYS 那張清單真正要擋的事。
 _FOREIGN_KEYS = ("OUTPUT_JSON", "CONFIG_PATH")
 
-_PLACEHOLDERS = {
+# 範本值。還留著這些就代表「沒填」，而不是「填了一個剛好長這樣的值」。
+#
+# 兩組分開列：Jira 那一組是最後一步（上傳）要的，Confluence 那一組是第 1 步
+# （收表）要的。`--no-upload` 不碰 Jira、`--file` 不碰 Confluence，所以檢查
+# 的時候只問那一步真的需要的那幾個，不要整份一起問。
+_JIRA_PLACEHOLDERS = {
     "JIRA_URL": "https://jira.example.com",
     "JIRA_TOKEN": "PUT_YOUR_JIRA_PAT_HERE",
 }
+
+_CONFLUENCE_PLACEHOLDERS = {
+    "PAGE_ID": "PUT_YOUR_PAGE_ID_HERE",
+    "CONFLUENCE_URL": "https://wiki.example.com",
+    "CONFLUENCE_TOKEN": "PUT_YOUR_CONFLUENCE_PAT_HERE",
+}
+
+_PLACEHOLDERS = dict(_JIRA_PLACEHOLDERS)
+_PLACEHOLDERS.update(_CONFLUENCE_PLACEHOLDERS)
+
+
+def _still_placeholder(group=None):
+    """回還沒填的設定名清單。group 不給就整份都看。"""
+    table = group if group is not None else _PLACEHOLDERS
+    return [name for name, example in table.items()
+            if globals().get(name) == example]
 
 
 def _config_file():
@@ -919,6 +1051,8 @@ _IMPORT_ERROR = ""
 try:
     from script_utils import logger                 # noqa: E402
     from script_utils import jira_utils             # noqa: E402
+    # 第 1 步（收表）要用：把一頁 storage 拆成表格與格子。
+    from script_utils import confluence_table_utils  # noqa: E402
 except ImportError as _exc:                         # noqa: F841
     _IMPORT_ERROR = str(_exc)
 else:
@@ -960,12 +1094,1544 @@ def _check_imports():
     return False
 
 
+# =========================================================================
+# 第 1 步：收表 —— Confluence 那一頁 → JSON（原 get_variadic_tables.py）
+# =========================================================================
+
+# ===========================================================================
+
+def split_values(cell, aliases=()):
+    """一格（段落清單）→ [值, ...]，順序照寫的順序。
+
+    每一行各自切、再接成一串。**不是**先把行接成一句再切 —— 那樣會把行尾的
+    分隔符號吃掉，`alpha |`＋`beta` 會變成一項 `alpha beta`。
+
+    空項目直接丟掉（行尾多一個分隔符號、連打兩個、整格空白都算）。
+
+    aliases 是「也當成分隔符號」的字。呼叫端逐欄決定 —— 逗號在表名那一欄是
+    分隔符號，在規則那一欄是句子的一部分。
+    """
+    out = []
+    for piece in cell:
+        text = piece
+        for alias in aliases:
+            text = text.replace(alias, SEPARATOR)
+        for value in text.split(SEPARATOR):
+            value = value.strip()
+            if value:
+                out.append(value)
+    return out
+
+
+def dedupe(values, where, what, problems):
+    """重複的值以第一個為主。大小寫視為同一個。
+
+    不算錯（規格是「以第一個為主」），但要留一行 —— 悄悄少掉一項，之後沒人
+    對得出來為什麼。
+    """
+    seen = {}
+    out = []
+    for value in values:
+        key = value.lower()
+        if key in seen:
+            logger.warn("%s的「%s」裡 %r 重複了（已經有 %r），以第一個為主"
+                        % (where, what, value, seen[key]))
+            continue
+        seen[key] = value
+        out.append(value)
+    return out
+
+
+def parse_rule(text, where, names, problems):
+    """一行 → (表名, 一條消費端形狀的規則)。解不開回 (None, None)。
+
+        <表名> | <欄位標題> | <關鍵字> | <底色>
+        <表名> | <欄位標題> | <關鍵字>            ← 底色不寫＝用消費端的預設
+
+    四個欄位各是什麼：
+
+      表名      這條規則要套在哪一張 variadic table 上。必須是這一列
+                「Variadic Table Name」裡真的有的名字 —— 規則是靠名字指過去
+                的，不是靠位置對應，所以兩邊的數量沒有關係。那一欄寫的是
+                萬用字元樣式的話，這裡要**原樣照抄那個樣式**：這一欄比的是
+                字面（大小寫不計），不是拿樣式再比對一次。
+      欄位標題  那張表**表頭上**的欄位名稱（Result、device info check…）。
+                消費端拿它去表頭第一列裡找欄位位置。**不吃萬用字元** ——
+                它和表頭是字面比對。
+      關鍵字    那一格要含有（或等於）什麼。**不吃萬用字元** —— 消費端比的是
+                「含有」或「一字不差」（--match-mode）。
+      底色      整列要塗的顏色。Pillow 認得的字串，#ffd6d6 或 pink 都行。
+
+    表名打錯就報錯：那條規則會什麼都不做，而且不會有任何人發現 —— 這才是這張
+    表真正會出的錯。欄位標題打錯**抓不到**（消費端的設計就是「那張表沒有這一欄
+    就跳過那條規則」，那是正常情形不是錯誤），所以那個只能靠填的人自己看。
+    """
+    parts = [one.strip() for one in text.split(RULE_SEPARATOR)]
+
+    if len(parts) < 3:
+        problems.append(
+            "%s的規則 %r 只有 %d 欄 —— 至少要「表名 %s 欄位標題 %s 關鍵字」"
+            % (where, text, len(parts), RULE_SEPARATOR, RULE_SEPARATOR))
+        return None, None
+    if len(parts) > 4:
+        problems.append(
+            "%s的規則 %r 切出 %d 欄，最多 4 欄（表名 %s 欄位標題 %s 關鍵字 %s"
+            " 底色）—— 欄位標題或關鍵字裡不可以有 %s"
+            % (where, text, len(parts), RULE_SEPARATOR, RULE_SEPARATOR,
+               RULE_SEPARATOR, RULE_SEPARATOR))
+        return None, None
+
+    table, title, keyword = parts[0], parts[1], parts[2]
+    color = parts[3] if len(parts) == 4 else ""
+
+    for value, what in ((table, "表名"), (title, "欄位標題"),
+                        (keyword, "關鍵字")):
+        if not value:
+            problems.append("%s的規則 %r 的%s是空的" % (where, text, what))
+            return None, None
+
+    # 靠名字指過去，所以名字必須真的在。大小寫不計，和去重同一套。
+    lowered = dict((one.lower(), one) for one in names)
+    if table.lower() not in lowered:
+        problems.append(
+            "%s的規則 %r 指到的表名 %r 不在這一列的「%s」裡（這一列有：%s）"
+            % (where, text, table, FIELD_NAMES,
+               "、".join(names) if names else "(空的)"))
+        return None, None
+
+    # 底色只警告不擋：清單列不全的話擋人家的頁面更糟。
+    if color and KNOWN_COLORS and not color.startswith("#") \
+            and color.lower() not in KNOWN_COLORS:
+        logger.warn("%s的規則 %r 的底色 %r 不在認得的清單裡（%s）—— 照樣收下，"
+                    "但如果這不是顏色，檢查一下前面幾欄裡是不是混進了 %s"
+                    % (where, text, color, "、".join(KNOWN_COLORS),
+                       RULE_SEPARATOR))
+
+    # 鍵名刻意就是消費端 --rules 吃的那三個。它用白名單擋不認得的欄位，所以
+    # 這裡多一個鍵（譬如 table）整份就會被退掉 —— 表名留在外層的 title_filter。
+    rule = {"title": title,
+            "keyword": keyword,
+            # 不寫就是 null，不是字串 "default" —— 消費端看到 null 會退回它自己
+            # 的 DEFAULT_COLOUR，而「default」不是一個顏色，寫了它會在畫圖的
+            # 時候才爆掉，離這裡很遠。
+            "color": color or None}
+    return lowered[table.lower()], rule
+
+
+def read_runs(cell, where, names, problems):
+    """規則那一格 → ([{title_filter, rules}, ...], [沒有規則的表名, ...])。
+
+    runs 的一個元素＝消費端跑一次。**一行一條規則**，空行跳過。一張表可以有
+    好幾條（你的 Result 欄要分別對 unsupport 和 cmderror 上不同顏色，那就是
+    同一張表兩條）。
+
+    `rules` 裡的順序照頁面上寫的順序 —— 消費端是「由上往下，第一條符合的就
+    算數」，所以順序就是優先順序，不能重排。
+
+    表名在「Variadic Table Name」裡、但一條規則都沒有的，**不進 runs**，而是
+    進第二個回傳值：那幾張表照樣出圖，只是不上色。
+
+    為什麼不是寫一條 problems 叫人搬去 Normal_Table：一個 pattern 底下最常見
+    的情形就是「四張表都要圖，其中兩張要標顏色」，為了那兩張把另外兩張拆到
+    另一個區段去，等於把一件事寫成兩列，而且兩列的 Pattern 還得各維護一份。
+    這一欄本來就是「這一列有哪幾張表」，有沒有規則是另一件事。
+
+    驅動腳本把它們交給**上色那一支**（`--rules []`），不是交給不上色那一支
+    —— 消費端的輸出資料夾是照腳本檔名分的，所以填在哪一個區段就該進哪一個
+    資料夾；同一列的圖散在兩個資料夾裡最難找。
+    """
+    by_table = {}
+    seen = {}
+
+    for line in cell:
+        text = line.strip()
+        if not text:
+            continue
+        table, rule = parse_rule(text, where, names, problems)
+        if table is None:
+            continue
+
+        # 同一張表可以有好幾條規則，但「同一張表＋同一欄＋同一個關鍵字」出現
+        # 兩次就是同一條寫了兩遍，照規矩留第一個。
+        key = (table.lower(), rule["title"].lower(), rule["keyword"].lower())
+        if key in seen:
+            logger.warn("%s的規則 %r 和前面那條（%r）是同一張表、同一欄、同一個"
+                        "關鍵字，以第一個為主" % (where, text, seen[key]))
+            continue
+        seen[key] = text
+        by_table.setdefault(table, []).append(rule)
+
+    # 照「Variadic Table Name」的順序排，不是照規則出現的順序 —— 那一欄的順序
+    # 是填表的人看得到的，規則的順序不是。
+    out = []
+    plain = []
+    for name in names:
+        rules = by_table.get(name)
+        if rules:
+            out.append({"title_filter": name, "rules": rules})
+        else:
+            plain.append(name)
+
+    # 留一行，但**不是** WARN：沒有規則是一種合法的寫法，不是毛病。只是它和
+    # 「本來想上色卻把規則的表名打錯了」看起來一樣（那種會另外記一條
+    # problems），所以哪幾張走了不上色那條路要講出來。
+    if plain:
+        logger.info("%s的「%s」裡有 %d 張沒有規則，照樣出圖、不上色：%s"
+                    % (where, FIELD_NAMES, len(plain), "、".join(plain)))
+    return out, plain
+
+
+def one_line(cell, where, what, problems):
+    """只會有一行的格子。多於一行報錯，回 None。"""
+    if not cell:
+        return ""
+    if len(cell) > 1:
+        problems.append("%s的「%s」有 %d 行，這一欄只能有一行：%s"
+                        % (where, what, len(cell),
+                           " ⏎ ".join(repr(one) for one in cell)))
+        return None
+    return cell[0].strip()
+
+
+# ===========================================================================
+# 二、一張表 → [{...}, ...]
+# ===========================================================================
+
+def read_table(table, where, with_rule, problems):
+    """一張表 → 列的清單。有毛病的那一列跳過，其他照收。"""
+    fields = {"no": FIELD_NO,
+              "pattern": FIELD_PATTERN,
+              "names": FIELD_NAMES}
+    if with_rule:
+        fields["rule"] = FIELD_RULE
+
+    rows = confluence_table_utils.rows_as_dicts(table, fields, where, problems)
+
+    out = []
+    seen_no = {}
+    for row in rows:
+        at = "%s 第 %d 列" % (where, row["_row"])
+
+        no = one_line(row["no"], at, FIELD_NO, problems)
+        pattern = one_line(row["pattern"], at, FIELD_PATTERN, problems)
+        if no is None or pattern is None:
+            continue
+
+        # 「# 就是 No，不可以重複」。重複的那一列整列不收 —— 收了的話用它的人
+        # 得自己決定要哪一個，而那是我們現在就該回答的問題。
+        if not no:
+            problems.append("%s的「%s」是空的" % (at, FIELD_NO))
+            continue
+        if no in seen_no:
+            problems.append("%s的「%s」是 %s，和第 %d 列撞號 —— 不可以重複"
+                            % (at, FIELD_NO, no, seen_no[no]))
+            continue
+        seen_no[no] = row["_row"]
+
+        names = dedupe(split_values(row["names"], SEPARATOR_ALIASES),
+                       at, FIELD_NAMES, problems)
+        one = {"no": no, "pattern": pattern, "variadic_table_name": names}
+
+        if with_rule:
+            # 規則和表名**沒有**數量關係 —— 規則是靠第一欄的表名指過去的，
+            # 不是靠位置對應。見 parse_rule。
+            #
+            # 沒有規則的表名另外收成 plain_table_name：它們要走不上色那一支，
+            # 和 runs 是兩條路。留在同一列而不是逼人搬去 Normal_Table ——
+            # 見 read_runs。
+            one["runs"], one["plain_table_name"] = read_runs(
+                row["rule"], at, names, problems)
+
+        out.append(one)
+    return out
+
+
+# ===========================================================================
+# 三、一整頁 → JSON
+# ===========================================================================
+
+def titles_at(texts, name, problems):
+    """那個標題在頁面上的位置。沒有或出現不只一次都報錯，回 None。"""
+    hits = [at for at, text in texts if text.strip(" -*·•\t") == name]
+    if not hits:
+        problems.append("頁面上找不到區段標題「%s」（要完全相同，不能帶冒號或"
+                        "其他標點）" % name)
+        return None
+    if len(hits) > 1:
+        problems.append("區段標題「%s」在頁面上出現 %d 次 —— 只能有一個"
+                        % (name, len(hits)))
+        return None
+    return hits[0]
+
+
+def parse_page(storage, problems):
+    """一頁的 storage → {"normal_table": [...], "highlight_table": [...]}。"""
+    tables, texts, spans = confluence_table_utils.read_page(storage)
+
+    # 合併儲存格會讓欄位整排左移，解析出來的東西看起來合法但是錯的。不預期有，
+    # 所以直接停，不要「盡量解析」。
+    if spans:
+        for at, kind, value in spans:
+            problems.append("第 %d 行第 %d 欄有合併儲存格（%s=%s）—— 這一頁不"
+                            "應該有合併儲存格" % (at[0], at[1], kind, value))
+        return None
+
+    normal_at = titles_at(texts, NORMAL_TITLE, problems)
+    highlight_at = titles_at(texts, HIGHLIGHT_TITLE, problems)
+    if normal_at is None or highlight_at is None:
+        return None
+
+    if len(tables) != 2:
+        problems.append("頁面上有 %d 張表，預期剛好 2 張（%s 一張、%s 一張）"
+                        % (len(tables), NORMAL_TITLE, HIGHLIGHT_TITLE))
+        return None
+
+    # 版面必須是「標題→表→標題→表」。兩個標題先連著寫、表格擺在後面的話，
+    # 「標題之後的第一張表」會兩個都指到同一張。
+    first, second = sorted(tables, key=lambda one: one["at"])
+    if not (normal_at < first["at"] < highlight_at < second["at"]):
+        # 位置連「欄」一起印：storage 常常整頁擠成一行，只印行號的話四個位置會
+        # 全部長得一樣，看不出誰在誰前面。
+        where = lambda at: "第 %d 行第 %d 欄" % at
+        problems.append(
+            "版面不是「標題→表→標題→表」：%s 在%s、第一張表在%s、%s 在%s、"
+            "第二張表在%s"
+            % (NORMAL_TITLE, where(normal_at), where(first["at"]),
+               HIGHLIGHT_TITLE, where(highlight_at), where(second["at"])))
+        return None
+
+    return {
+        "normal_table": read_table(first, NORMAL_TITLE, False, problems),
+        "highlight_table": read_table(second, HIGHLIGHT_TITLE, True, problems),
+    }
+
+
+# ===========================================================================
+# 四、入口
+# ===========================================================================
+
+def fetch(page_id):
+    """去 Confluence 拿一頁的 storage。"""
+    from script_utils import confluence_utils
+
+    info = confluence_utils.get_page_info(
+        CONFLUENCE_URL, CONFLUENCE_TOKEN, page_id, expand="body.storage",
+        timeout=TIMEOUT_SECONDS, verify_ssl=VERIFY_SSL)
+    body = ((info or {}).get("body") or {}).get("storage") or {}
+    return info, body.get("value") or ""
+
+
+def out_path(given):
+    """-o 相對於工作目錄，設定區的值相對於腳本所在的資料夾。"""
+    if given:
+        return os.path.abspath(given)
+    if not OUTPUT_JSON:
+        return ""
+    if os.path.isabs(OUTPUT_JSON):
+        return OUTPUT_JSON
+    return os.path.join(_HERE, OUTPUT_JSON)
+
+
+def main_get():
+    parser = argparse.ArgumentParser(
+        description="把 Confluence 那一頁的 Normal_Table 與 Highlight_Table "
+                    "收成一份 JSON",
+        epilog="例：get_variadic_tables.py -o variadic_tables.json")
+    parser.add_argument("--page", help="改讀別的頁面 id，不動設定區的 PAGE_ID")
+    parser.add_argument("--file", help="離線模式：解析存下來的 storage 檔，"
+                                      "不連線（驗解析用）")
+    parser.add_argument("-o", "--out", help="JSON 寫到這個檔（相對於工作目錄）；"
+                                           "不給就看設定區的 OUTPUT_JSON")
+    parser.add_argument("-v", "--verbose", action="store_true",
+                        help="連 DEBUG 等級的診斷訊息也印出來（走 stderr）")
+    args = parser.parse_args()
+
+    if args.verbose:
+        logger.set_verbose(True)
+
+    problems = []
+    source = {}
+
+    if args.file:
+        # 離線模式不需要網址也不需要權杖，所以不檢查範本值。
+        logger.info("來源     : %s" % args.file)
+        try:
+            storage = io.open(args.file, encoding="utf-8").read()
+        except (OSError, UnicodeDecodeError) as exc:
+            logger.error("讀不開 %s：%s" % (args.file, exc))
+            return 2
+        source = {"file": os.path.abspath(args.file)}
+    else:
+        page_id = args.page or PAGE_ID
+
+        # 範本值擋在這裡。不擋的話會變成一個看起來像「找不到頁面」的 404。
+        missing = [name for name in _still_placeholder(_CONFLUENCE_PLACEHOLDERS)
+                   if not (name == "PAGE_ID" and args.page)]
+        if missing:
+            logger.error("下面這幾個設定還是範本裡的值，不是你的環境：")
+            for name in missing:
+                logger.error("  %s = %r" % (name, globals().get(name)))
+            logger.error("填在設定區，或旁邊的 %s（設定檔優先）。"
+                         % _config_file())
+            return 2
+
+        from script_utils import confluence_utils
+        logger.info("來源     : %s 的頁面 %s" % (CONFLUENCE_URL, page_id))
+        try:
+            info, storage = fetch(page_id)
+        except confluence_utils.ConfluenceError as exc:
+            logger.error("拿不到頁面 %s：%s" % (page_id, exc))
+            logger.error("404 的話先看 CONFLUENCE_URL 的 context path 對不對"
+                         " —— API 的根是它後面接 /rest/api。")
+            return 2
+        source = {"page_id": str(page_id),
+                  "page_title": (info or {}).get("title") or "",
+                  "page_url": "%s/pages/viewpage.action?pageId=%s"
+                              % (CONFLUENCE_URL.rstrip("/"), page_id)}
+        logger.info("頁面     : %s" % source["page_title"])
+
+    logger.info("storage  : %d 字元" % len(storage))
+
+    parsed = parse_page(storage, problems)
+
+    if parsed is None:
+        logger.error("這一頁解不開：")
+        for one in problems:
+            logger.error("  %s" % one)
+        return 1
+
+    result = dict(source)
+    result.update(parsed)
+    result["problems"] = problems
+
+    logger.info("%-8s : %d 列" % (NORMAL_TITLE, len(parsed["normal_table"])))
+    logger.info("%-8s : %d 列" % (HIGHLIGHT_TITLE,
+                                  len(parsed["highlight_table"])))
+    for one in problems:
+        logger.error("  %s" % one)
+
+    text = json.dumps(result, ensure_ascii=False, indent=2) + "\n"
+    target = out_path(args.out)
+    if target:
+        io.open(target, "w", encoding="utf-8").write(text)
+        logger.info("寫出     : %s（%d 字元）" % (target, len(text)))
+    else:
+        sys.stdout.write(text)
+
+    # 有毛病但東西產出來了：回 1，讓呼叫端知道這一份不完整。
+    return 1 if problems else 0
+
+
+
+# =========================================================================
+# 第 2 步：跑圖 —— JSON + log → PNG（原 run_variadic_tables.py）
+# =========================================================================
+
+# 這一段要用的那一層：消費端那兩支的預設位置是從這裡算的。
+_SCRIPTS_ROOT = os.path.join(_REPO_ROOT, "scripts")
+
+# ===========================================================================
+
+def artifact_path(given):
+    """--json 相對於工作目錄，設定區的值相對於腳本所在的資料夾。"""
+    if given:
+        return os.path.abspath(given)
+    if os.path.isabs(INPUT_JSON):
+        return INPUT_JSON
+    return os.path.join(_HERE, INPUT_JSON)
+
+
+def load_artifact(path):
+    """讀產物。回 dict；讀不開或形狀不對回 None。"""
+    try:
+        text = io.open(path, encoding="utf-8").read()
+    except (OSError, UnicodeDecodeError) as exc:
+        logger.error("讀不開 %s：%s" % (path, exc))
+        logger.error("這一份是 get_variadic_tables.py 產的 —— 先跑它。")
+        return None
+
+    try:
+        data = json.loads(text)
+    except ValueError as exc:
+        logger.error("%s 不是合法的 JSON：%s" % (path, exc))
+        return None
+
+    if not isinstance(data, dict) or ("normal_table" not in data
+                                      and "highlight_table" not in data):
+        logger.error("%s 不像 get_variadic_tables.py 的產物 —— 最外層要是一個"
+                     " dict，而且至少要有 normal_table 或 highlight_table。"
+                     % path)
+        return None
+
+    return data
+
+
+def describe(data):
+    """產物是從哪一頁來的，印一行。"""
+    if data.get("page_url"):
+        return "%s（%s）" % (data.get("page_title") or "?", data["page_url"])
+    if data.get("file"):
+        return "離線檔 %s" % data["file"]
+    return "(來源不明)"
+
+
+def show(data):
+    """--list：把這份產物裡有什麼攤出來，什麼都不跑。"""
+    sys.stdout.write("來源：%s\n" % describe(data))
+
+    sys.stdout.write("\nnormal_table（不上色）\n")
+    for row in data.get("normal_table") or []:
+        sys.stdout.write("  #%-3s pattern=%-12s %s\n"
+                         % (row.get("no") or "?",
+                            row.get("pattern") or "(空白)",
+                            "、".join(row.get("variadic_table_name") or [])
+                            or "(沒有表名)"))
+
+    sys.stdout.write("\nhighlight_table（上色）\n")
+    for row in data.get("highlight_table") or []:
+        sys.stdout.write("  #%-3s pattern=%-12s %s\n"
+                         % (row.get("no") or "?",
+                            row.get("pattern") or "(空白)",
+                            "、".join(row.get("variadic_table_name") or [])
+                            or "(沒有表名)"))
+        for one in row.get("runs") or []:
+            sys.stdout.write("       └ %s：%s\n"
+                             % (one["title_filter"],
+                                "、".join("%s 含 %s -> %s"
+                                          % (rule["title"], rule["keyword"],
+                                             rule.get("color") or "(預設)")
+                                          for rule in one["rules"])))
+        # 沒有規則的那幾張：它們寫在上色那個區段裡，但跑的是不上色那一支。
+        plain = row.get("plain_table_name") or []
+        if plain:
+            sys.stdout.write("       └ 不上色（沒有規則）：%s\n"
+                             % "、".join(plain))
+
+
+# ===========================================================================
+# 二、挑出這份 log 該套的列
+# ===========================================================================
+
+# 看不見的字元。從 Confluence 複製貼上很容易帶進來，而它們在畫面上、在錯誤
+# 訊息裡、在 repr 以外的任何地方都長得和沒有一樣 ——「對不上」卻看起來一模一樣
+# 的情形，十次有九次是這些。
+_INVISIBLE = {
+    u"\u200b": u"U+200B 零寬空格",
+    u"\u200c": u"U+200C 零寬不連字",
+    u"\u200d": u"U+200D 零寬連字",
+    u"\u2060": u"U+2060 word joiner",
+    u"\ufeff": u"U+FEFF BOM",
+    u"\u00a0": u"U+00A0 不斷行空格",
+    u"\u3000": u"U+3000 全形空格",
+    u"\u2013": u"U+2013 en dash（不是 - ）",
+    u"\u2014": u"U+2014 em dash（不是 - ）",
+    u"\uff0d": u"U+FF0D 全形減號（不是 - ）",
+    u"\uff3f": u"U+FF3F 全形底線（不是 _ ）",
+}
+
+
+def _key(value):
+    """比對用的樣子：拿掉看不見的字元、空白收斂、不分大小寫。
+
+    比對放寬，但**不**默默放過 —— 真的是靠放寬才對上的，呼叫端會印一句
+    WARN 叫人去把頁面改好。原樣留著給訊息用，不要拿 _key 的結果去顯示。
+    """
+    text = value or ""
+    for ch in (u"\u200b", u"\u200c", u"\u200d", u"\u2060", u"\ufeff"):
+        text = text.replace(ch, u"")
+    text = text.replace(u"\u00a0", u" ").replace(u"\u3000", u" ")
+    return u" ".join(text.split()).lower()
+
+
+def _codepoints(value):
+    """把一個值連同看不見的東西印出來：ASCII 照原樣，其他的印 U+XXXX。"""
+    out = []
+    for ch in value or "":
+        if ch in _INVISIBLE or ord(ch) < 0x20 or ord(ch) > 0x7e:
+            out.append(u"<%s>" % _INVISIBLE.get(ch, u"U+%04X" % ord(ch)))
+        else:
+            out.append(ch)
+    return u"".join(out)
+
+
+def _same_raw(a, b):
+    """兩個值的原樣是不是真的一樣。
+
+    不能只拿 `strip()` 比 —— `strip()` 把不斷行空格之類的東西也當空白
+    吃掉了，那正好是我們要拿出來講的那一種字元。
+    """
+    return _codepoints((a or "").strip()) == _codepoints((b or "").strip())
+
+
+def _oddities(value):
+    """這個值裡有哪些看不見的字元。"""
+    return sorted(set(_INVISIBLE[ch] for ch in (value or "") if ch in _INVISIBLE))
+
+
+def _matches(rows, value):
+    """這些列裡，Pattern 等於 value 的有幾列。空格子不算。"""
+    wanted = _key(value)
+    if not wanted:
+        return 0
+    return len([row for row in rows if _key(row.get("pattern")) == wanted])
+
+
+def explain_mismatch(rows, pattern):
+    """一列都沒對上的時候，逐字講清楚差在哪裡。回幾行話。"""
+    lines = []
+    wanted = pattern or ""
+    squashed = re.sub(r"[\s_\-]+", "", _key(wanted))
+
+    for value in sorted(set((row.get("pattern") or "") for row in rows)):
+        if not value:
+            continue
+        here = re.sub(r"[\s_\-]+", "", _key(value))
+        if here == squashed:
+            lines.append(u"頁面上的 %r 和 log 的 %r 只差在空白或分隔符號："
+                         % (value, wanted))
+            lines.append(u"  頁面：%s" % _codepoints(value))
+            lines.append(u"  log ：%s" % _codepoints(wanted))
+        elif squashed and (here in squashed or squashed in here):
+            lines.append(u"頁面上的 %r 是 log 的 %r 的一部分（或反過來）"
+                         u"—— 這一欄要填完整的 pattern name" % (value, wanted))
+
+    bad = _oddities(wanted)
+    if bad:
+        lines.append(u"這份 log 解析出來的 pattern 裡有看不見的字元：%s"
+                     % u"、".join(bad))
+    for value in sorted(set((row.get("pattern") or "") for row in rows)):
+        bad = _oddities(value)
+        if bad:
+            lines.append(u"頁面上的 %r 裡有看不見的字元：%s —— 把那一格重打一次"
+                         % (value, u"、".join(bad)))
+    return lines
+
+
+def rows_for(rows, where, pattern, all_patterns, alternates=()):
+    """照 Pattern 挑列。--all-patterns 就整個不挑。
+
+    格子空白＝不限，所有 log 都套 —— 產物那邊本來就允許 Pattern 是空的
+    （只有 `#` 空了才算錯），空的最合理的意思就是「沒有限制」。
+
+    alternates 是 [(這是什麼, 值), ...]：一列都沒對上的時候拿來做「差一點就
+    對上」的檢查。log 的 pattern 名稱旁邊還有 category 和 sub-category，三個
+    長得很像（`E27T` / `PPS2_E27T_RDT` / `PPS2_E27T_RDT`），填表的人填錯哪
+    一個是最可能的失敗原因 —— 而「沒對上」這三個字本身說不出是哪一種。
+    """
+    rows = list(rows)
+    if all_patterns:
+        return rows
+
+    wanted = _key(pattern)
+    out = []
+    loose = []
+    for row in rows:
+        this = row.get("pattern") or ""
+        if not this.strip() or _key(this) == wanted:
+            out.append(row)
+            # 原樣不一樣、放寬之後才一樣 —— 頁面上那一格有看不見的東西。
+            if this.strip() and not _same_raw(this, pattern):
+                loose.append(this)
+
+    for this in sorted(set(loose)):
+        logger.warn("%s：頁面上的 %s 和 log 的 %s 只差在大小寫或看不見的字元，"
+                    "這次還是算它對上 —— 建議把那一格重打一次"
+                    % (where, _codepoints(this), _codepoints(pattern or "")))
+
+    # 這一句是正常的，不是毛病：一頁上本來就會有別隻 log 的列。講「選到幾列」
+    # 而不是「跳過幾列」—— 以前那句話讀起來像出事了，但它在全部都跑成功的時候
+    # 也會印。
+    if out and len(out) != len(rows):
+        logger.info("%s：%d 列裡有 %d 列是這份 log（Pattern=%s）的，其餘 %d 列"
+                    "是別隻 log 的，跳過"
+                    % (where, len(rows), len(out), pattern or "(空)",
+                       len(rows) - len(out)))
+
+    if rows and not out:
+        logger.error("%s 的 %d 列裡沒有一列的 Pattern 對得上這份 log 的 %r。"
+                     % (where, len(rows), pattern))
+        logger.error("頁面上寫的是：%s"
+                     % "、".join(sorted(set((row.get("pattern") or "(空白)")
+                                            for row in rows))))
+        for what, value in alternates:
+            hits = _matches(rows, value)
+            if hits:
+                logger.error("不過有 %d 列對得上這份 log 的 %s %r —— 頁面上"
+                             "那一欄要填的是 **pattern name**（判定下一行的"
+                             " ` - ` 後面那一段），不是 %s。"
+                             % (hits, what, value, what))
+        for line in explain_mismatch(rows, pattern):
+            logger.error(line)
+        # 「那加 --all-patterns」這句留到最後再講 —— 兩張表都沒對上的時候
+        # 這裡會跑兩次，同一句講兩遍只是噪音。
+    return out
+
+
+# ===========================================================================
+# 三、兩支都是開子行程
+# ===========================================================================
+
+def highlight_argv(script, log_path, one, args):
+    """組一次上色的命令。
+
+    `--rules` 直接貼 JSON（消費端看到 `[` 開頭就當 JSON，不然當檔名），所以
+    不需要為它開暫存檔。這裡是用參數陣列交給子行程的，沒有經過 shell，引號和
+    中文都不會被動到。
+    """
+    argv = [args.python, script,
+            "--log", log_path,
+            "--title", one["title_filter"],
+            "--rules", json.dumps(one["rules"], ensure_ascii=False)]
+
+    if args.source_path:
+        argv += ["--source-path", args.source_path]
+    if args.png_only:
+        argv += ["--png-only"]
+    if args.match_mode:
+        argv += ["--match-mode", args.match_mode]
+    if args.match_case:
+        argv += ["--match-case"]
+    if args.verbose:
+        argv += ["-v"]
+    return argv
+
+
+def titles_of(rows, field="variadic_table_name"):
+    """這幾列的表名合起來，去掉重複（大小寫不計），順序照頁面上的。
+
+    兩個欄位共用同一支：normal_table 的 `variadic_table_name`，和
+    highlight_table 裡沒有規則的 `plain_table_name`。兩邊都是「一次跑一整份
+    清單」，所以去重的規矩要一樣 —— 同一個標題跑第二次會被消費端加上 `_2`，
+    變成一堆看起來很像但其實重複的檔案。
+
+    舊的產物沒有 `plain_table_name` 這個鍵，`.get()` 會回 None，等於這一列
+    沒有這一類的表名。
+    """
+    out = []
+    seen = set()
+    for row in rows:
+        for name in row.get(field) or []:
+            if name.lower() in seen:
+                continue
+            seen.add(name.lower())
+            out.append(name)
+    return out
+
+
+# 「不上色」對上色那一支的講法：規則給一個空陣列。
+#
+# 不是傳一條比不中的假規則 —— 那會在 --dry-run 印出來的指令裡留下一條看起來
+# 像真的、實際上永遠不生效的規則，而哪天某張表剛好有那個欄位就會真的上色。
+PLAIN_RULES = "[]"
+
+
+def plain_argv(script, log_path, titles, args):
+    """組「在 highlight_table 裡、但沒有規則」那一次的命令。
+
+    走的是**上色那一支**，規則給空陣列 —— 要的就是它的輸出資料夾
+    （`output/parsing_VariadicTable_Highlight/`）：那幾張表在頁面上寫在
+    Highlight_Table 裡，圖就該和同一列其他表的圖放在一起，有沒有上色是另
+    一件事。交給不上色那一支的話，同一列的圖會散在兩個資料夾。
+
+    一次跑完一整份清單，所以走 `--tables`（兩支都收這個旗標）而不是 `--title`。
+
+    --match-mode / --match-case 不轉過去：沒有規則就沒有東西要比對。
+    """
+    tables = [{"title": name} for name in titles]
+    argv = [args.python, script,
+            "--log", log_path,
+            "--tables", json.dumps(tables, ensure_ascii=False),
+            "--rules", PLAIN_RULES]
+
+    if args.source_path:
+        argv += ["--source-path", args.source_path]
+    if args.png_only:
+        argv += ["--png-only"]
+    if args.verbose:
+        argv += ["-v"]
+    return argv
+
+
+def normal_argv(script, log_path, titles, args):
+    """組不上色那一次的命令。
+
+    走 `--tables`（一個 `[{"title": ...}, ...]` 的陣列）而不是 `--title` 的逗號
+    串：表名裡本來就可能有逗號，串成一行就分不回來了。`--tables` 是 JSON，
+    每一張表自己一個格子，沒有這個問題，而且打錯欄位名稱那一邊會擋下來。
+    """
+    tables = [{"title": name} for name in titles]
+    argv = [args.python, script,
+            "--log", log_path,
+            "--tables", json.dumps(tables, ensure_ascii=False)]
+
+    if args.source_path:
+        argv += ["--source-path", args.source_path]
+    if args.png_only:
+        argv += ["--png-only"]
+    if args.verbose:
+        argv += ["-v"]
+    # 不上色那一支沒有 --match-mode / --match-case，它沒有規則要比對。
+    return argv
+
+
+def _entry(data, section, row, title, coloured, kind):
+    """manifest 的一筆。`order` 是頁面上的位置，寫檔前照它排。
+
+    頁面順序＝`Normal_Table` 整段在前、`Highlight_Table` 在後；段內照列的順序，
+    列內照「Variadic Table Name」那一欄寫的順序。上色與不上色在同一列裡是交錯
+    的（哪幾張有規則是填表的人決定的），所以順序只能照那一欄，不能照執行順序
+    —— 這一支是先跑上色、後跑不上色的。
+    """
+    rows = data.get(section) or []
+    try:
+        at_row = rows.index(row)
+    except ValueError:                  # 不該發生：row 就是從那一段挑出來的
+        at_row = len(rows)
+
+    names = [one.lower() for one in (row.get("variadic_table_name") or [])]
+    key = (title or "").lower()
+    at_name = names.index(key) if key in names else len(names)
+
+    return {"section": section,
+            "no": row.get("no") or "",
+            "title": title,
+            "coloured": coloured,
+            "kind": kind,
+            "files": [],
+            "order": [0 if section == "normal_table" else 1, at_row, at_name]}
+
+
+def write_manifest(path, data, log_path, watch, entries, dry_run):
+    """把「哪一張表產出了哪幾個檔」寫成一份 JSON，照頁面順序排。
+
+    為什麼要這一份：檔名是**有損**的（空白換底線、特殊字元替換、同名第二張加
+    `_2`），所以呼叫端沒辦法從檔名反推回表名 —— 要嘛在它那邊重寫一次消費端那
+    幾條命名規則，要嘛就是這一份。而且產出的**順序不是頁面的順序**（這一支先
+    跑上色、後跑不上色），所以照資料夾列出來或照 mtime 排都不對。
+
+    `files` 是**看出來的**：每一次跑之前後各掃一次輸出資料夾，差集就是這一次
+    產出的檔。所以這一支完全不必知道消費端怎麼取檔名。
+    """
+    ordered = sorted(entries, key=lambda one: one["order"])
+    for one in ordered:
+        one.pop("order", None)
+        one["pngs"] = [name for name in one["files"]
+                       if name.lower().endswith(".png")]
+
+    out = {"log": log_path,
+           "output_dir": watch,
+           "dry_run": bool(dry_run),
+           "tables": ordered}
+
+    text = json.dumps(out, ensure_ascii=False, indent=2) + "\n"
+    try:
+        io.open(path, "w", encoding="utf-8").write(text)
+    except (OSError, UnicodeEncodeError) as exc:
+        logger.error("寫不出 %s：%s" % (path, exc))
+        return 1
+
+    pngs = sum(len(one["pngs"]) for one in ordered)
+    logger.info("清單     : %s（%d 張表、%d 個 PNG，照頁面順序）"
+                % (path, len(ordered), pngs))
+    return 0
+
+
+# 「為什麼什麼都沒產出」那段說明講過了沒有。
+_SAID_WHY = False
+
+# 這一輪下來一共動到幾個檔。`--all-patterns` 下單一一次沒產出是正常的
+# （那本來就是別隻 log 的列），但**一次都沒產出**不是。
+_MADE = 0
+
+
+def have_pillow(python):
+    """那一個 Python 裝了 Pillow 沒有。回 (有沒有, 版本或錯誤)。
+
+    要在開跑之前問，是因為沒裝的時候那兩支腳本**退出碼是 0**，訊息又印在
+    stdout，所以子行程回什麼都看不出來 —— 一張圖都沒產卻報「成功」。
+    """
+    try:
+        done = subprocess.run(
+            [python, "-c", "import PIL; print(PIL.__version__)"],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    except OSError as exc:
+        return False, "叫不動 %s：%s" % (python, exc)
+
+    if done.returncode:
+        detail = (done.stderr or b"").decode("utf-8", "replace").strip()
+        return False, detail.splitlines()[-1] if detail else "import PIL 失敗"
+    return True, (done.stdout or b"").decode("utf-8", "replace").strip()
+
+
+def files_under(folder):
+    """那棵樹裡每一個檔的 {路徑: (大小, mtime)}。資料夾不在就回空的。
+
+    拿來做「這一次到底產了什麼」的前後比對。不自己推輸出資料夾的路徑 ——
+    那是消費端的規則（`output/{腳本}/{pattern}`），推錯了反而會講出假話。
+    """
+    out = {}
+    for root, _dirs, names in os.walk(folder):
+        for name in names:
+            full = os.path.join(root, name)
+            try:
+                stat = os.stat(full)
+            except OSError:
+                continue
+            out[full] = (stat.st_size, stat.st_mtime)
+    return out
+
+
+def report_output(before, folder, where):
+    """比對前後，把這一次產出的檔案講出來。回那幾個檔的路徑（排序過）。
+
+    回清單而不只是數量：`--manifest` 要的就是這一份 —— 哪一次產出了哪幾個檔，
+    是**看出來的**，不是照消費端的命名規則推出來的。推的話得在這裡重寫一次
+    「空白換底線、特殊字元替換、同名加 _2」那幾條，而它們哪天改了這邊不會知道。
+    """
+    after = files_under(folder)
+    made = sorted(name for name, mark in after.items()
+                  if before.get(name) != mark)
+
+    pngs = [name for name in made if name.lower().endswith(".png")]
+    logger.debug("%s：這一次動到 %d 個檔（PNG %d 個），看的是 %s",
+                 where, len(made), len(pngs), folder)
+    for name in made:
+        logger.debug("  產出：%s", name)
+
+    if made and not pngs:
+        logger.warn("%s：產了 %d 個檔，但一張 PNG 都沒有。"
+                    % (where, len(made)))
+    return made
+
+
+def _no_runs(row):
+    """選到的列裡 runs 是空的：這一列一條規則都沒有。回幾件事沒做成。
+
+    那幾張表全在 `plain_table_name` 裡的話**不是問題**，回 0：整列都不上色是
+    一種合法的寫法，而那幾張表會併進「不上色」那一次（一樣走上色那一支，只是
+    規則給空陣列），所以這一列並沒有被跳過。
+
+    連 `plain_table_name` 都是空的才算**失敗**（回 1）。這是最難自己看出來的
+    一種：產物裡那一列看起來好好的（`#`、`pattern`、`variadic_table_name`
+    都在），只有 `runs` 和 `plain_table_name` 兩個都是 `[]` —— 多半是這一列
+    的表名那一欄本來就空著。`--all-patterns` 下也一樣：這是頁面自己的毛病，
+    不是「這一列不是這隻 log 的」。
+    """
+    no = row.get("no") or "?"
+    names = row.get("variadic_table_name") or []
+    plain = row.get("plain_table_name") or []
+
+    if plain:
+        logger.info("highlight_table #%s：這一列一條規則都沒有，%d 張表全部"
+                    "不上色：%s" % (no, len(plain), "、".join(plain)))
+        return 0
+
+    logger.error("highlight_table #%s：選到這一列了，但 runs 是空的 —— 沒東西可跑。"
+                 % no)
+    logger.error("  這一列的「%s」：%s"
+                 % (FIELD_NAMES, "、".join(names) if names else "(空的)"))
+    logger.error("  有規則的表名會進 runs，沒有規則的會進 plain_table_name"
+                 "（照樣出圖，只是不上色）—— 兩個都是空的，表示這一列根本"
+                 "沒有表名。")
+    logger.error("  看上面「產物裡記著一條毛病」那幾行，或重跑一次 "
+                 "get_variadic_tables.py 看它說了什麼。")
+    return 1
+
+
+def run_script(argv, dry_run, what="", watch=None, strict=True, record=None):
+    """跑一次。回 0＝好，非 0＝這一次不算數。
+
+    record 給了的話，把這一次產出的檔案路徑填進 record["files"]（`--manifest`
+    用的）。沒產出就留空清單，呼叫端照樣看得到「這一張表這一次沒有圖」。
+
+    watch 是要盯的輸出資料夾（給了就前後比一次）。**跑完什麼都沒產出算
+    失敗**，就算子行程回 0 也一樣 —— 沒裝 Pillow 的時候它們就是回 0 但一個
+    檔也不留，而「跑了 3 次，失敗 0 次」配上空的資料夾是最難查的一種回報。
+
+    strict=False 時「什麼都沒產出」只是 WARN。`--all-patterns` 就是這種情形：
+    那是「不要篩，全部跑」的意思，別隻 log 的列本來就產不出東西。
+    """
+    shown = " ".join(shlex.quote(one) for one in argv)
+
+    if dry_run:
+        sys.stdout.write("%s\n" % shown)
+        sys.stdout.flush()      # 接到管線裡的時候才不會和 stderr 的訊息錯開
+        return 0
+
+    logger.debug("跑：%s", shown)
+    before = files_under(watch) if watch else None
+    try:
+        # 子行程自己會把結果印出來，這裡不接管它的輸出，但 stderr 要留起來
+        # —— argparse 的「認不得這個旗標」就印在那裡，而那一句指得出得很準。
+        done = subprocess.run(argv, stderr=subprocess.PIPE)
+    except OSError as exc:
+        logger.error("叫不動 %s：%s" % (argv[1], exc))
+        return 1
+
+    stderr = (done.stderr or b"").decode("utf-8", "replace")
+    if stderr:
+        sys.stderr.write(stderr if stderr.endswith("\n") else stderr + "\n")
+
+    if done.returncode:
+        logger.error("這一次回了 %d：%s" % (done.returncode, shown))
+        # 舊版的 checkout 最常撞到的就是這一個，而 argparse 的原話不會講「你那一
+        # 份太舊」。按旗標名稱認，不按退出碼 —— argparse 回的也是 2。
+        if "unrecognized arguments" in stderr:
+            logger.error("那一份 %s 認不得這些旗標 —— checkout 太舊。"
+                         % os.path.basename(argv[1]))
+            logger.error("不上色那一支的命令列入口是 add-log-info-tab 上「log_info："
+                         "parsing_VariadicTable 也加上命令列入口」那個 commit "
+                         "之後才有的，把那個 branch 更新到最新再跑一次。")
+        # 「不上色」那一次是拿 `--rules []` 跟上色那一支講的。舊版把空陣列當成
+        # 填錯擋下來，而 argparse 的原話（「陣列是空的，一條規則也沒有」）看
+        # 起來像是這一支把規則弄丟了，不像是對面那一份太舊。
+        elif "陣列是空的" in stderr:
+            logger.error("那一份 %s 不收空的規則陣列 —— checkout 太舊。"
+                         % os.path.basename(argv[1]))
+            logger.error("在 highlight_table 裡但沒有規則的表，是用 --rules []"
+                         " 叫上色那一支「照常輸出、不上色」的，這樣那幾張圖才"
+                         "會和同一列其他表的圖放在同一個資料夾。")
+            logger.error("把 add-log-info-tab 更新到有「_parse_rules 收空陣列」"
+                         "那個 commit 再跑一次。")
+        return done.returncode
+
+    if watch is None:
+        return 0
+
+    global _MADE
+    files = report_output(before, watch, what or os.path.basename(argv[1]))
+    made = len(files)
+    _MADE += made
+    if record is not None:
+        record["files"] = files
+    if made:
+        return 0
+
+    # 子行程說成功，但資料夾裡一個檔也沒多。
+    say = logger.error if strict else logger.warn
+    say("%s：跑完了，但 %s 裡一個檔也沒多出來。"
+        % (what or os.path.basename(argv[1]), watch))
+
+    if not strict:
+        # --all-patterns：說一聲就好，不算失敗。
+        return 0
+
+    # 理由只講一次。三次都沒產出的時候，同一段話印三遍只是把子行程
+    # 自己的訊息擠掉。
+    global _SAID_WHY
+    if not _SAID_WHY:
+        _SAID_WHY = True
+        logger.error("子行程自己回的是 0 —— 它把「畫不出來」當成訊息印在上面"
+                     "那幾行，不是當成錯誤，所以要看它的輸出才知道發生了什麼。")
+        logger.error("常見的兩個原因：沒裝 Pillow（上面會有一句 WARN），或是要"
+                     "的標題不在這份 log 裡（子行程會印「跳過（不在指定的"
+                     "標題裡）」）。")
+    return 1
+
+
+# ===========================================================================
+# 五、log 的資料
+# ===========================================================================
+
+def parse_log(log_path):
+    """解析一份 log。回 (doc, 錯誤訊息)，其中一個是 None。
+
+    走 `script_utils.pps_log_utils`，**不是** log_info —— 那是 log_info 自己
+    也在用的同一支（`export_document._export_entry()` 就是 `parse_file(path)`
+    再包一層），所以兩邊拿到的 pattern 一定是同一個值。好處是這一段不需要另外
+    那個 branch：--dry-run 和 --show-pattern 在哪裡都跑得起來。
+    """
+    from script_utils import pps_log_utils
+
+    try:
+        return pps_log_utils.parse_file(log_path), None
+    except pps_log_utils.PpsLogError as exc:
+        return None, str(exc)
+
+
+def log_pattern(doc):
+    """這份 log 的 pattern 那一包。認不出來回空的 dict。
+
+    名字是**哪一個**，這件事要講清楚 —— log 裡那三個值長得很像：
+
+        [Test Fail ]                                  ← 判定
+        E27T, PPS2_E27T_RDT - PPS2_E27T_RDT           ← 判定的下一行
+        └┬─┘  └──────┬─────┘   └──────┬─────┘
+      category   sub_category      **name**
+
+    這裡要的是 name，也就是 ` - `（前後各一個空白）後面那一段。消費端決定
+    輸出資料夾用的也是它，所以兩邊一定一致。
+    """
+    if not doc:
+        return {}
+    return (doc.get("info") or {}).get("pattern") or {}
+
+
+def pattern_diagnosis(doc, error):
+    """認不出 pattern 的時候，把判斷過程攤出來，回幾行話。"""
+    if error:
+        return ["這份 log 解析不出來：%s" % error,
+                "多半不是 PPS 2.0 的格式，或是檔案被截斷。"]
+
+    line = log_pattern(doc).get("name_line") or ""
+    if not line:
+        return [
+            "log 裡找不到 Pattern Name 那一行。",
+            "它在結果區塊 [Test Pass ] / [Test Fail ] 的**下一行**，長這樣：",
+            "    E27T, PPS2_E27T_RDT - PPS2_E27T_RDT",
+            "log 被截斷、或整個結果區塊沒印出來，就會是這個樣子。",
+        ]
+
+    return [
+        "找到了那一行，但拆不出名字：%r" % line,
+        "格式要是 `<category>, <sub-category> - <pattern name>`，名字是 ` - `"
+        "（前後各一個空白）後面那一段。",
+    ]
+
+
+def _compare_artifact(data, name):
+    """產物裡 Pattern 那一欄的每一個值，和這份 log 的 name 逐字比一次。"""
+    values = []
+    for which in ("highlight_table", "normal_table"):
+        for row in data.get(which) or []:
+            values.append((which, row.get("no") or "?", row.get("pattern") or ""))
+    if not values:
+        sys.stdout.write("產物裡一列都沒有\n")
+        return
+
+    sys.stdout.write("產物裡的 Pattern 那一欄（對不對得上這份 log）：\n")
+    for which, no, value in values:
+        if not value.strip():
+            mark, how = "v", "空格子＝不限，所有 log 都套"
+        elif _key(value) != _key(name):
+            mark, how = "x", "對不上"
+        elif _same_raw(value, name):
+            mark, how = "v", "對得上"
+        else:
+            mark, how = "v", "對得上，但是靠放寬比對才對得上的 —— 建議把那一格重打"
+        sys.stdout.write("  [%s] %s #%s %s　%s\n"
+                         % (mark, which, no,
+                            _codepoints(value) or "(空白)", how))
+
+    if name and not any(_key(v) == _key(name) or not v.strip()
+                        for _, _, v in values):
+        sys.stdout.write("\n沒有一列對得上。上面那幾行和下面這一行逐字比：\n")
+        sys.stdout.write("  log ：%s\n" % _codepoints(name))
+        for line in explain_mismatch([{"pattern": v} for _, _, v in values], name):
+            sys.stdout.write("  %s\n" % line)
+
+
+def show_pattern(log_path, data=None):
+    """--show-pattern：這份 log 的 pattern 是什麼，以及是從哪一行來的。
+
+    data 給得出來的話（產物讀得開），順便把頁面上那一欄的每一個值和它逐字比
+    一次。眼睛看起來一樣、程式說對不上，差的幾乎都是看不見的字元 —— 兩邊都
+    印成 U+XXXX 才看得出來。
+    """
+    doc, error = parse_log(log_path)
+    info = log_pattern(doc)
+
+    sys.stdout.write("log         : %s\n" % log_path)
+    sys.stdout.write("那一行      : %s\n"
+                     % (info.get("name_line") or "(找不到)"))
+    sys.stdout.write("category    : %s\n" % (info.get("category") or "(空)"))
+    sys.stdout.write("sub_category: %s\n"
+                     % (info.get("sub_category") or "(空)"))
+    sys.stdout.write("name        : %s   ← 頁面上 Pattern 那一欄要填這個\n"
+                     % (info.get("name") or "(空)"))
+
+    name = info.get("name") or ""
+    if name and _codepoints(name) != name:
+        sys.stdout.write("name 通字    : %s\n" % _codepoints(name))
+
+    if data is not None:
+        sys.stdout.write("\n")
+        _compare_artifact(data, name)
+
+    if info.get("name"):
+        return 0
+    sys.stdout.write("\n")
+    for one in pattern_diagnosis(doc, error):
+        sys.stdout.write("%s\n" % one)
+    return 1
+
+
+# ===========================================================================
+# 六、入口
+# ===========================================================================
+
+def script_folder(given):
+    return given or SCRIPT_DIR or os.path.join(
+        _SCRIPTS_ROOT, "log_info", "log_script")
+
+
+def check_scripts(folder, names, dry_run=False):
+    """那幾支腳本在不在。回在的話的完整路徑 dict，不在回 None。
+
+    --dry-run 不在意它們在不在 —— 它只是在規劃要下什麼指令，而「規劃」這件事
+    在還沒有另外那個 branch 的時候最有用。所以那時候只喊一聲就照常往下走。
+    """
+    missing = [name for name in names.values()
+               if not os.path.isfile(os.path.join(folder, name))]
+
+    if missing:
+        say = logger.warn if dry_run else logger.error
+        if not os.path.isdir(folder):
+            say("找不到腳本資料夾：%s" % folder)
+        else:
+            say("%s 裡找不到：%s" % (folder, "、".join(missing)))
+        say("那兩支腳本在 add-log-info-tab 那個 branch 上，現在這個 branch "
+            "沒有它們。")
+        say("切過去，或用 --script-dir 指到有它們的地方。")
+        if not dry_run:
+            return None
+        logger.warn("--dry-run：照樣把打算下的指令印出來，路徑是推出來的。")
+
+    found = dict((key, os.path.join(folder, name))
+                 for key, name in names.items())
+
+    # 早一點擋：舊版的 parsing_VariadicTable.py 根本沒有命令列入口，直接跑的
+    # 話它連 sys.path 都不會自己接，回的是一個和真正原因無關的
+    # ModuleNotFoundError。與其讓使用者去追那個，不如先把檔案看一眼。
+    for key, full in sorted(found.items()):
+        if not os.path.isfile(full):
+            continue
+        try:
+            with io.open(full, encoding="utf-8", errors="replace") as handle:
+                text = handle.read()
+        except OSError as exc:
+            logger.warn("讀不開 %s：%s（繼續）" % (full, exc))
+            continue
+        if "__main__" in text:
+            continue
+        logger.error("%s 沒有命令列入口 —— 那一份 checkout 太舊。"
+                     % os.path.basename(full))
+        logger.error("這一支是用子行程叫它們的，兩支都要有 `__main__`。"
+                     "parsing_VariadicTable.py 的入口是 add-log-info-tab 上"
+                     "「log_info：parsing_VariadicTable 也加上命令列入口」"
+                     "那個 commit 之後才有的。")
+        logger.error("把那個 branch 更新到最新再跑一次。")
+        if not dry_run:
+            return None
+
+    return found
+
+
+def main_run():
+    parser = argparse.ArgumentParser(
+        description="拿 get_variadic_tables.py 的產物去跑那兩支 Variadic "
+                    "Table 腳本",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""例：
+  %(prog)s --list
+  %(prog)s --log run.log --dry-run
+  %(prog)s --log run.log
+  %(prog)s --log run.log --only highlight --all-patterns
+""")
+    parser.add_argument("--log", help="要處理的 log 檔（--list 以外都要）")
+    parser.add_argument("--json", help="產物在哪（預設看設定區的 INPUT_JSON）")
+    parser.add_argument("--only", choices=("both", "normal", "highlight"),
+                        default="both",
+                        help="只跑其中一支（預設 %(default)s）")
+    parser.add_argument("--pattern",
+                        help="拿這個名字去比對 Pattern 那一欄，不去問 log")
+    parser.add_argument("--all-patterns", action="store_true",
+                        help="不照 Pattern 挑列，整份都跑")
+    parser.add_argument("--manifest", metavar="檔案",
+                        help="把「哪一張表產出了哪幾個檔」寫成一份 JSON（照頁面"
+                             "順序）。這時不上色那幾張會一張一次地跑，差集才"
+                             "對得起來")
+    parser.add_argument("--dry-run", action="store_true",
+                        help="只印出會跑什麼，不真的跑")
+    parser.add_argument("--list", action="store_true",
+                        help="把產物裡有什麼攤出來就結束（不需要 --log）")
+    parser.add_argument("--show-pattern", action="store_true",
+                        help="只看這份 log 的 pattern 是什麼、從哪一行來的"
+                             "（不需要產物，也不需要那兩支腳本）")
+    parser.add_argument("--source-path", metavar="資料夾",
+                        help="log 的根目錄（預設是 log 所在的資料夾）")
+    parser.add_argument("--script-dir", metavar="資料夾",
+                        help="那兩支腳本在哪（預設看設定區的 SCRIPT_DIR）")
+    parser.add_argument("--png-only", action="store_true",
+                        help="轉給上色那一支：只產 PNG")
+    parser.add_argument("--match-mode", choices=("contains", "equals"),
+                        help="轉給上色那一支：關鍵字是「含有」還是「一字不差」")
+    parser.add_argument("--match-case", action="store_true",
+                        help="轉給上色那一支：比對時分大小寫")
+    parser.add_argument("-v", "--verbose", action="store_true",
+                        help="連 DEBUG 等級的診斷訊息也印出來（走 stderr）")
+    args = parser.parse_args()
+
+    if args.verbose:
+        logger.set_verbose(True)
+    args.python = PYTHON or sys.executable
+
+    if args.show_pattern:
+        if not args.log:
+            logger.error("--show-pattern 要給 --log")
+            return 2
+        if not os.path.isfile(args.log):
+            logger.error("log 檔案不存在：%s" % args.log)
+            return 2
+        # 產物讀不開也沒關係 —— --show-pattern 本來就是要能在什麼都
+        # 沒有的時候跟得起來的。讀得開就多比一段。
+        quiet = os.path.isfile(artifact_path(args.json))
+        return show_pattern(os.path.abspath(args.log),
+                            load_artifact(artifact_path(args.json))
+                            if quiet else None)
+
+    path = artifact_path(args.json)
+    data = load_artifact(path)
+    if data is None:
+        return 2
+    logger.info("產物     : %s" % path)
+    logger.info("來源     : %s" % describe(data))
+
+    # 產物自己記著的毛病。不擋 —— 那一份裡解得開的部分照樣能跑 —— 但要講。
+    for one in data.get("problems") or []:
+        logger.warn("產物裡記著一條毛病：%s" % one)
+    if data.get("problems"):
+        logger.warn("那一份不完整，下面跑的是解得開的那部分。")
+
+    if args.list:
+        show(data)
+        return 0
+
+    if not args.log:
+        logger.error("要給 --log（只想看產物裡有什麼就用 --list）")
+        return 2
+    if not os.path.isfile(args.log):
+        logger.error("log 檔案不存在：%s" % args.log)
+        return 2
+
+    log_path = os.path.abspath(args.log)
+
+    want = {}
+    if args.only in ("both", "highlight"):
+        want["highlight"] = HIGHLIGHT_SCRIPT
+    if args.only in ("both", "normal"):
+        want["normal"] = NORMAL_SCRIPT
+    scripts = check_scripts(script_folder(args.script_dir), want, args.dry_run)
+    if scripts is None:
+        return 2
+
+    # pattern 走 pps_log_utils，它和 script_utils 一起在這個 branch 上，所以
+    # 這一段在哪裡都跑得起來 —— 挑列不必先有另外那個 branch。
+    pattern = args.pattern
+    alternates = []
+
+    if pattern is None and not args.all_patterns:
+        doc, error = parse_log(log_path)
+        info = log_pattern(doc)
+        pattern = info.get("name") or ""
+        # category 和 sub_category 一起印：頁面上那一欄填錯成這兩個的哪一個，
+        # 是最可能的失敗原因，三個都擺出來最省事。
+        logger.info("pattern  : %s（category=%s, sub_category=%s）"
+                    % (pattern or "(認不出來)",
+                       info.get("category") or "(空)",
+                       info.get("sub_category") or "(空)"))
+        alternates = [("category", info.get("category")),
+                      ("sub-category", info.get("sub_category"))]
+
+        if not pattern:
+            logger.warn("認不出這份 log 的 pattern：")
+            for one in pattern_diagnosis(doc, error):
+                logger.warn("  %s" % one)
+            logger.warn("接下來只有 Pattern 那一欄空白的列會被選到。要整份都"
+                        "跑就加 --all-patterns，或用 --pattern 自己指定。"
+                        "細節看 --show-pattern。")
+
+    # 輸出落在 **log 旁邊**的 output/ 裡（消費端的規則：那兩支算的是
+    # `os.path.dirname(os.path.abspath(log_path))`）。盯整棵樹，不自己推裡面
+    # 的層次 —— 推錯了比不推更糟。
+    #
+    # **不要拿 --source-path 當這裡的根。** 那個旗標只影響消費端怎麼解析 log
+    # （它是 log 的根目錄），不影響輸出位置。以前這裡寫成
+    # `args.source_path or dirname(log_path)`，於是只要給了 --source-path，
+    # 盯的就是一個永遠不會有東西的資料夾 —— 圖明明產出來了，這一支卻報
+    # 「跑完了，但一個檔也沒多出來」並回 1。
+    watch = os.path.join(os.path.dirname(log_path), "output")
+    logger.debug("輸出看這裡：%s", watch)
+    if args.source_path and os.path.abspath(args.source_path) != \
+            os.path.dirname(log_path):
+        logger.debug("--source-path 是 %s，但輸出還是落在 log 旁邊 —— 那個旗標"
+                     "只影響消費端怎麼解析 log", args.source_path)
+
+    # 沒裝 Pillow 的時候那兩支腳本**退出碼是 0**，訊息只印在 stdout，一張
+    # 圖也不留 —— 不先問的話這一支會跟著報「跑了 N 次，失敗 0 次」。
+    if not args.dry_run:
+        ok, detail = have_pillow(args.python)
+        if ok:
+            logger.debug("Pillow %s（%s）", detail, args.python)
+        else:
+            logger.warn("要跑的那個 Python 沒有 Pillow，畫不出 PNG：%s" % detail)
+            logger.warn("裝在**這一個** Python 裡：%s -m pip install pillow"
+                        % args.python)
+            logger.warn("那兩支腳本畫不出來的時候退出碼是 0，所以下面每一次會另外"
+                        "檢查資料夾裡是不是真的多了檔案。")
+
+    ran = 0
+    failures = 0
+    # 「一次都沒跑」的時候要交代的帳：哪一張表、選到幾列、找到幾件事。
+    tally = []
+    # --manifest 的收集桶。None＝不收（也就不會改變「一次跑一整份清單」的行為）。
+    entries = [] if args.manifest else None
+
+    if "highlight" in scripts:
+        rows = rows_for(data.get("highlight_table") or [], "highlight_table",
+                        pattern, args.all_patterns, alternates)
+        work = 0
+        for row in rows:
+            runs = row.get("runs") or []
+            if not runs:
+                # 選到了卻無事可做。以前這一列是静悄悄的 —— 兩層迴圈裡內層
+                # 跑零次，外面看起來和「沒選到這一列」一模一樣。現在「整列
+                # 都不上色」是合法的，所以要分情形，見 _no_runs。
+                failures += _no_runs(row)
+                continue
+            for one in runs:
+                work += 1
+                ran += 1
+                logger.info("上色     : #%s %s（%d 條規則）"
+                            % (row.get("no") or "?", one["title_filter"],
+                               len(one["rules"])))
+                record = _entry(data, "highlight_table", row,
+                                one["title_filter"], True, "上色") \
+                    if entries is not None else None
+                if run_script(highlight_argv(scripts["highlight"],
+                                             log_path, one, args),
+                              args.dry_run,
+                              what="上色 %s" % one["title_filter"],
+                              watch=watch, strict=not args.all_patterns,
+                              record=record):
+                    failures += 1
+                if record is not None:
+                    entries.append(record)
+
+        # 沒有規則的那幾張：一次跑完，一樣走這一支（規則給空陣列），所以圖
+        # 和同一列其他表的圖落在同一個資料夾裡。
+        #
+        # --manifest 的時候改成**一張一次**：要認得出哪一個檔是哪一張表，只能
+        # 靠「跑之前、跑之後」的差集，而一次跑好幾張的話那個差集是混在一起的。
+        # 代價是多開幾次子行程（一次大約十分之一秒，log 重解一遍）。
+        plain_rows = [(row, name) for row in rows
+                      for name in (row.get("plain_table_name") or [])]
+        plain = titles_of(rows, "plain_table_name")
+        if plain:
+            batches = ([[one] for one in plain_rows] if entries is not None
+                       else [plain_rows])
+            for batch in batches:
+                titles = [name for _row, name in batch]
+                ran += 1
+                logger.info("不上色   : %d 張表（在 highlight_table 裡，沒有"
+                            "規則）：%s" % (len(titles), "、".join(titles)))
+                record = _entry(data, "highlight_table", batch[0][0],
+                                titles[0], False, "不上色") \
+                    if entries is not None else None
+                if run_script(plain_argv(scripts["highlight"], log_path,
+                                         titles, args),
+                              args.dry_run, what="不上色（highlight_table）",
+                              watch=watch, strict=not args.all_patterns,
+                              record=record):
+                    failures += 1
+                if record is not None:
+                    entries.append(record)
+
+        tally.append(("highlight_table",
+                      len(data.get("highlight_table") or []), len(rows),
+                      "%d 個 runs、%d 張不上色" % (work, len(plain))))
+
+    if "normal" in scripts:
+        rows = rows_for(data.get("normal_table") or [], "normal_table",
+                        pattern, args.all_patterns, alternates)
+        titles = titles_of(rows)
+        if rows and not titles:
+            logger.error("normal_table：選到 %d 列，但這幾列的「%s」全是空的 —— "
+                         "沒有表名就沒東西可跑。" % (len(rows), FIELD_NAMES))
+            for row in rows:
+                logger.error("  #%s pattern=%r" % (row.get("no") or "?",
+                                                   row.get("pattern") or ""))
+            failures += 1
+        elif titles:
+            # --manifest 的時候一張一次，理由同上面那一段。
+            lowered = set()
+            jobs = []
+            for row in rows:
+                for name in row.get("variadic_table_name") or []:
+                    if name.lower() in lowered:
+                        continue
+                    lowered.add(name.lower())
+                    jobs.append((row, name))
+
+            batches = ([[one] for one in jobs] if entries is not None
+                       else [jobs])
+            for batch in batches:
+                names = [name for _row, name in batch]
+                ran += 1
+                logger.info("不上色   : %d 張表：%s"
+                            % (len(names), "、".join(names)))
+                record = _entry(data, "normal_table", batch[0][0], names[0],
+                                False, "不上色") \
+                    if entries is not None else None
+                if run_script(normal_argv(scripts["normal"], log_path, names,
+                                          args),
+                              args.dry_run, what="不上色", watch=watch,
+                              strict=not args.all_patterns, record=record):
+                    failures += 1
+                if record is not None:
+                    entries.append(record)
+        tally.append(("normal_table",
+                      len(data.get("normal_table") or []), len(rows),
+                      "%d 張表" % len(titles)))
+
+    if not ran:
+        logger.error("一次都沒跑 —— 這份產物裡沒有這隻 log 要做的事。")
+        logger.error("這一輪到底看到什麼：")
+        for which, total, picked, work in tally:
+            logger.error("  %s：產物裡 %d 列，選到 %d 列，找到 %s"
+                         % (which, total, picked, work))
+        for which in ("highlight_table", "normal_table"):
+            if which not in [one[0] for one in tally]:
+                logger.error("  %s：這一輪沒看（--only %s）"
+                             % (which, args.only))
+        if not args.all_patterns:
+            logger.error("Pattern 不是「適用於哪一隻 log」的意思的話，加"
+                         " --all-patterns 把那個篩選關掉再試一次。")
+        logger.error("想看產物裡到底有什麼就跑：--list")
+        return 2
+
+    if entries is not None:
+        # 寫不出清單算一件事沒做成：呼叫端（host 模式那一支）就是靠它決定要上傳
+        # 哪幾個檔、照什麼順序，沒有它等於這一次白跑。
+        failures += write_manifest(os.path.abspath(args.manifest), data,
+                                   log_path, watch, entries, args.dry_run)
+
+    # 「沒做成」而不是「失敗」：裡面有一種是根本沒跑到的（選到了卻無事可做的
+    # 列），算成「失敗 N 次」會和前面的「跑了 N 次」對不起來。
+    logger.info("跑了 %d 次，產出 %d 個檔，%d 件事沒做成"
+                % (ran, _MADE, failures))
+
+    # 單一一次沒產出在 `--all-patterns` 下只是 WARN，但全部加起來還是零個檔的
+    # 話，這一輪就是白跑的 —— 不該回 0。
+    if not args.dry_run and ran and not _MADE and not failures:
+        logger.error("跑了 %d 次，但 %s 裡一個檔也沒多出來。" % (ran, watch))
+        return 1
+
+    return 1 if failures else 0
+
+
+
 # ===========================================================================
 # 流程
 # ===========================================================================
 
 def _tool(name):
-    return os.path.join(TOOLS_PATH or _HERE, name)
+    """那一步印出來的「腳本路徑」。
+
+    那兩步已經在這個檔案裡，這個值不再用來找檔案 —— 它只進 argv[1]，給
+    _call_step() 取檔名查表，以及讓 debug 那一行看起來還是一句可以照貼的指令。
+    """
+    return os.path.join(_HERE, name)
 
 
 # **不要**替子行程設 PYTHONPATH。
@@ -983,14 +2649,58 @@ def _tool(name):
 # 的設定區裡也有 UTILS_PATH。
 
 
-def _share_config():
-    """這一份設定檔裡有沒有 Confluence 那一組 —— 有就把它傳給收表那一步。
+# 第 3、4 步：腳本檔名 → 進入點
+#
+# 併成一個檔案之後那兩步不再開子行程。這張表留著那層間接，是因為回傳值的語意
+# 掛在上面 —— 收表回 1 是「產出來了但那一頁有解不開的地方」（繼續跑、警告再喊
+# 一次）、回 2 是「什麼都沒產」（停）。_run_step() 的判斷因此一個字都不用改，
+# 而印出來那一行「可以直接貼到終端機」的字串也還是同一個樣子。
+_ENTRY_BY_SCRIPT = {
+    "get_variadic_tables.py": "main_get",
+    "run_variadic_tables.py": "main_run",
+}
 
-    看「有沒有填」而不是看值：值是什麼是那一支的事（它自己會擋還是範本值的
-    情形）。三個裡面有任何一個填了就傳 —— 只填一半是填表的人漏了，而那一支會
-    指出少了哪幾個，比這裡自己再判斷一次準。
+
+def _call_step(argv):
+    """跑一步，回 (退出碼, 它印到 stdout 的字)。認不得那一步回 (None, "")。
+
+    argv 還是 [python, 腳本, 旗標…] 那個形狀 —— 查表直接呼叫，不開行程。
+
+    **stdout 要接走**：那兩步最有用的訊息有些是 print 出來的（跑圖那一步的
+    「跳過（不在指定的標題裡）」、收表的 JSON），而 _run_step() 要把它們收進
+    run.log。走 logger 的訊息不必管：現在是同一個行程，它們本來就已經在
+    run.log 和 fa.log 上了。
+
+    SystemExit 要自己接：argparse 的錯誤是 SystemExit(2)，在子行程裡那是退出碼
+    2，這裡要把同樣的事做出來，不是讓它把整支帶走。
     """
-    return bool(PAGE_ID or CONFLUENCE_URL or CONFLUENCE_TOKEN)
+    name = _ENTRY_BY_SCRIPT.get(os.path.basename(argv[1]))
+    entry = globals().get(name) if name else None
+    if entry is None:
+        _say("error", "認不得這一步：%s", (argv[1],))
+        return None, ""
+
+    old_argv, old_stdout = sys.argv, sys.stdout
+    sink = io.StringIO()
+    sys.argv = [os.path.basename(argv[1])] + list(argv[2:])
+    sys.stdout = sink
+    try:
+        code = entry()
+    except SystemExit as exc:
+        code = exc.code
+        if isinstance(code, str):
+            sink.write(code + "\n")
+            code = 1
+    finally:
+        sys.argv, sys.stdout = old_argv, old_stdout
+
+    if code is None:
+        code = 0
+    try:
+        code = int(code)
+    except (TypeError, ValueError):
+        code = 1
+    return code, sink.getvalue()
 
 
 def _run_step(number, title, argv):
@@ -1012,22 +2722,17 @@ def _run_step(number, title, argv):
     _say("info", "第 %d 步 %s", (number, title))
     _say("debug", "  %s", (shown,))
 
-    try:
-        done = subprocess.run(argv, stdout=subprocess.PIPE,
-                              stderr=subprocess.STDOUT)
-    except OSError as exc:
-        _say("error", "叫不動 %s：%s", (os.path.basename(argv[1]), exc))
+    code, text = _call_step(argv)
+    if code is None:
         return 2
-
-    text = (done.stdout or b"").decode("utf-8", "replace")
     if _fa is None and text:
         # 命令列：原樣流過去，和沒有接管的時候一樣。
         sys.stderr.write(text if text.endswith("\n") else text + "\n")
     for line in text.splitlines():
         _say("debug", "  | %s", (line,), to_host=False)
 
-    if done.returncode:
-        _say("warn", "第 %d 步回了 %d", (number, done.returncode))
+    if code:
+        _say("warn", "第 %d 步回了 %d", (number, code))
 
         # 那一支自己印的原因往上送。它說的比這一支準 —— 這一支只知道「回了 2」，
         # 它知道是哪一列對不上、哪個標題不在這份 log 裡、還是那一份 checkout
@@ -1052,7 +2757,7 @@ def _run_step(number, title, argv):
                 if _is_error_line(one):
                     _errors.append(_strip_log_prefix(one))
 
-    return done.returncode
+    return code
 
 
 def copy_log(log_path, folder):
@@ -1434,8 +3139,7 @@ def flow(issue_key, log_path, folder, script_dir="", upload_enabled=True,
     # 好了，而訊息看起來像 Jira 壞掉。只在真的要上傳的時候檢查：--no-upload
     # 根本不碰 Jira，不該被憑證擋住。
     if upload_enabled:
-        blank = [name for name, example in _PLACEHOLDERS.items()
-                 if globals().get(name) == example]
+        blank = _still_placeholder(_JIRA_PLACEHOLDERS)
         if blank:
             _say("error", "下面這幾個設定還是範本裡的值：%s",
                  ("、".join(blank),))
@@ -1449,12 +3153,9 @@ def flow(issue_key, log_path, folder, script_dir="", upload_enabled=True,
     artifact = os.path.join(folder, ARTIFACT_NAME)
     manifest_path = os.path.join(folder, MANIFEST_NAME)
 
+    # 設定值不用傳：併成一個檔案之後那一步讀的就是這一份設定檔，模組層已經
+    # 套好了（_apply_config()）。權杖也因此從頭到尾沒上過命令列。
     get_argv = [python, _tool(GET_SCRIPT), "-o", artifact]
-    if _share_config():
-        # 權杖**不上命令列**（`ps` 看得到，而且會進那個系統的紀錄）—— 傳的是
-        # 這一份設定檔的路徑，值由那一支自己去讀。
-        get_argv += ["--config", _config_file()]
-        _say("debug", "收表那一步改讀這一份設定檔：%s", (_config_file(),))
     if page:
         get_argv += ["--page", page]
     if storage:
@@ -1728,9 +3429,8 @@ def host_main():
 
     # 一行環境交代。那個系統上「跑不起來」最常見的原因都在這一行裡 ——
     # 哪一個 python、script_utils 從哪裡來、那兩支在不在。
-    _say("info", "環境     : python=%s｜script_utils=%s｜tools=%s",
-         (sys.executable or "(不知道)", _utils_root() or "(找不到)",
-          TOOLS_PATH or _HERE))
+    _say("info", "環境     : python=%s｜script_utils=%s",
+         (sys.executable or "(不知道)", _utils_root() or "(找不到)"))
     # 設定檔讀到哪一份、HOST_LOG_DIR 收到什麼 —— 「我明明填了」最快的對帳方式。
     _say("info", "設定     : %s%s｜HOST_LOG_DIR=%s",
          (_config_file(), "" if os.path.isfile(_config_file()) else "（不在）",
@@ -1795,9 +3495,12 @@ def _selftest_rows():
                                 "—— jira_utils 要它才連得上 Jira"))
 
     # --- 那幾支腳本 -------------------------------------------------------
-    for name in (GET_SCRIPT, RUN_SCRIPT):
-        full = _tool(name)
-        check("  " + name, os.path.isfile(full), full)
+    #
+    # 第 3、4 步已經併進這個檔案，所以查的是進入點在不在，不是旁邊有沒有那兩
+    # 個 .py —— 佈署的時候只要複製這一支。
+    for name, entry in sorted(_ENTRY_BY_SCRIPT.items()):
+        check("  %s 那一步" % name[:-3], callable(globals().get(entry)),
+              "併在這個檔案裡（%s）" % entry)
 
     folder = SCRIPT_DIR or "(交給 run_variadic_tables.py 的預設)"
     if SCRIPT_DIR:
@@ -1823,13 +3526,13 @@ def _selftest_rows():
           else "%d 條：%s" % (len(_CONFIG_NOTES), _CONFIG_NOTES[0]))
     for one in _CONFIG_NOTES[1:]:
         check("  ", False, one)
-    blank = [name for name, example in _PLACEHOLDERS.items()
-             if globals().get(name) == example]
+    blank = _still_placeholder(_JIRA_PLACEHOLDERS)
     check("  Jira 的設定", not blank,
           "還是範本值：%s" % "、".join(blank) if blank else "填好了")
-    check("  Confluence 那一組", True,
-          "填在這一份裡，會轉給收表那一步" if _share_config()
-          else "不在這一份裡 —— 收表那一支讀它自己的 get_variadic_tables.conf")
+    blank = _still_placeholder(_CONFLUENCE_PLACEHOLDERS)
+    check("  Confluence 的設定", not blank,
+          "還是範本值：%s（離線 --file 不需要）" % "、".join(blank)
+          if blank else "填好了")
     check("  HOST_LOG_DIR", True, HOST_LOG_DIR or
           "(空的 —— 每次跑開臨時資料夾，出事之後多半已經被清掉了)")
 
@@ -1906,8 +3609,108 @@ def _no_host_report():
     return 2
 
 
+# 子指令 → 進入點。那兩步的旗標原封不動 —— 這裡只是把 sys.argv 擺好再叫它，
+# 和以前單獨跑那一支完全等價。
+_SUBCOMMANDS = (
+    ("get",  "main_get",  "只去 Confluence 收表，產出那一份 JSON"),
+    ("run",  "main_run",  "只拿現成的 JSON + log 跑圖"),
+    ("both", "main_both", "收表 + 跑圖，不上傳（原 variadic_tables.py）"),
+)
+
+
+def main_both():
+    """收表 + 跑圖，不碰 Jira。原本是獨立的 variadic_tables.py。
+
+    兩步之間靠那一份 JSON 接起來，所以這裡只要把兩步的旗標各自擺好，中間那個
+    檔名兩邊填同一個。
+    """
+    parser = argparse.ArgumentParser(
+        prog="attach_variadic_tables.py both",
+        description="收表 + 跑圖：Confluence 那一頁 → JSON → 那幾張 PNG",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""不上傳。要上傳就不給子指令（七步跑完），或加 --no-upload 只到
+畫圖為止。
+
+  %(prog)s --log run.log
+  %(prog)s --log run.log --file samples/variadic_tables_page.xml
+  %(prog)s --log run.log --reuse          跳過收表，用現成的那一份 JSON
+""")
+    parser.add_argument("--log", required=True, help="要處理的 log")
+    parser.add_argument("--json", help="中間那份 JSON 放哪（兩步都會收到）；"
+                                       "不給就用設定區的 OUTPUT_JSON")
+    parser.add_argument("--page", help="轉給收表那一步：改讀別的頁面 id")
+    parser.add_argument("--file", help="轉給收表那一步：離線解析存下來的 "
+                                      "storage 檔，不連線")
+    parser.add_argument("--reuse", action="store_true",
+                        help="跳過收表那一步，直接用現有的那一份 JSON")
+    parser.add_argument("--script-dir", help="消費端那兩支在哪")
+    parser.add_argument("--all-patterns", action="store_true",
+                        help="轉給跑圖那一步：不照 Pattern 挑列")
+    parser.add_argument("--png-only", action="store_true",
+                        help="轉給跑圖那一步：只產 PNG")
+    parser.add_argument("-v", "--verbose", action="store_true",
+                        help="兩步都印 DEBUG")
+    args = parser.parse_args()
+
+    if args.verbose and logger is not None:
+        logger.set_verbose(True)
+
+    artifact = args.json or OUTPUT_JSON
+
+    if not args.reuse:
+        get_argv = [sys.executable, GET_SCRIPT, "-o", artifact]
+        if args.page:
+            get_argv += ["--page", args.page]
+        if args.file:
+            get_argv += ["--file", args.file]
+        if args.verbose:
+            get_argv += ["-v"]
+
+        code = _run_step(1, "收表（%s → JSON）"
+                         % ("離線檔" if args.file else "Confluence"), get_argv)
+        if code == 2:
+            return 2
+
+    run_argv = [sys.executable, RUN_SCRIPT, "--json", artifact,
+                "--log", args.log]
+    if args.script_dir or SCRIPT_DIR:
+        run_argv += ["--script-dir", args.script_dir or SCRIPT_DIR]
+    if args.all_patterns:
+        run_argv += ["--all-patterns"]
+    if args.png_only:
+        run_argv += ["--png-only"]
+    if args.verbose:
+        run_argv += ["-v"]
+
+    return _run_step(2, "跑圖（JSON + log → PNG）", run_argv)
+
+
+def _usage():
+    print(__doc__.strip().splitlines()[0])
+    print("")
+    print("用法：")
+    print("  attach_variadic_tables.py [旗標]            七步跑完（預設）")
+    print("  attach_variadic_tables.py <子指令> [旗標]")
+    print("")
+    print("子指令：")
+    for name, _entry, note in _SUBCOMMANDS:
+        print("  %-6s %s" % (name, note))
+    print("")
+    print("每一個子指令自己的旗標：attach_variadic_tables.py <子指令> --help")
+    print("整支的旗標：attach_variadic_tables.py --help")
+
+
 def main():
-    import argparse
+    # 子指令先分流。擺在 argparse 之前，那幾步的旗標才不會和這一支的撞名
+    # （兩邊都有 --log、--file、--page，意思也不完全一樣）。
+    argv = sys.argv[1:]
+    table = {name: entry for name, entry, _note in _SUBCOMMANDS}
+    if argv and argv[0] in table:
+        sys.argv = [sys.argv[0]] + argv[1:]
+        return globals()[table[argv[0]]]()
+    if argv and argv[0] in ("help", "--sub-help"):
+        _usage()
+        return 0
 
     # 一個參數都沒有＝那個系統的叫法。走到這裡表示 fa_helper 匯不到，而 argparse
     # 接下來只會印一行 usage 到 stderr 然後 exit 2 —— 那正是「什麼都沒說」。

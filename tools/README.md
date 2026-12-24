@@ -49,12 +49,13 @@ python tools/add_analysis_note.py mylog.log        # 四步跑完
 就是上傳的檔案**，沒有建置步驟。檔案裡用橫幅分成幾段，由上而下是：設定區 → 外部
 設定檔 → script_utils 掛載 → host 轉接 → 第 1～4 步 → 流程驅動 → 命令列。
 
-`tools/` 底下其餘幾個和這條流程無關。Variadic Table 那條自成一組，三支：
-[`get_variadic_tables.py`](get_variadic_tables.py) 收表（[§8](#8-另一支get_variadic_tablespy)）、
-[`run_variadic_tables.py`](run_variadic_tables.py) 跑圖（[§9](#9-第三支run_variadic_tablespy)）、
-[`variadic_tables.py`](variadic_tables.py) 一個指令跑完那兩步（[§10](#10-一個指令跑完variadic_tablespy)）、
-[`attach_variadic_tables.py`](attach_variadic_tables.py) 那個 FA 系統上跑的那一支，
-把圖掛到票上（[§11](#11-掛到票上attach_variadic_tablespy)）。
+`tools/` 底下其餘幾個和這條流程無關。Variadic Table 那條自成一組，**一個檔案
+四種跑法**（[`attach_variadic_tables.py`](attach_variadic_tables.py)）：
+`get` 收表（[§8](#8-收表attach_variadic_tablespy-get)）、
+`run` 跑圖（[§9](#9-跑圖attach_variadic_tablespy-run)）、
+`both` 兩步跑完（[§10](#10-兩步跑完attach_variadic_tablespy-both)）、
+不給子指令＝那個 FA 系統上跑的七步，把圖掛到票上
+（[§11](#11-掛到票上attach_variadic_tablespy)）。
 其餘兩個：[`make_app_icon.py`](make_app_icon.py) 是圖示產生器，
 [`test.log`](test.log) 是範例 log。
 
@@ -2327,7 +2328,7 @@ Confluence。所以讀不到規則 JSON（不存在、壞掉、裡面一條規�
 | `tools/02_rules.json` | 內容是公司內部的測試規則 |
 | `tools/03_report.json`、`tools/04_note.txt`、`tools/01_log.json` | 某一份 log 的分析結果，一次一次換 |
 | `tools/variadic_tables.json` | 內容是公司內部那一頁的表格對應 |
-| `tools/add_analysis_note.conf`、`tools/get_variadic_tables.conf` | **憑證**。範本在 `samples/`，那兩份是刻意要追蹤的 |
+| `tools/add_analysis_note.conf`、`tools/attach_variadic_tables.conf` | **憑證**。範本在 `samples/`，那兩份是刻意要追蹤的 |
 
 `add_analysis_note.py` 本身**是追蹤的**。它以前是打包出來的，現在不是 ——
 編輯的檔案就是上傳的檔案。
@@ -2340,7 +2341,7 @@ python tools/add_analysis_note.py rules --all -o ~/rules-backup.json
 
 ---
 
-## 8. 另一支：`get_variadic_tables.py`
+## 8. 收表：`attach_variadic_tables.py get`
 
 和上面那條流程**沒有關係**，只是同樣住在 `tools/`、同樣讀 Confluence。它把一頁
 上的兩張表收成一份 JSON，**產物是要餵給另一條流程的上色腳本的**：
@@ -2349,7 +2350,7 @@ python tools/add_analysis_note.py rules --all -o ~/rules-backup.json
 Confluence 那一頁
       │
       ▼
-get_variadic_tables.py  ──→  variadic_tables.json
+attach_variadic_tables.py get  ──→  variadic_tables.json
                                      │
                                      ▼
               scripts/log_info/log_script/parsing_VariadicTable_Highlight.py
@@ -2370,10 +2371,10 @@ get_variadic_tables.py  ──→  variadic_tables.json
 用法：
 
 ```bash
-python tools/get_variadic_tables.py                     # 讀設定區的 PAGE_ID
-python tools/get_variadic_tables.py --page 123456789    # 臨時換一頁
-python tools/get_variadic_tables.py --file saved.xml    # 離線解析存下來的 storage
-python tools/get_variadic_tables.py --config other.conf # 改讀別的設定檔
+python attach_variadic_tables.py get                     # 讀設定區的 PAGE_ID
+python attach_variadic_tables.py get --page 123456789    # 臨時換一頁
+python attach_variadic_tables.py get --file saved.xml    # 離線解析存下來的 storage
+python attach_variadic_tables.py get --config other.conf # 改讀別的設定檔
 ```
 
 ### 頁面要長什麼樣
@@ -2519,7 +2520,7 @@ log 裡是 `Device Info` 就比不中，而且不會報錯，只是那張表沒�
   "plain_table_name": ["tableB", "tableD"] }
 ```
 
-`run_variadic_tables.py` 把 `plain_table_name` 合成一份清單**跑一次**，走的是
+`attach_variadic_tables.py run` 把 `plain_table_name` 合成一份清單**跑一次**，走的是
 **上色那一支**，規則給一個空陣列：
 
 ```bash
@@ -2544,12 +2545,12 @@ parsing_VariadicTable_Highlight.py --log <log> \
 
 **要對面那個 branch 夠新**：上色那一支從前把空的規則陣列當成填錯擋下來
 （`陣列是空的，一條規則也沒有`）。舊的 checkout 跑起來那一次會失敗 ——
-`run_variadic_tables.py` 認得那句話，會直接說「那一份 checkout 太舊」，不會丟
+`attach_variadic_tables.py run` 認得那句話，會直接說「那一份 checkout 太舊」，不會丟
 一句看不懂的 argparse 原話出來。
 
 代價講在前面：**「本來想上色但規則漏寫了」和「本來就不要上色」現在長得一樣**，
 兩個都是安靜地出一張沒有顏色的圖。規則的表名**打錯**仍然會報錯（那條規則指到
-一個不存在的名字），漏掉的那一種只會在 `get_variadic_tables.py` 的輸出裡留一行
+一個不存在的名字），漏掉的那一種只會在 `attach_variadic_tables.py get` 的輸出裡留一行
 INFO 說哪幾張走了不上色那條路。
 
 ### 這三件事直接報錯、不「盡量解析」
@@ -2625,7 +2626,7 @@ jq -c '.highlight_table[0].runs[0].rules' tools/variadic_tables.json
 
 挑出來的那一段可以一字不改貼進 `--rules`（它看到 `[` 開頭就當 JSON，不然當
 檔名）。不過一個 `runs` 要跑一次，手動挑很快就煩了 —— 那是
-[第 9 節 `run_variadic_tables.py`](#9-第三支run_variadic_tablespy) 在做的事。
+[第 9 節 `attach_variadic_tables.py run`](#9-跑圖attach_variadic_tablespy-run) 在做的事。
 
 ### 退出碼
 
@@ -2638,8 +2639,8 @@ jq -c '.highlight_table[0].runs[0].rules' tools/variadic_tables.json
 ### 設定
 
 和 `add_analysis_note.py` 同一套「設定檔優先、設定區墊底」：這支讀旁邊的
-`get_variadic_tables.conf`，範本在
-[`samples/get_variadic_tables.conf.example`](samples/get_variadic_tables.conf.example)。
+`attach_variadic_tables.conf`，範本在
+[`samples/attach_variadic_tables.conf.example`](samples/attach_variadic_tables.conf.example)。
 
 `PAGE_ID` 可以留在 `.py` 的設定區（它不是機密）；`CONFLUENCE_TOKEN` 刻意留給
 設定檔（`.py` 會進版控）。這支只讀頁面、不寫任何東西，所以**唯讀權限的服務
@@ -2648,14 +2649,14 @@ jq -c '.highlight_table[0].runs[0].rules' tools/variadic_tables.json
 **`--config` 可以改讀別的設定檔。** `attach_variadic_tables.py`（[§11](#11-掛到票上attach_variadic_tablespy)）
 就是用它把自己那一份傳下來的 —— 那個佈署因此只要一份設定檔、一次 `chmod 600`，
 不必在兩個地方各填一次權杖。優先序：`--config` → 設定區的 `CONFIG_PATH` →
-旁邊的 `get_variadic_tables.conf`。
+旁邊的 `attach_variadic_tables.conf`。
 
 那一份設定檔裡會有這一支看不懂的名字（`JIRA_TOKEN` 之類），**看到會安靜地跳過**
 —— 那不是打錯，不該喊；打錯的名字照樣會被指出來。
 
 ---
 
-## 9. 第三支：`run_variadic_tables.py`
+## 9. 跑圖：`attach_variadic_tables.py run`
 
 第 8 節那一份 JSON 和消費端之間**差一層**：`--rules` 要的是「最外層就是一個
 陣列」的規則清單，而那份 JSON 是一個 dict，外面還包了三層。這一支就是中間那段
@@ -2673,20 +2674,20 @@ variadic_tables.json
                                                                （不上色）
 ```
 
-### 要先有另外那個 branch
+### 消費端那兩支在哪
 
-那兩支腳本在 `scripts/log_info/log_script/`，只在 **add-log-info-tab** 上。
-現在這個 branch 沒有它們，直接跑會說：
+那兩支腳本（`parsing_VariadicTable.py`、`parsing_VariadicTable_Highlight.py`）
+在 `scripts/log_info/log_script/`，**這個 branch 上就有**，所以不給
+`--script-dir` 也跑得起來。
+
+佈署到別的地方、或那一份 checkout 在另一個路徑時，用 `--script-dir` 指過去。
+指到另一份 checkout 的時候**連設定區的 `UTILS_PATH` 一起改**比較省事 ——
+`SCRIPT_DIR` 留空就會跟著 `UTILS_PATH` 走，因為那兩支腳本和 `script_utils`、
+`log_info` 本來就在同一棵 `scripts/` 樹裡。找不到的時候會說：
 
 ```
 找不到腳本資料夾：.../scripts/log_info/log_script
-那兩支腳本在 add-log-info-tab 那個 branch 上，現在這個 branch 沒有它們。
 ```
-
-三個選擇：切過去、等兩個 branch 合併、或用 `--script-dir` 指到有它們的地方
-（另一份 checkout）。指到另一份 checkout 的時候**連設定區的 `UTILS_PATH` 一起
-改**比較省事 —— `SCRIPT_DIR` 留空就會跟著 `UTILS_PATH` 走，因為那兩支腳本和
-`script_utils`、`log_info` 本來就在同一棵 `scripts/` 樹裡。
 
 ### 畫圖要有 Pillow，而且要裝對 Python
 
@@ -2743,9 +2744,9 @@ variadic_tables.json
 ```
 [ PY ERROR ] highlight_table #1：選到這一列了，但 runs 是空的 —— 沒東西可跑。
 [ PY ERROR ]   這一列的「Variadic Table Name」：Retry Summary、Device Check
-[ PY ERROR ]   runs 是 get_variadic_tables.py 照「Rule 第一欄＝表名」分組出來的。那一格的
+[ PY ERROR ]   runs 是 attach_variadic_tables.py get 照「Rule 第一欄＝表名」分組出來的。那一格的
               表名跟上面這一欄對不起來（大小寫不計）的話，那條規則會被丟掉，這一列就變成空的。
-[ PY ERROR ]   看上面「產物裡記著一條毛病」那幾行，或重跑一次 get_variadic_tables.py 看它的 WARN。
+[ PY ERROR ]   看上面「產物裡記著一條毛病」那幾行，或重跑一次 attach_variadic_tables.py get 看它的 WARN。
 ```
 
 並且最後把帳算給你看：
@@ -2771,7 +2772,7 @@ variadic_tables.json
 的毛病，不是「這一列不是這隻 log 的」。
 
 「表名在 `Variadic Table Name` 裡、但規則裡一條都沒提到它」現在會被
-`get_variadic_tables.py` 記進產物的 `problems` 裡（以前只有生成當下一句 WARN，
+`attach_variadic_tables.py get` 記進產物的 `problems` 裡（以前只有生成當下一句 WARN，
 產物裡找不到痕跡），所以驅動腳本一開頭就會把它印成「產物裡記著一條毛病」。
 
 ### 完整走一遍
@@ -2779,13 +2780,13 @@ variadic_tables.json
 **一、把頁面收成 JSON。** 設定和權杖見第 8 節。
 
 ```bash
-python tools/get_variadic_tables.py -o tools/variadic_tables.json
+python attach_variadic_tables.py get -o tools/variadic_tables.json
 ```
 
 **二、先看一眼收到了什麼**（不需要 log，也不需要那兩支腳本）：
 
 ```bash
-python tools/run_variadic_tables.py --list
+python attach_variadic_tables.py run --list
 ```
 
 ```
@@ -2804,7 +2805,7 @@ highlight_table（上色）
 **三、看它打算下什麼指令**（還是不會動到任何東西）：
 
 ```bash
-python tools/run_variadic_tables.py --log run.log --dry-run
+python attach_variadic_tables.py run --log run.log --dry-run
 ```
 
 印出來的每一行都可以直接貼到終端機 —— 想手動跑其中一次、或是想改個參數試試，
@@ -2813,7 +2814,7 @@ python tools/run_variadic_tables.py --log run.log --dry-run
 **四、真的跑：**
 
 ```bash
-python tools/run_variadic_tables.py --log run.log
+python attach_variadic_tables.py run --log run.log
 ```
 
 圖和純文字會落在 **log 旁邊**（不是 `tools/` 底下）：
@@ -2859,8 +2860,8 @@ python tools/run_variadic_tables.py --log run.log
 的。猜錯的話：
 
 ```bash
-python tools/run_variadic_tables.py --log run.log --all-patterns   # 整個不篩
-python tools/run_variadic_tables.py --log run.log --pattern FOO    # 自己指定要比對的名字
+python attach_variadic_tables.py run --log run.log --all-patterns   # 整個不篩
+python attach_variadic_tables.py run --log run.log --pattern FOO    # 自己指定要比對的名字
 ```
 
 #### 那個名字是從 log 的哪裡來的
@@ -2888,7 +2889,7 @@ category 的話一列都不會中。
 #### 先看這份 log 的 pattern 是什麼
 
 ```bash
-python tools/run_variadic_tables.py --log run.log --show-pattern
+python attach_variadic_tables.py run --log run.log --show-pattern
 ```
 
 ```
@@ -2985,7 +2986,7 @@ highlight_table 的 2 列裡沒有一列的 Pattern 對得上這份 log 的 'PPS
 | | |
 |---|---|
 | `--log` | 要處理的 log 檔。`--list` 以外都要 |
-| `--json` | 產物在哪。不給就看設定區的 `INPUT_JSON`（預設和 `get_variadic_tables.py` 的 `OUTPUT_JSON` 對得上，所以兩支都不給參數就會接上）|
+| `--json` | 產物在哪。不給就看設定區的 `INPUT_JSON`（預設和 `attach_variadic_tables.py get` 的 `OUTPUT_JSON` 對得上，所以兩支都不給參數就會接上）|
 | `--list` | 把產物裡有什麼攤出來就結束。不需要 `--log`，也不需要那兩支腳本 |
 | `--show-pattern` | 只看這份 log 的 pattern 是什麼、從哪一行來的，並把產物裡 `Pattern` 那一欄逐個比一次，然後結束。不需要那兩支腳本；產物讀不開就只印 log 那一半 |
 | `--dry-run` | 只印出會跑什麼，不真的跑。**找不到那兩支腳本也照印**（路徑是推出來的），所以在還沒切 branch 的時候也能先看規劃 |
@@ -3059,15 +3060,15 @@ highlight_table 的 2 列裡沒有一列的 Pattern 對得上這份 log 的 'PPS
 `samples/` 裡有一頁和一份 log，照這三行就能從頭跑到尾：
 
 ```bash
-python tools/get_variadic_tables.py --file tools/samples/variadic_tables_page.xml -o /tmp/vt.json
+python attach_variadic_tables.py get --file tools/samples/variadic_tables_page.xml -o /tmp/vt.json
 ```
 
 ```bash
-python tools/run_variadic_tables.py --json /tmp/vt.json --list
+python attach_variadic_tables.py run --json /tmp/vt.json --list
 ```
 
 ```bash
-python tools/run_variadic_tables.py --json /tmp/vt.json --log tools/samples/sample_variadic.log
+python attach_variadic_tables.py run --json /tmp/vt.json --log tools/samples/sample_variadic.log
 ```
 
 那份 log 的 pattern 是 `PPS2_E21T_RDT`，裡面有兩張 Variadic Table
@@ -3076,13 +3077,13 @@ python tools/run_variadic_tables.py --json /tmp/vt.json --log tools/samples/samp
 
 ---
 
-## 10. 一個指令跑完：`variadic_tables.py`
+## 10. 兩步跑完：`attach_variadic_tables.py both`
 
 第 8、9 節那兩支要照順序跑，中間用一份 JSON 接起來。每次都打兩行指令很煩，
 所以有第四支：
 
 ```bash
-python tools/variadic_tables.py --log run.log \
+python attach_variadic_tables.py both --log run.log \
     --script-dir ../info-tab/scripts/log_info/log_script
 ```
 
@@ -3092,7 +3093,7 @@ python tools/variadic_tables.py --log run.log \
 ### 為什麼不把兩支併成一支
 
 兩支要的東西不一樣：收表那一支要 Confluence 的網址和權杖（它有自己的
-`get_variadic_tables.conf`），跑圖那一支**完全不碰憑證**，只要一份 log 和那兩支
+`attach_variadic_tables.conf`），跑圖那一支**完全不碰憑證**，只要一份 log 和那兩支
 消費腳本。併起來的話，每次只想重畫一張圖都得先過一遍憑證那一段，而「頁面沒改、
 只是換一份 log」才是日常 —— 那種時候用 `--reuse` 連 Confluence 都不必連。
 
@@ -3142,16 +3143,16 @@ python tools/variadic_tables.py --log run.log \
 
 ```bash
 # 從 Confluence 抓最新的那一頁，然後跑
-python tools/variadic_tables.py --log run.log --script-dir <那兩支在哪>
+python attach_variadic_tables.py both --log run.log --script-dir <那兩支在哪>
 
 # 頁面沒改，只是換一份 log —— 不連 Confluence
-python tools/variadic_tables.py --reuse --log other.log --script-dir <那兩支在哪>
+python attach_variadic_tables.py both --reuse --log other.log --script-dir <那兩支在哪>
 
 # 只想看會下什麼指令（收表照樣真的產出，跑圖只印）
-python tools/variadic_tables.py --log run.log --dry-run --script-dir <那兩支在哪>
+python attach_variadic_tables.py both --log run.log --dry-run --script-dir <那兩支在哪>
 
 # 離線頁面，不連線
-python tools/variadic_tables.py --file page.xml --log run.log --script-dir <那兩支在哪>
+python attach_variadic_tables.py both --file page.xml --log run.log --script-dir <那兩支在哪>
 ```
 
 ---
@@ -3164,8 +3165,8 @@ python tools/variadic_tables.py --file page.xml --log run.log --script-dir <那�
 ```
 1. fa.payload() / fa.issue_key() / fa.log_file()   單號、log 在哪
 2. 開這一次的資料夾，把那份 log 複製進去
-3. get_variadic_tables.py   Confluence 那一頁 → variadic_tables.json
-4. run_variadic_tables.py   那份 JSON + log → 一堆 PNG + manifest.json
+3. attach_variadic_tables.py get   Confluence 那一頁 → variadic_tables.json
+4. attach_variadic_tables.py run   那份 JSON + log → 一堆 PNG + manifest.json
 5. 讀 manifest（已經照頁面順序排好了）
 6. jira_utils.add_issue_attachment()  照那個順序一張一張傳
 7. fa.emit(…)
@@ -3450,7 +3451,7 @@ host 模式啟動失敗的時候，同一份報告也會寫進 `boot.log`。
 
 #### 「卡在 run：跑圖那一步沒跑成」
 
-`boot.log`／`fa.log` 說這一句，表示 `run_variadic_tables.py` 回了 **2**（它回
+`boot.log`／`fa.log` 說這一句，表示 `attach_variadic_tables.py run` 回了 **2**（它回
 **1** 是另一件事，見上面「卡在 run 的兩種」）。它回 2 只有四種原因，而**它自己都
 印了診斷** —— 失敗的時候那幾行會往上送（最後 `CHILD_TAIL_ON_FAIL` 行，預設 20），
 前面標著 `|`：
@@ -3460,7 +3461,7 @@ host 模式啟動失敗的時候，同一份報告也會寫進 `boot.log`。
 | `一次都沒跑 —— 這份產物裡沒有這隻 log 要做的事` ＋ `沒有一列的 Pattern 對得上` | **最常見**：頁面上 `Pattern` 欄和這份 log 的 pattern name 對不上 | 改頁面那一格，或設定 `RUN_ALL_PATTERNS = true` 把篩選關掉 |
 | `沒有命令列入口 / 認不得這些旗標 —— checkout 太舊` | 消費端那兩支太舊 | 更新 `add-log-info-tab` |
 | `不收空的規則陣列 —— checkout 太舊` | 同上（`--rules []` 那個 commit）| 同上 |
-| `讀不開 … / 不像 get_variadic_tables.py 的產物` | 第 3 步的產物壞了 | 看第 3 步自己的訊息 |
+| `讀不開 … / 不像 attach_variadic_tables.py get 的產物` | 第 3 步的產物壞了 | 看第 3 步自己的訊息 |
 
 第一種的那幾行會直接把兩邊的值印出來（`頁面上寫的是：…`、`這份 log 的 '…'`），
 所以一眼看得出是哪一邊要改。
@@ -3518,11 +3519,11 @@ stderr 然後 `exit 2`**，而那邊看不到 stderr。
 **Jira** 的網址和權杖，而且要**寫入權限**（上傳附件）。
 
 但 **Confluence 那一組填在這裡也可以**：填了的話這一支會用 `--config` 把這一份
-設定檔傳給 `get_variadic_tables.py`，整個佈署因此只要一份設定檔、一次
+設定檔傳給 `attach_variadic_tables.py get`，整個佈署因此只要一份設定檔、一次
 `chmod 600`。**權杖不上命令列**（`ps` 看得到）—— 傳的是檔案路徑，值由那一支
 自己去讀。
 
-| 名字 | `get_variadic_tables.conf` | `attach_variadic_tables.conf` |
+| 名字 | `attach_variadic_tables.conf` | `attach_variadic_tables.conf` |
 |---|---|---|
 | `PAGE_ID`／`CONFLUENCE_URL`／`CONFLUENCE_TOKEN` | ✅ 它自己的 | ✅ 填了就**轉下去** |
 | `JIRA_URL`／`JIRA_TOKEN` | — | ✅ |
@@ -3539,7 +3540,7 @@ stderr 然後 `exit 2`**，而那邊看不到 stderr。
 會被指出來（`'JIRA_TOKN' 不是這支看得懂的設定，跳過`）。
 
 優先序：三個 Confluence 的值**三個裡有任何一個填了**就整份傳下去，那一支自己
-旁邊的 `get_variadic_tables.conf` 就不讀了；都留空＝不傳，照舊讀它自己那一份。
+旁邊的 `attach_variadic_tables.conf` 就不讀了；都留空＝不傳，照舊讀它自己那一份。
 
 ### 本機怎麼驗
 
