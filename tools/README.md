@@ -3159,6 +3159,31 @@ python attach_variadic_tables.py both --file page.xml --log run.log --script-dir
 
 ## 11. 掛到票上：`attach_variadic_tables.py`
 
+### 那個系統上只想看到自己那一段字
+
+兩條路是分開的：`fa.log()` 是過程、`fa.emit()` 是結果。要讓出去的只剩結果：
+
+```ini
+HOST_LOG_LEVEL = off        # 一行 log 都不送（run.log 照樣寫滿）
+EMIT_MODE = hello
+EMIT_HELLO = 這是我自訂的字串
+```
+
+| 設定 | 管什麼 |
+|---|---|
+| `HOST_LOG_LEVEL` | 送給那個系統的最低等級：`debug` / `info`（預設）/ `warn` / `error` / `off` |
+| `EMIT_MODE` | `attachments`（預設，附件 markup）/ `report`（給人讀的一段）/ `hello`（固定送 `EMIT_HELLO`）|
+| `EMIT_HELLO` | `EMIT_MODE = hello` 時送出去的那一串 |
+| `HOST_EMIT_ON_FAIL` | 失敗時要不要 emit：`actionable`（預設）/ `upload` / `always` / `never` |
+
+`HOST_LOG_LEVEL` 不影響 emit，也不影響 `run.log` —— 落地那一份永遠是全的，
+所以關掉之後出事照樣查得到（前提是 `HOST_LOG_DIR` 有填）。
+
+第 3、4 步（收表、跑圖）的訊息**本來就不送**，只有那兩行「第 N 步 …」會出去：
+它們一次幾十行，是「這一次做了什麼」的細節，而那個系統的畫面上所有單號是混在
+一起的。要看細節去 `run.log`。
+
+
 那個 FA 系統上跑的那一支：**一個參數都不給**，單號和 log 都向 `fa_helper` 要，
 跑完把圖上傳到那張 Jira 單，再把結果交給 `fa.emit()`。
 

@@ -296,6 +296,18 @@ HOST_LOG_DIR = ""
 # 東西（每一次下的指令、每一個產出的檔）。分開之後畫面乾淨、檔案齊全。
 HOST_VERBOSE = False
 
+# 送給那個系統的**最低等級**。低於它的那幾行只進 run.log。
+#
+#   "debug"   全送（等於 HOST_VERBOSE = true）
+#   "info"    預設，和以前一樣
+#   "warn"    只送 WARN 與 ERROR
+#   "error"   只送 ERROR
+#   "off"     一行都不送 —— **只有 emit 的那一段會出去**
+#
+# "off" 是給「那個系統上只想看到自己那一段字」的人用的：emit 不受這個設定影響，
+# 失敗時的 emit 由 HOST_EMIT_ON_FAIL 決定。run.log 照樣寫滿，出事還是查得到。
+HOST_LOG_LEVEL = "info"
+
 # run.log 要不要連 DEBUG 一起寫。
 HOST_FILE_VERBOSE = True
 
@@ -532,6 +544,7 @@ _CONFIG_KEYS = {
     "EXIT_ZERO_ALWAYS": _as_bool,
     "RESULT_JSON": None,
     "HOST_VERBOSE": _as_bool,
+    "HOST_LOG_LEVEL": None,
     "HOST_FILE_VERBOSE": _as_bool,
     "HOST_EMIT_ON_FAIL": None,
     "EMIT_MODE": None,
@@ -732,6 +745,14 @@ _log_handle = None  # run.log 的檔案物件。開得成才有值。
 _log_pending = []   # run.log 還沒開之前的訊息，開好之後補寫進去。
 _errors = []        # 這一次喊過的 ERROR，失敗時 emit 的就是它們。
 
+# 現在是不是正在跑第 3／4 步。True 的時候那兩步的訊息只進 run.log，不送給那個
+# 系統 —— 它們是「這一次做了什麼」的細節（每一張表、每一個檔），一次幾十行，
+# 送上去會把那個系統的畫面洗掉，而那裡所有單號的訊息是混在一起的。
+#
+# 併成一個檔案之前這件事是免費的：那兩步是子行程，輸出整批收進來再用
+# to_host=False 寫檔。現在是同一個行程，logger 直接走 _say()，所以要自己擋。
+_IN_STEP = False
+
 
 _LOG_PREFIX_RE = re.compile(r"^\[[-0-9 :.]+\]\s*\[\s*PY\s+\w+\s*\]\s*")
 
@@ -911,6 +932,19 @@ def _close_run_log():
     _log_handle = None
 
 
+_LEVEL_RANK = {"debug": 0, "info": 1, "warn": 2, "error": 3}
+
+
+def _loud_enough(level):
+    """這一行夠不夠格送給那個系統。"""
+    floor = str(HOST_LOG_LEVEL).strip().lower()
+    if floor in ("off", "none", "false"):
+        return False
+    if level == "debug" and not HOST_VERBOSE and floor != "debug":
+        return False
+    return _LEVEL_RANK.get(level, 1) >= _LEVEL_RANK.get(floor, 1)
+
+
 def _say(level, msg, args=(), to_host=True, remember=True):
     """一行訊息送出去，回那一行組好的文字。
 
@@ -936,6 +970,10 @@ def _say(level, msg, args=(), to_host=True, remember=True):
         # 和診斷雜訊，而不是成因。要記的那幾行由呼叫端自己挑，見 _run_step。
         _errors.append(text)
 
+    # 第 3／4 步的訊息只落檔。ERROR 例外 —— 那是成因，看票的人要看得到。
+    if _IN_STEP and level != "error":
+        to_host = False
+
     mark = LEVEL_MARKS.get(level, "")
     tag = "[%s] " % _run_id if (LOG_RUN_ID and _run_id) else ""
     line = "%s%s%s" % (mark, tag, text)
@@ -954,7 +992,7 @@ def _say(level, msg, args=(), to_host=True, remember=True):
             else:
                 getattr(logger, "warn" if level == "warn" else level)(
                     "%s", text)
-    elif to_host and (level != "debug" or HOST_VERBOSE):
+    elif to_host and _loud_enough(level):
         _fa.log(line)
 
     if level != "debug" or HOST_FILE_VERBOSE:
@@ -2680,10 +2718,13 @@ def _call_step(argv):
         _say("error", "認不得這一步：%s", (argv[1],))
         return None, ""
 
-    old_argv, old_stdout = sys.argv, sys.stdout
+    global _IN_STEP
+
+    old_argv, old_stdout, old_in_step = sys.argv, sys.stdout, _IN_STEP
     sink = io.StringIO()
     sys.argv = [os.path.basename(argv[1])] + list(argv[2:])
     sys.stdout = sink
+    _IN_STEP = True
     try:
         code = entry()
     except SystemExit as exc:
@@ -2692,7 +2733,7 @@ def _call_step(argv):
             sink.write(code + "\n")
             code = 1
     finally:
-        sys.argv, sys.stdout = old_argv, old_stdout
+        sys.argv, sys.stdout, _IN_STEP = old_argv, old_stdout, old_in_step
 
     if code is None:
         code = 0

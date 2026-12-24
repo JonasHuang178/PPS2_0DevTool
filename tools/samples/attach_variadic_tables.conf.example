@@ -166,6 +166,12 @@
 # 所有單號的訊息混在一起，DEBUG 全送會把畫面淹掉。
 #HOST_VERBOSE = false
 
+# 送給那個系統的最低等級：debug / info（預設）/ warn / error / off。
+#
+# **只想在那個系統上看到自己那一段字就填 off** —— 一行 log 都不送，只有 emit
+# 會出去。run.log 照樣寫滿，出事還是查得到（前提是 HOST_LOG_DIR 有填）。
+#HOST_LOG_LEVEL = info
+
 # run.log 要不要連 DEBUG 一起寫。留 true —— 出事時要看的（每一次下的指令、
 # 子行程自己的輸出、產出了哪幾個檔）都在 DEBUG 等級。
 #HOST_FILE_VERBOSE = true
