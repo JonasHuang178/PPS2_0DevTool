@@ -252,6 +252,31 @@
           </property>
           <layout class="QVBoxLayout" name="liSourceLayout">
            <item>
+            <layout class="QHBoxLayout" name="liSearchLayout">
+             <item>
+              <widget class="QLabel" name="liFilterLabel">
+               <property name="text">
+                <string>Filter</string>
+               </property>
+              </widget>
+             </item>
+             <item>
+              <widget class="QLineEdit" name="liFilterLineEdit">
+               <property name="placeholderText">
+                <string>輸入檔名片段以縮小範圍（區分大小寫）…</string>
+               </property>
+              </widget>
+             </item>
+             <item>
+              <widget class="QPushButton" name="liFilterClearButton">
+               <property name="text">
+                <string>Clear</string>
+               </property>
+              </widget>
+             </item>
+            </layout>
+           </item>
+           <item>
             <layout class="QHBoxLayout" name="liFilterLayout">
              <item>
               <widget class="QCheckBox" name="liOnlyFailedCheckBox">

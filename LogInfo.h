@@ -33,6 +33,8 @@ struct LogInfoWidgets
 {
     // Source
     QListView   *sourceView;
+    QLineEdit   *filterEdit;
+    QPushButton *filterClearButton;
     QCheckBox   *onlyFailedCheck;
     QLabel      *sourceCountLabel;
     QPushButton *exportJsonButton;
@@ -64,6 +66,8 @@ struct LogInfoWidgets
 
     LogInfoWidgets()
         : sourceView(Q_NULLPTR)
+        , filterEdit(Q_NULLPTR)
+        , filterClearButton(Q_NULLPTR)
         , onlyFailedCheck(Q_NULLPTR)
         , sourceCountLabel(Q_NULLPTR)
         , exportJsonButton(Q_NULLPTR)
@@ -114,6 +118,8 @@ public slots:
                              const QString &functionName);
 
 private slots:
+    void onFilterTextChanged(const QString &text);
+    void onFilterClearClicked();
     // 清單上選到的那一筆換了。解析那一份 log 並把結果填進右側欄位。
     void onSourceCurrentChanged(const QModelIndex &current,
                                 const QModelIndex &previous);

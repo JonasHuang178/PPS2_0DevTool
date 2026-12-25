@@ -115,6 +115,16 @@ void LogInfo::attachWidgets(const LogInfoWidgets &widgets)
                 this, SLOT(onSourceCurrentChanged(QModelIndex,QModelIndex)));
     }
 
+    // 搜尋框照 Single Building 那一格：同樣的標籤、同樣的 Clear 鈕、同樣
+    // 區分大小寫，而且同樣「過濾會把選取清掉」—— 兩個分頁的清單看起來一
+    // 樣，操作就不該不一樣。
+    if (m_widgets.filterEdit)
+        connect(m_widgets.filterEdit, SIGNAL(textChanged(QString)),
+                this, SLOT(onFilterTextChanged(QString)));
+    if (m_widgets.filterClearButton)
+        connect(m_widgets.filterClearButton, SIGNAL(clicked()),
+                this, SLOT(onFilterClearClicked()));
+
     if (m_widgets.onlyFailedCheck)
         connect(m_widgets.onlyFailedCheck, &QCheckBox::toggled,
                 this, [this](bool) { applySourceFilter(); });
@@ -816,6 +826,20 @@ QStringList LogInfo::logPaths() const
     return paths;
 }
 
+void LogInfo::onFilterTextChanged(const QString &)
+{
+    applySourceFilter();
+}
+
+
+void LogInfo::onFilterClearClicked()
+{
+    // 只清過濾文字，清單的內容和「只顯示 FAIL」都不動。
+    if (m_widgets.filterEdit)
+        m_widgets.filterEdit->clear();
+}
+
+
 void LogInfo::applySourceFilter()
 {
     if (!m_widgets.sourceView)
@@ -828,12 +852,24 @@ void LogInfo::applySourceFilter()
     int failed = 0;
     int shown = 0;
 
+    // 和 Single Building 一樣用「包含這段字」而不是萬用字元比對：使用者打
+    // 的 * 和 ? 是檔名裡的字，不是樣式。大小寫照那邊的規矩，區分。
+    const QString needle = m_widgets.filterEdit
+            ? m_widgets.filterEdit->text() : QString();
+
     for (int row = 0; row < total; ++row) {
         const QStandardItem *const item = m_sourceModel->item(row);
         const bool bad = item && item->data(kFailedRole).toBool();
         if (bad)
             ++failed;
-        const bool hide = onlyFailed && !bad;
+        // 比對的是**檔名**，不是清單上顯示的字 —— 建過單的那幾列後面掛了
+        // 「→ PPS2-123」，拿它一起比會讓人以為搜尋壞了。
+        const QString name = item
+                ? QFileInfo(item->data(kPathRole).toString()).fileName()
+                : QString();
+        const bool missed = !needle.isEmpty()
+                && !name.contains(needle, Qt::CaseSensitive);
+        const bool hide = (onlyFailed && !bad) || missed;
         m_widgets.sourceView->setRowHidden(row, hide);
         if (!hide)
             ++shown;
@@ -846,9 +882,10 @@ void LogInfo::applySourceFilter()
 
     if (m_widgets.sourceCountLabel) {
         QString text;
+        const bool filtering = onlyFailed || !needle.isEmpty();
         if (total == 0)
             text.clear();
-        else if (onlyFailed)
+        else if (filtering)
             text = QString("顯示 %1 / %2 份").arg(shown).arg(total);
         else
             text = QString("%1 份，其中 %2 份 FAIL").arg(total).arg(failed);
