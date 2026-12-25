@@ -44,6 +44,11 @@ DESCRIPTION = """把 log 裡的 Variadic Table 抓出來，每一張存成一張
 
 ## `run(inputs)`
 
+一次選了好幾份 log 的時候，`run()` **還是一份一份叫** —— `inputs` 的形狀一個
+字都沒變，所以腳本不用管使用者選了幾份。整批跑在同一個 Python 行程裡（解析也
+只做一次），一份失敗不會拖垮其他份。
+
+
 ```python
 def run(inputs):
     entry = inputs["log"]        # 那一份 log 的解析結果

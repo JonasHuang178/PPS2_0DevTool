@@ -134,7 +134,8 @@ private:
     // 要不要附檔），改腳本就好，Qt 這一側不必重編。
     void createJiraFromLog(const QString &logPath);
     void updateJiraWithLog(const QString &logPath);
-    void runLogScript(const QString &logPath, const QString &scriptPath);
+    void runLogScript(const QStringList &logPaths,
+                      const QString &scriptPath);
 
     // scripts/log_info/log_script/ 底下的那幾支 .py（顯示名稱 → 完整路徑）。
     // 顯示名稱含子資料夾，例如 `VUC_Validation/parsing_ICV.py`。

@@ -89,11 +89,13 @@ void LogInfo::attachWidgets(const LogInfoWidgets &widgets)
     if (m_widgets.sourceView) {
         m_widgets.sourceView->setModel(m_sourceModel);
         m_widgets.sourceView->setEditTriggers(QAbstractItemView::NoEditTriggers);
+        // 多選：Execute Log Script 要能一次跑好幾份。Ctrl／Shift／Ctrl+A
+        // 都是檔案總管那一套，不用另外教。
         m_widgets.sourceView->setSelectionMode(
-                    QAbstractItemView::SingleSelection);
+                    QAbstractItemView::ExtendedSelection);
 
-        // 右鍵選單。作用在**點到的那一筆**，不是選取的那一筆 —— 使用者點
-        // 右鍵的時候眼睛盯著的是游標底下那一行。
+        // 右鍵選單。點在**選取範圍內**就作用於整批，點在範圍外就作用於游標
+        // 底下那一行 —— 也是檔案總管的規矩。選了幾份會寫在選單上，不用猜。
         m_widgets.sourceView->setContextMenuPolicy(Qt::CustomContextMenu);
         connect(m_widgets.sourceView, SIGNAL(customContextMenuRequested(QPoint)),
                 this, SLOT(onSourceContextMenu(QPoint)));
@@ -373,11 +375,33 @@ void LogInfo::onSourceContextMenu(const QPoint &pos)
         return;         // 點在空白處：不出選單，沒有對象可以作用
 
     const QString logPath = index.data(kPathRole).toString();
+
+    // 點在選取範圍內＝作用於整批；點在範圍外＝只作用於這一行，而且把選取
+    // 移過去（不移的話畫面上反白的是別處，但動到的是這裡）。
+    QStringList targets;
+    if (m_widgets.sourceView->selectionModel()->isSelected(index)) {
+        foreach (const QModelIndex &one,
+                 m_widgets.sourceView->selectionModel()->selectedIndexes())
+            targets << one.data(kPathRole).toString();
+    } else {
+        m_widgets.sourceView->setCurrentIndex(index);
+        targets << logPath;
+    }
+    targets.removeAll(QString());
+    if (targets.isEmpty())
+        targets << logPath;
+
+    const QString logName = QFileInfo(logPath).fileName();
+    const QString batch   = targets.size() > 1
+            ? QString("%1 份").arg(targets.size()) : logName;
     const QString reason  = jiraUnavailableReason();
 
     QMenu menu(m_widgets.sourceView);
 
-    QAction *const create = menu.addAction(QString("Create Jira"));
+    // 這兩個維持單筆：每一次都會在 Jira 上留下東西，選了 20 筆手一滑就是
+    // 20 張單。標出檔名，才不會以為它跟著整批走。
+    QAction *const create = menu.addAction(
+                QString("Create Jira（%1）").arg(logName));
     create->setEnabled(reason.isEmpty());
     if (!reason.isEmpty())
         create->setToolTip(reason);
@@ -385,7 +409,8 @@ void LogInfo::onSourceContextMenu(const QPoint &pos)
         createJiraFromLog(logPath);
     });
 
-    QAction *const update = menu.addAction(QString("Update Jira"));
+    QAction *const update = menu.addAction(
+                QString("Update Jira（%1）").arg(logName));
     update->setEnabled(reason.isEmpty());
     if (!reason.isEmpty())
         update->setToolTip(reason);
@@ -395,20 +420,22 @@ void LogInfo::onSourceContextMenu(const QPoint &pos)
 
     // 第三項開一個對話框讓人挑：選單只放得下名字，而腳本是使用者自己寫的，
     // 名字說不清楚它會做什麼。對話框右邊會顯示那一支開頭的說明。
-    QAction *const scripts = menu.addAction(QString("Execute Log Script"));
+    QAction *const scripts = menu.addAction(
+                QString("Execute Log Script（%1）").arg(batch));
     const QList<QPair<QString, QString> > found = logScripts();
     scripts->setEnabled(!found.isEmpty());
     if (found.isEmpty())
         scripts->setToolTip(QString("%1 底下沒有任何 .py")
                             .arg(PythonRunner::resolveScriptPath(
                                      QString(kLogScriptRoot))));
-    connect(scripts, &QAction::triggered, this, [this, logPath, found]() {
-        LogScriptDialog dialog(found, QFileInfo(logPath).fileName(), m_shell);
+    connect(scripts, &QAction::triggered, this, [this, targets, batch, found]() {
+        LogScriptDialog dialog(found, targets.size() > 1
+                               ? QString("%1 log").arg(batch) : batch, m_shell);
         if (dialog.exec() != QDialog::Accepted)
             return;
         const QString path = dialog.selectedPath();
         if (!path.isEmpty())
-            runLogScript(logPath, path);
+            runLogScript(targets, path);
     });
 
     // 停用的項目預設不會顯示 tooltip，而那幾個 tooltip 正是「為什麼不能按」
@@ -559,21 +586,36 @@ void LogInfo::updateJiraWithLog(const QString &logPath)
     });
 }
 
-void LogInfo::runLogScript(const QString &logPath, const QString &scriptPath)
+void LogInfo::runLogScript(const QStringList &logPaths,
+                           const QString &scriptPath)
 {
+    if (logPaths.isEmpty())
+        return;
+
+    QJsonArray paths;
+    foreach (const QString &one, logPaths)
+        paths.append(one);
+
     QJsonObject params;
     params.insert(QString("script_path"), QDir::toNativeSeparators(scriptPath));
-    params.insert(QString("log_path"), logPath);
+    // 一次把整批送下去，由入口腳本自己跑迴圈 —— 它每一份都叫一次腳本的
+    // run()，所以腳本那邊拿到的還是「一份 log」，寫法一個字都不用改。
+    // 在這裡開 N 個 Python 行程的話，每一份都要再付一次直譯器啟動與
+    // import Pillow 的成本。
+    params.insert(QString("log_paths"), paths);
 
     QElapsedTimer *const timer = new QElapsedTimer;
     timer->start();
 
     const QString name = QFileInfo(scriptPath).completeBaseName();
+    const QString what = logPaths.size() > 1
+            ? QString("%1 份 log").arg(logPaths.size())
+            : QFileInfo(logPaths.first()).fileName();
 
     m_shell->runFunctionScript(
                 functionName(), QString(kRunLogScript),
                 QString("run_log_script"), params,
-                [this, name, timer](const PythonRunner::PythonRunnerResult &result) {
+                [this, name, what, timer](const PythonRunner::PythonRunnerResult &result) {
         const qint64 elapsedMs = timer->elapsed();
         delete timer;
 
@@ -596,8 +638,8 @@ void LogInfo::runLogScript(const QString &logPath, const QString &scriptPath)
         }
 
         m_shell->showUI_InfoMessageBox(
-                    QString("「%1」執行完成（%2 秒）%3")
-                    .arg(name,
+                    QString("「%1」對 %2 執行完成（%3 秒）%4")
+                    .arg(name, what,
                          QString::number(elapsedMs / 1000.0, 'f', 1),
                          output.isEmpty()
                          ? QString() : QString("\n\n%1").arg(output)));

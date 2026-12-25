@@ -52,22 +52,34 @@ def main():
         params=[
             script_io.arg("script_path", required=True,
                           help="要執行的那一支 .py 的完整路徑"),
-            script_io.arg("log_path", required=True,
-                          help="要處理的那一份 log 的完整路徑"),
+            script_io.arg("log_paths", type=list, default=[],
+                          help="要處理的那幾份 log 的完整路徑，清單上的順序"),
+            # 舊名字留著：腳本和執行檔是分開複製的，新腳本配到舊版 Qt 的時候
+            # 不該整個不能用。兩個都給以 log_paths 為準。
+            script_io.arg("log_path", default="",
+                          help="單一份 log（舊版 Qt 用的名字）"),
         ],
     )
 
     logger.info("%s %s", log_info.FEATURE_NAME, log_info.FEATURE_VERSION)
 
     script_path = req["params"]["script_path"]
-    log_path    = req["params"]["log_path"]
+    log_paths   = list(req["params"]["log_paths"])
+    if not log_paths and req["params"]["log_path"]:
+        log_paths = [req["params"]["log_path"]]
 
     if not os.path.isfile(script_path):
         script_io.reply_fail("找不到 Log Script：%s" % script_path,
                              code="LOG_SCRIPT_NOT_FOUND")
         return
-    if not os.path.isfile(log_path):
-        script_io.reply_fail("log 檔案不存在：%s" % log_path,
+    if not log_paths:
+        script_io.reply_fail("沒有指定要處理哪一份 log",
+                             code="LOG_FILE_NOT_FOUND")
+        return
+
+    missing = [one for one in log_paths if not os.path.isfile(one)]
+    if missing:
+        script_io.reply_fail("log 檔案不存在：%s" % "、".join(missing),
                              code="LOG_FILE_NOT_FOUND")
         return
 
@@ -75,9 +87,11 @@ def main():
 
     # 用和匯出同一份組裝程式：腳本拿到的 `log` 與匯出 JSON 裡的每一筆同形狀，
     # 所以看過那份 JSON 的人就會寫腳本，不必再學第二種結構。
+    #
+    # **一次解析整批**，不是一份叫一次 —— 那一支本來就收一串路徑，而解析是
+    # 這條路上最花時間的一段。
     document, _ok, _failed = export_document.build_document(
-        [log_path], req["source_path"])
-    entry = document["logs"][0]
+        log_paths, req["source_path"])
 
     jira, gitlab = report_common.services_from_config(req["config"])
 
@@ -87,35 +101,83 @@ def main():
     name = os.path.splitext(os.path.basename(script_path))[0]
     relative = _relative_name(script_path) or name
 
-    inputs = {
-        "log":         entry,
-        "log_path":    log_path,
-        "source_path": document["source_path"],
-        "jira":        jira,
-        "gitlab":      gitlab,
-        # 腳本自己的身分。要產檔案的腳本多半要用它組路徑，而從 __file__
-        # 回推資料夾名稱是每一支都要寫一次的同一段。
-        "script_name":    name,
-        "script_relpath": relative,
-        "script_path":    script_path,
-    }
+    total = len(log_paths)
+    sections = []
+    failures = []
 
-    script_io.progress("執行 Log Script…")
+    for number, entry in enumerate(document["logs"], start=1):
+        # entry["file"] 是 {"name", "path"}（path 是相對於來源資料夾的），
+        # 而腳本要的是完整路徑 —— 用當初送進來的那一個，順序一樣。
+        log_path = log_paths[number - 1]
+        label = (entry.get("file") or {}).get("name") \
+            or os.path.basename(log_path)
 
-    try:
-        output = report_common.run_function(report_common.LOG_SCRIPT,
-                                            script_path, inputs)
-    except report_common.FunctionError as exc:
-        # 使用者自己的腳本出的錯。訊息裡已經指名是哪一個腳本。
-        script_io.reply_fail(str(exc), code="LOG_SCRIPT_FAILED")
+        if total > 1:
+            script_io.progress("第 %d/%d 份：%s" % (number, total, label))
+        else:
+            script_io.progress("執行 Log Script…")
+
+        inputs = {
+            "log":         entry,
+            "log_path":    log_path,
+            "source_path": document["source_path"],
+            "jira":        jira,
+            "gitlab":      gitlab,
+            # 腳本自己的身分。要產檔案的腳本多半要用它組路徑，而從 __file__
+            # 回推資料夾名稱是每一支都要寫一次的同一段。
+            "script_name":    name,
+            "script_relpath": relative,
+            "script_path":    script_path,
+        }
+
+        try:
+            output = report_common.run_function(report_common.LOG_SCRIPT,
+                                                script_path, inputs)
+        except report_common.FunctionError as exc:
+            # **一份爆掉不拖垮整批。** 跑到第 6 份才壞的時候，前 5 份的產出
+            # 已經在磁碟上了，整個回 FAIL 會讓人以為一個都沒成。
+            logger.error("%s：%s", label, exc)
+            failures.append((label, str(exc)))
+            output = None
+
+        if total > 1:
+            head = "── %s" % label
+            sections.append("%s\n%s" % (head, output if output is not None
+                                         else "（失敗）%s" % failures[-1][1]))
+        elif output is not None:
+            sections.append(output)
+
+    if failures and len(failures) == total:
+        # 全部都失敗才算這一次失敗 —— 那通常是腳本本身的問題，不是某一份 log。
+        script_io.reply_fail(
+            "「%s」%s失敗：%s"
+            % (name,
+               ("對 %d 份 log 全部" % total) if total > 1 else "",
+               failures[0][1]),
+            code="LOG_SCRIPT_FAILED")
         return
 
+    summary = []
+    if total > 1:
+        summary.append("共 %d 份：%d 份完成、%d 份失敗"
+                       % (total, total - len(failures), len(failures)))
+        for label, reason in failures:
+            summary.append("  ✗ %s：%s" % (label, reason))
+        summary.append("")
+
+    output = "\n".join(summary + sections)
+
     script_io.reply(
-        message="「%s」執行完成" % name,
-        detail=os.path.basename(log_path),
+        message="「%s」%s執行完成"
+                % (name, ("對 %d 份 log " % total) if total > 1 else ""),
+        detail=("%d 份" % total) if total > 1
+               else os.path.basename(log_paths[0]),
         data={
             "script": name,
-            "log_path": log_path,
+            "log_paths": log_paths,
+            # 舊名字留著給只看單一份的呼叫端。
+            "log_path": log_paths[0],
+            "failed": [label for label, _reason in failures],
             "output": output,
         },
     )
