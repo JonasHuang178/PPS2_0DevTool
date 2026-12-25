@@ -400,22 +400,30 @@ void LogInfo::onSourceContextMenu(const QPoint &pos)
 
     QMenu menu(m_widgets.sourceView);
 
-    // 這兩個維持單筆：每一次都會在 Jira 上留下東西，選了 20 筆手一滑就是
-    // 20 張單。標出檔名，才不會以為它跟著整批走。
+    // Create 跟著勾選走（一份 log 一張單），Update 不行 —— 它只有一個
+    // issue key 輸入框，N 份要對 N 張不同的單就得有一張對應表，那是另一
+    // 個畫面。多選時直接停用並說明，比讓它偷偷只做一份好。
     QAction *const create = menu.addAction(
-                QString("Create Jira（%1）").arg(logName));
+                QString("Create Jira（%1）").arg(batch));
     create->setEnabled(reason.isEmpty());
     if (!reason.isEmpty())
         create->setToolTip(reason);
-    connect(create, &QAction::triggered, this, [this, logPath]() {
-        createJiraFromLog(logPath);
+    connect(create, &QAction::triggered, this, [this, targets]() {
+        createJiraFromLogs(targets);
     });
 
+    const bool tooMany = targets.size() > 1;
     QAction *const update = menu.addAction(
-                QString("Update Jira（%1）").arg(logName));
-    update->setEnabled(reason.isEmpty());
+                QString("Update Jira（%1）")
+                .arg(tooMany ? QString("不支援多份") : logName));
+    update->setEnabled(reason.isEmpty() && !tooMany);
     if (!reason.isEmpty())
         update->setToolTip(reason);
+    else if (tooMany)
+        update->setToolTip(QString("一次只能更新一張單：這個動作要指定 issue "
+                                   "key，而勾起來的 %1 份各自屬於哪一張單，"
+                                   "工具沒有辦法知道。請只勾一份，或取消勾選"
+                                   "後直接對某一行按右鍵。").arg(targets.size()));
     connect(update, &QAction::triggered, this, [this, logPath]() {
         updateJiraWithLog(logPath);
     });
@@ -520,32 +528,76 @@ void LogInfo::collectLogScripts(const QString &dir, const QString &prefix,
     }
 }
 
-void LogInfo::createJiraFromLog(const QString &logPath)
+QString LogInfo::describeTargets(const QStringList &logPaths) const
 {
-    const QString name = QFileInfo(logPath).fileName();
+    // 確認框裡要看得到**每一份的檔名**，不是只有一個數字 —— 數字對不對，
+    // 只有把名字排出來才看得出來。太多就截斷，否則對話框會長到螢幕外。
+    const int kShowAtMost = 10;
+    QStringList names;
+    for (int i = 0; i < logPaths.size() && i < kShowAtMost; ++i)
+        names << QString("  %1").arg(QFileInfo(logPaths.at(i)).fileName());
+    if (logPaths.size() > kShowAtMost)
+        names << QString("  …另外 %1 份").arg(logPaths.size() - kShowAtMost);
+    return names.join(QString("\n"));
+}
 
-    // 建單是不可逆的：按錯了那張單就在那裡了，刪單多半還要管理員權限。所以
-    // 這裡問一次。它不像 Update 那樣要打 issue key，沒有「自己打一次」當作
-    // 煞車，更需要一個明確的問句。
+void LogInfo::createJiraFromLogs(const QStringList &logPaths)
+{
+    if (logPaths.isEmpty())
+        return;
+
+    const int count = logPaths.size();
+
+    // 已經建過單的那幾份。重跑整批（前一次跑到一半失敗）是常態，而那會
+    // 在同一份 log 上建出第二張單 —— Jira 不會察覺，它只會照做。
+    QStringList already;
+    foreach (const QString &one, logPaths) {
+        if (m_issueByLog.contains(one))
+            already << QString("  %1 → %2").arg(QFileInfo(one).fileName(),
+                                                m_issueByLog.value(one));
+    }
+
+    QString question = count > 1
+            ? QString("要建立 %1 張新的 Jira issue 嗎？（一份 log 一張）")
+              .arg(count)
+            : QString("要用「%1」建立一張新的 Jira issue 嗎？")
+              .arg(QFileInfo(logPaths.first()).fileName());
+
+    question += QString("\n\n%1").arg(describeTargets(logPaths));
+
+    if (!already.isEmpty())
+        question += QString("\n\n⚠ 其中 %1 份這次開著的期間已經建過單了，"
+                            "再建一次會多出新的單：\n%2")
+                .arg(already.size()).arg(already.join(QString("\n")));
+
+    question += QString("\n\n專案與類型由設定檔決定；標題、描述由 "
+                        "log_info_create_jira.py 最上面的模板決定，"
+                        "log 會一併上傳成附件。");
+
+    // 建單是不可逆的：按錯了那張單就在那裡了，刪單多半還要管理員權限。
+    // 預設鈕是「否」—— 連按 Enter 都不會建出東西。
     const QMessageBox::StandardButton answer = QMessageBox::question(
-                Q_NULLPTR, QString("Create Jira"),
-                QString("要用「%1」建立一張新的 Jira issue 嗎？\n\n"
-                        "標題、描述、專案與類型由 log_info_create_jira.py "
-                        "最上面的模板決定；log 會一併上傳成附件。").arg(name),
+                Q_NULLPTR, QString("Create Jira"), question,
                 QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
 
     if (answer != QMessageBox::Yes)
         return;
 
-    QJsonObject params;
-    params.insert(QString("log_path"), logPath);
+    QJsonArray paths;
+    foreach (const QString &one, logPaths)
+        paths.append(one);
 
-    QTDebug(QString("[Log Info] Create Jira：%1").arg(name));
+    QJsonObject params;
+    params.insert(QString("log_paths"), paths);
+
+    QTDebug(QString("[Log Info] Create Jira：%1 份").arg(count));
+
+    const QStringList ordered = logPaths;
 
     m_shell->runFunctionScript(
                 functionName(), QString(kCreateJiraScript),
                 QString("create_jira"), params,
-                [this](const PythonRunner::PythonRunnerResult &result) {
+                [this, ordered](const PythonRunner::PythonRunnerResult &result) {
         if (!result.success) {
             m_shell->showUI_ErrorMessageBox(
                         QString("Create Jira 失敗：%1")
@@ -553,13 +605,70 @@ void LogInfo::createJiraFromLog(const QString &logPath)
                              ? QString("腳本沒有回傳結果") : result.message));
             return;
         }
-
-        const QString url = result.data.value(QString("issue_url")).toString();
-        QString text = result.message;
-        if (!url.isEmpty())
-            text += QString("\n\n%1").arg(url);
-        m_shell->showUI_InfoMessageBox(text);
+        showCreatedIssues(ordered, result);
     });
+}
+
+void LogInfo::showCreatedIssues(const QStringList &ordered,
+                                const PythonRunner::PythonRunnerResult &result)
+{
+    const QJsonArray issues = result.data.value(QString("issues")).toArray();
+
+    QStringList rows;
+    int made = 0;
+
+    for (int i = 0; i < issues.size(); ++i) {
+        const QJsonObject one = issues.at(i).toObject();
+        const QString key = one.value(QString("key")).toString();
+        const QString url = one.value(QString("url")).toString();
+        const QString log = one.value(QString("log")).toString();
+
+        if (key.isEmpty()) {
+            rows << QString("%1 → <span style=\"color:#c0392b;\">失敗：%2"
+                            "</span>")
+                    .arg(log.toHtmlEscaped(),
+                         one.value(QString("error")).toString().toHtmlEscaped());
+            continue;
+        }
+
+        ++made;
+        // 記住哪一份建了哪一張 —— 下一次對同一批按 Create 會先提醒，清單上
+        // 也看得到。腳本回的順序和送出去的一樣。
+        if (i < ordered.size())
+            m_issueByLog.insert(ordered.at(i), key);
+
+        rows << QString("%1 → <a href=\"%2\">%3</a>")
+                .arg(log.toHtmlEscaped(), url.toHtmlEscaped(),
+                     key.toHtmlEscaped());
+    }
+
+    markIssueKeys();
+
+    // 用 HTML 而不是純文字，key 才點得開 —— 建完最常做的下一件事就是去看
+    // 那張單，要人自己複製一串 key 再貼到瀏覽器是多餘的。
+    QMessageBox box(QMessageBox::Information, QString("Create Jira"),
+                    QString("<b>%1</b><br/><br/>%2")
+                    .arg(result.message.toHtmlEscaped(),
+                         rows.join(QString("<br/>"))));
+    box.setTextFormat(Qt::RichText);
+    box.setTextInteractionFlags(Qt::TextBrowserInteraction);
+    box.exec();
+}
+
+void LogInfo::markIssueKeys()
+{
+    // 建過單的那幾列在名字後面掛上 key。路徑存在 role 裡，所以動顯示的文字
+    // 不會影響任何功能。
+    for (int row = 0; row < m_sourceModel->rowCount(); ++row) {
+        QStandardItem *const item = m_sourceModel->item(row);
+        if (!item)
+            continue;
+        const QString key = m_issueByLog.value(item->data(kPathRole).toString());
+        const QString name = QFileInfo(item->data(kPathRole).toString())
+                .fileName();
+        item->setText(key.isEmpty() ? name
+                                    : QString("%1 → %2").arg(name, key));
+    }
 }
 
 void LogInfo::updateJiraWithLog(const QString &logPath)

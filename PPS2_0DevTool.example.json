@@ -28,7 +28,9 @@
       "Log Info": {
         "Visible": "true",
         "Program": "python",
-        "SevenZip_Exe_Path": ""
+        "SevenZip_Exe_Path": "",
+        "Jira_Project_Key": "",
+        "Jira_Issue_Type": "Bug"
       },
       "Single Building": {
         "Visible": "true",

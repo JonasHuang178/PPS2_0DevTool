@@ -8,6 +8,7 @@
 #include <QPair>
 #include <QPoint>
 #include <QModelIndex>
+#include <QHash>
 #include <QStringList>
 #include <QObject>
 #include <QString>
@@ -138,7 +139,11 @@ private:
     //
     // 三個都只是「問一句，然後跑一支腳本」—— 要改它們做什麼（模板、欄位、
     // 要不要附檔），改腳本就好，Qt 這一側不必重編。
-    void createJiraFromLog(const QString &logPath);
+    void createJiraFromLogs(const QStringList &logPaths);
+    QString describeTargets(const QStringList &logPaths) const;
+    void showCreatedIssues(const QStringList &ordered,
+                           const PythonRunner::PythonRunnerResult &result);
+    void markIssueKeys();
     void updateJiraWithLog(const QString &logPath);
     void runLogScript(const QStringList &logPaths,
                       const QString &scriptPath);
@@ -207,6 +212,11 @@ private:
     // 當前功能的來源路徑。外殼為每個功能各自保有一份，功能端收到
     // sourcePathChanged 時要先比對功能名稱才決定要不要處理。
     QString m_sourcePath;
+
+    // 這一次開著的期間，哪一份 log 建過哪一張單。清單上會顯示成
+    // 「a.log → PROJ-123」，而第二次對同一批按 Create 時會先提醒。
+    // **只活在記憶體裡** —— 關掉工具就沒了。
+    QHash<QString, QString> m_issueByLog;
 };
 
 #endif // LOGINFO_H
