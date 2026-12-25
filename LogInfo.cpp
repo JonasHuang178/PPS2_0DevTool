@@ -89,13 +89,14 @@ void LogInfo::attachWidgets(const LogInfoWidgets &widgets)
     if (m_widgets.sourceView) {
         m_widgets.sourceView->setModel(m_sourceModel);
         m_widgets.sourceView->setEditTriggers(QAbstractItemView::NoEditTriggers);
-        // 多選：Execute Log Script 要能一次跑好幾份。Ctrl／Shift／Ctrl+A
-        // 都是檔案總管那一套，不用另外教。
+        // 單選。「要跑哪幾份」由每一列的勾選框決定，和「現在在看哪一份」
+        // 分開 —— 兩件事綁在同一個動作上的話，想看第三份的內容就會把前面
+        // 勾好的選取弄丟。
         m_widgets.sourceView->setSelectionMode(
-                    QAbstractItemView::ExtendedSelection);
+                    QAbstractItemView::SingleSelection);
 
-        // 右鍵選單。點在**選取範圍內**就作用於整批，點在範圍外就作用於游標
-        // 底下那一行 —— 也是檔案總管的規矩。選了幾份會寫在選單上，不用猜。
+        // 右鍵選單。有勾就作用在勾起來的那幾份，一個都沒勾就作用在游標底下
+        // 那一行 —— 只想跑一份的時候不必先勾再點。
         m_widgets.sourceView->setContextMenuPolicy(Qt::CustomContextMenu);
         connect(m_widgets.sourceView, SIGNAL(customContextMenuRequested(QPoint)),
                 this, SLOT(onSourceContextMenu(QPoint)));
@@ -376,24 +377,15 @@ void LogInfo::onSourceContextMenu(const QPoint &pos)
 
     const QString logPath = index.data(kPathRole).toString();
 
-    // 點在選取範圍內＝作用於整批；點在範圍外＝只作用於這一行，而且把選取
-    // 移過去（不移的話畫面上反白的是別處，但動到的是這裡）。
-    QStringList targets;
-    if (m_widgets.sourceView->selectionModel()->isSelected(index)) {
-        foreach (const QModelIndex &one,
-                 m_widgets.sourceView->selectionModel()->selectedIndexes())
-            targets << one.data(kPathRole).toString();
-    } else {
-        m_widgets.sourceView->setCurrentIndex(index);
-        targets << logPath;
-    }
-    targets.removeAll(QString());
-    if (targets.isEmpty())
+    // 有勾就跑勾起來的那幾份；一個都沒勾就跑游標底下這一行。
+    QStringList targets = checkedLogPaths();
+    const bool byCheck = !targets.isEmpty();
+    if (!byCheck)
         targets << logPath;
 
     const QString logName = QFileInfo(logPath).fileName();
-    const QString batch   = targets.size() > 1
-            ? QString("%1 份").arg(targets.size()) : logName;
+    const QString batch   = byCheck
+            ? QString("勾選的 %1 份").arg(targets.size()) : logName;
     const QString reason  = jiraUnavailableReason();
 
     QMenu menu(m_widgets.sourceView);
@@ -437,6 +429,22 @@ void LogInfo::onSourceContextMenu(const QPoint &pos)
         if (!path.isEmpty())
             runLogScript(targets, path);
     });
+
+    // 一份一份點很煩，所以把「全勾／全清」放在這裡 —— 清單上方沒有空位，
+    // 而這兩個動作本來就是在右鍵的情境下想到的。
+    if (m_sourceModel->rowCount() > 1) {
+        menu.addSeparator();
+        QAction *const all = menu.addAction(
+                    QString("全部勾選（%1 份）").arg(m_sourceModel->rowCount()));
+        connect(all, &QAction::triggered, this, [this]() {
+            setAllChecked(true);
+        });
+        QAction *const none = menu.addAction(QString("清除勾選"));
+        none->setEnabled(byCheck);
+        connect(none, &QAction::triggered, this, [this]() {
+            setAllChecked(false);
+        });
+    }
 
     // 停用的項目預設不會顯示 tooltip，而那幾個 tooltip 正是「為什麼不能按」
     // 的唯一說明。
@@ -646,6 +654,29 @@ void LogInfo::runLogScript(const QStringList &logPaths,
     });
 }
 
+QStringList LogInfo::checkedLogPaths() const
+{
+    QStringList paths;
+    for (int row = 0; row < m_sourceModel->rowCount(); ++row) {
+        const QStandardItem *const item = m_sourceModel->item(row);
+        if (item && item->checkState() == Qt::Checked)
+            paths.append(item->data(kPathRole).toString());
+    }
+    paths.removeAll(QString());
+    return paths;
+}
+
+
+void LogInfo::setAllChecked(bool checked)
+{
+    for (int row = 0; row < m_sourceModel->rowCount(); ++row) {
+        QStandardItem *const item = m_sourceModel->item(row);
+        if (item)
+            item->setCheckState(checked ? Qt::Checked : Qt::Unchecked);
+    }
+}
+
+
 QStringList LogInfo::logPaths() const
 {
     QStringList paths;
@@ -701,6 +732,11 @@ void LogInfo::setSourceEntries(const QList<FileEntry> &entries)
         QStandardItem *item = new QStandardItem(entries.at(i).name);
         item->setData(entries.at(i).path, kPathRole);
         item->setToolTip(entries.at(i).path);
+
+        // 勾選框：Execute Log Script 要跑哪幾份。預設都不勾 —— 預設全勾的
+        // 話，只想跑一份的人每次都得先清掉一整排。
+        item->setCheckable(true);
+        item->setCheckState(Qt::Unchecked);
 
         // 失敗的那幾列紅色粗體。顏色與粗體一起上 —— 只有顏色的話，分不出
         // 紅綠的人在這個清單上看到的就是一片一樣的字。

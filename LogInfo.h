@@ -177,6 +177,10 @@ private:
     // 清單上全部的 log 路徑，順序與畫面相同。
     QStringList logPaths() const;
 
+    /// 勾起來的那幾份（Execute Log Script 要跑的）。沒有勾就是空的。
+    QStringList checkedLogPaths() const;
+    void setAllChecked(bool checked);
+
     // 依現在的清單決定匯出鈕能不能按。清單空的時候按下去只會得到一個錯誤
     // 訊息框，而那是可以事先避免的。
     void updateButtonStates();
