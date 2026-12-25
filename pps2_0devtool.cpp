@@ -163,6 +163,8 @@ void PPS2_0DevTool::UI_SetupSignal()
     if (m_logInfo) {
         LogInfoWidgets widgets;
         widgets.sourceView                = ui->liSourceListView;
+        widgets.onlyFailedCheck           = ui->liOnlyFailedCheckBox;
+        widgets.sourceCountLabel          = ui->liSourceCountLabel;
         widgets.exportJsonButton          = ui->liExportJsonButton;
         widgets.exportJiraReportButton    = ui->liExportJiraReportButton;
         widgets.exportConfluenceReportButton = ui->liExportConfluenceReportButton;

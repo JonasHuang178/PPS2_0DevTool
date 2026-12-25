@@ -14,6 +14,8 @@
 
 QT_BEGIN_NAMESPACE
 class QStandardItemModel;
+class QCheckBox;
+class QLabel;
 class QLineEdit;
 class QListView;
 class QPushButton;
@@ -30,6 +32,8 @@ struct LogInfoWidgets
 {
     // Source
     QListView   *sourceView;
+    QCheckBox   *onlyFailedCheck;
+    QLabel      *sourceCountLabel;
     QPushButton *exportJsonButton;
     QPushButton *exportJiraReportButton;
     QPushButton *exportConfluenceReportButton;
@@ -59,6 +63,8 @@ struct LogInfoWidgets
 
     LogInfoWidgets()
         : sourceView(Q_NULLPTR)
+        , onlyFailedCheck(Q_NULLPTR)
+        , sourceCountLabel(Q_NULLPTR)
         , exportJsonButton(Q_NULLPTR)
         , exportJiraReportButton(Q_NULLPTR)
         , exportConfluenceReportButton(Q_NULLPTR)
@@ -175,11 +181,15 @@ private:
     static QList<FileEntry> parseFiles(const QJsonObject &data);
 
     // 清單上全部的 log 路徑，順序與畫面相同。
+    /// 畫面上**看得到**的那幾份（過濾之後）。匯出吃的就是這一份。
     QStringList logPaths() const;
 
     /// 勾起來的那幾份（Execute Log Script 要跑的）。沒有勾就是空的。
     QStringList checkedLogPaths() const;
     void setAllChecked(bool checked);
+
+    /// 依「只顯示 FAIL」把列藏起來或放出來，順便更新份數那一行。
+    void applySourceFilter();
 
     // 依現在的清單決定匯出鈕能不能按。清單空的時候按下去只會得到一個錯誤
     // 訊息框，而那是可以事先避免的。

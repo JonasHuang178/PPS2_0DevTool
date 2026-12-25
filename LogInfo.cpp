@@ -15,11 +15,13 @@
 #include <QDir>
 #include <QFont>
 #include <QFileDialog>
+#include <QCheckBox>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QLineEdit>
 #include <QListView>
 #include <QPushButton>
+#include <QLabel>
 #include <QStandardItemModel>
 #include <QTabWidget>
 
@@ -27,6 +29,10 @@ namespace {
 
 // 清單項目上存放絕對路徑的角色。顯示的是檔名，要開檔時用的是這個。
 const int kPathRole = Qt::UserRole + 1;
+
+// 這一份算不算失敗。「哪一份算失敗」由列表腳本決定（它看檔名），Qt 只負責
+// 畫紅字和過濾 —— 判定規則變了只要改腳本。
+const int kFailedRole = Qt::UserRole + 2;
 
 // 右鍵選單用得到的幾支腳本與資料夾。相對於執行檔目錄，和別處同一個基準
 // （見 PythonRunner::resolveScriptPath）。
@@ -108,6 +114,10 @@ void LogInfo::attachWidgets(const LogInfoWidgets &widgets)
                 SIGNAL(currentChanged(QModelIndex,QModelIndex)),
                 this, SLOT(onSourceCurrentChanged(QModelIndex,QModelIndex)));
     }
+
+    if (m_widgets.onlyFailedCheck)
+        connect(m_widgets.onlyFailedCheck, &QCheckBox::toggled,
+                this, [this](bool) { applySourceFilter(); });
 
     if (m_widgets.exportJsonButton)
         connect(m_widgets.exportJsonButton, SIGNAL(clicked()),
@@ -671,25 +681,82 @@ void LogInfo::setAllChecked(bool checked)
 {
     for (int row = 0; row < m_sourceModel->rowCount(); ++row) {
         QStandardItem *const item = m_sourceModel->item(row);
-        if (item)
-            item->setCheckState(checked ? Qt::Checked : Qt::Unchecked);
+        if (!item)
+            continue;
+        // 藏起來的那幾份不勾 —— 勾了也看不到，而「跑了五份、畫面上只有三
+        // 份」是沒有人想解的謎。
+        if (checked && m_widgets.sourceView
+                && m_widgets.sourceView->isRowHidden(row))
+            continue;
+        item->setCheckState(checked ? Qt::Checked : Qt::Unchecked);
     }
 }
 
 
 QStringList LogInfo::logPaths() const
 {
+    // **只回畫面上看得到的那幾份。** 過濾開著的時候，匯出跟著過濾走 ——
+    // 畫面上剩三份卻匯出十份，那份報告沒有人會相信。
     QStringList paths;
-    for (int row = 0; row < m_sourceModel->rowCount(); ++row)
+    for (int row = 0; row < m_sourceModel->rowCount(); ++row) {
+        if (m_widgets.sourceView && m_widgets.sourceView->isRowHidden(row))
+            continue;
         paths.append(m_sourceModel->item(row)->data(kPathRole).toString());
+    }
+    paths.removeAll(QString());
     return paths;
 }
+
+void LogInfo::applySourceFilter()
+{
+    if (!m_widgets.sourceView)
+        return;
+
+    const bool onlyFailed = m_widgets.onlyFailedCheck
+            && m_widgets.onlyFailedCheck->isChecked();
+
+    int total = m_sourceModel->rowCount();
+    int failed = 0;
+    int shown = 0;
+
+    for (int row = 0; row < total; ++row) {
+        const QStandardItem *const item = m_sourceModel->item(row);
+        const bool bad = item && item->data(kFailedRole).toBool();
+        if (bad)
+            ++failed;
+        const bool hide = onlyFailed && !bad;
+        m_widgets.sourceView->setRowHidden(row, hide);
+        if (!hide)
+            ++shown;
+    }
+
+    // **切換過濾就把勾選全部清掉。** 留著的話，勾選會分成「看得到的」和
+    // 「被藏起來的」兩種，而使用者只看得到一種。先勾「只顯示 FAIL」再從
+    // 剩下的裡面挑，是這個流程本來的用法。
+    setAllChecked(false);
+
+    if (m_widgets.sourceCountLabel) {
+        QString text;
+        if (total == 0)
+            text.clear();
+        else if (onlyFailed)
+            text = QString("顯示 %1 / %2 份").arg(shown).arg(total);
+        else
+            text = QString("%1 份，其中 %2 份 FAIL").arg(total).arg(failed);
+        m_widgets.sourceCountLabel->setText(text);
+    }
+
+    updateButtonStates();
+}
+
 
 void LogInfo::updateButtonStates()
 {
     // 清單是空的時候兩個鈕都停用：按下去只會得到一個錯誤訊息框（匯出）或
     // 一個空對話框（報告），兩者都是可以事先避免的。
-    const bool hasLogs = m_sourceModel->rowCount() > 0;
+    // 看得到幾份，不是總共幾份 —— 過濾到一份都不剩的時候，匯出按下去會
+    // 得到一份空報告。
+    const bool hasLogs = !logPaths().isEmpty();
 
     if (m_widgets.exportJsonButton)
         m_widgets.exportJsonButton->setEnabled(hasLogs);
@@ -742,6 +809,8 @@ void LogInfo::setSourceEntries(const QList<FileEntry> &entries)
         // 紅綠的人在這個清單上看到的就是一片一樣的字。
         //
         // 「哪一份算失敗」由腳本決定（它看檔名），Qt 只負責畫。
+        item->setData(entries.at(i).failed, kFailedRole);
+
         if (entries.at(i).failed) {
             item->setForeground(QBrush(QColor(192, 57, 43)));
             QFont font = item->font();
@@ -752,9 +821,11 @@ void LogInfo::setSourceEntries(const QList<FileEntry> &entries)
         m_sourceModel->appendRow(item);
     }
 
-    // 清單換了，能不能匯出就跟著換。寫在這裡而不是在每一個呼叫端：清單
-    // 只在這一個函式裡變動，放在這裡就不會有「某一條路徑忘了更新」。
-    updateButtonStates();
+    // 清單換了：過濾重新套一次（順便更新份數與按鈕狀態）。
+    //
+    // 過濾的勾選**不跟著重設** —— 換一個資料夾還想看 FAIL 是常態。但每一列
+    // 的勾選一定是空的（新的 item 預設不勾），所以不會有上一批的殘留。
+    applySourceFilter();
 }
 
 void LogInfo::clearInfoFields()

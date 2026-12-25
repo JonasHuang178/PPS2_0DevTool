@@ -252,6 +252,40 @@
           </property>
           <layout class="QVBoxLayout" name="liSourceLayout">
            <item>
+            <layout class="QHBoxLayout" name="liFilterLayout">
+             <item>
+              <widget class="QCheckBox" name="liOnlyFailedCheckBox">
+               <property name="text">
+                <string>只顯示 FAIL 的 log</string>
+               </property>
+              </widget>
+             </item>
+             <item>
+              <spacer name="liFilterSpacer">
+               <property name="orientation">
+                <enum>Qt::Horizontal</enum>
+               </property>
+               <property name="sizeHint" stdset="0">
+                <size>
+                 <width>40</width>
+                 <height>20</height>
+                </size>
+               </property>
+              </spacer>
+             </item>
+             <item>
+              <widget class="QLabel" name="liSourceCountLabel">
+               <property name="styleSheet">
+                <string notr="true">color: #777777;</string>
+               </property>
+               <property name="text">
+                <string/>
+               </property>
+              </widget>
+             </item>
+            </layout>
+           </item>
+           <item>
             <widget class="QListView" name="liSourceListView"/>
            </item>
            <item>
