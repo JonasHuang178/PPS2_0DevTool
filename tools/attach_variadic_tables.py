@@ -15,12 +15,10 @@
 
 ## 一個檔案
 
-第 3、4 步原本是 `get_variadic_tables.py` 與 `run_variadic_tables.py` 兩支，
-現在併進這一個檔案（`add_analysis_note.py` 那一套）。**要佈署的東西只有這一個
-`.py` 和一份設定檔** —— 以前要把三支腳本一起複製過去，少一支的症狀是「跑到第
-3 步才說找不到檔案」。
+第 3、4 步就在這個檔案裡（`main_get`／`main_run`）。**要佈署的東西只有這一個
+`.py` 和一份設定檔。**
 
-兩步照樣單獨跑得起來，旗標一個字都沒變：
+那兩步也單獨跑得起來：
 
     attach_variadic_tables.py get  -o variadic_tables.json
     attach_variadic_tables.py run  --json … --log …
@@ -96,10 +94,9 @@ script_utils 擺在同一個資料夾」，所以預設對準那一邊；在專�
 ## 憑證
 
 **設定檔優先、設定區墊底**，設定檔是這個檔案旁邊的
-`attach_variadic_tables.conf`，而且**只有這一份** —— 收表那一步併進來之後，
-Confluence 那一組（`PAGE_ID`／`CONFLUENCE_URL`／`CONFLUENCE_TOKEN`）也填在
-這裡，不再有第二個 `get_variadic_tables.conf`，也不再需要把設定檔用
-`--config` 傳下去。Jira 那一組（網址、權杖，上傳附件要寫入權限）照舊。
+`attach_variadic_tables.conf`，而且**只有這一份**：收表要的 Confluence 那一組
+（`PAGE_ID`／`CONFLUENCE_URL`／`CONFLUENCE_TOKEN`）和上傳要的 Jira 那一組
+（網址、權杖，要寫入權限）都填在這裡。
 
 ## 只傳 PNG
 
@@ -123,8 +120,8 @@ import tempfile
 # ===========================================================================
 # 設定區：常要改的就這些
 #
-# 四個小組：這台機器上的佈局 → Confluence → Jira → 上傳 → 那個系統上。最後
-# 兩小組是原本那兩支腳本的設定區，併進來之後擺在同一個設定區的尾巴。
+# 小組的順序：這台機器上的佈局 → Confluence → Jira → 上傳 → 那個系統上 →
+# 第 1 步「收表」→ 第 2 步「跑圖」。
 #
 # 寫法（兩支腳本同一套，改的時候照著走）：
 #
@@ -142,8 +139,8 @@ import tempfile
 # 「全部擠在同一個資料夾」這種佈署不用填。詳見「script_utils 掛在哪」那一段。
 UTILS_PATH = ""
 
-# 第 3、4 步的名字。那兩步已經併進這個檔案，這兩個字串現在只是
-# _ENTRY_BY_SCRIPT 的鍵，以及印出來那一行「可以直接貼到終端機」的字樣。
+# 第 3、4 步的名字。這兩個字串是 _ENTRY_BY_SCRIPT 的鍵，也是印出來那一行
+# 「可以直接貼到終端機」的字樣。
 GET_SCRIPT = "get_variadic_tables.py"
 RUN_SCRIPT = "run_variadic_tables.py"
 
@@ -159,8 +156,7 @@ PYTHON = ""
 
 # --- Confluence（第 1 步「收表」用的） -----------------------------------
 #
-# 收表那一步併進這個檔案之後，這三個就是它直接讀的值，不再有第二個
-# get_variadic_tables.conf，也不再需要把設定檔用 --config 傳下去。
+# 收表那一步直接讀這三個值。
 #
 # 離線（`--file`）不需要這三個 —— 那時候不連線，所以也不檢查範本值。
 
@@ -324,7 +320,7 @@ HOST_VERBOSE = False
 # 送給那個系統的**最低等級**。低於它的那幾行只進 run.log。
 #
 #   "debug"   全送（等於 HOST_VERBOSE = true）
-#   "info"    預設，和以前一樣
+#   "info"    （預設）
 #   "warn"    只送 WARN 與 ERROR
 #   "error"   只送 ERROR
 #   "off"     一行都不送 —— **只有 emit 的那一段會出去**
@@ -342,7 +338,7 @@ HOST_FILE_VERBOSE = True
 #                       上去）、run（規則頁和這份 log 對不起來）、get（那一頁
 #                       拿不到或解不開）。那幾種都是「頁面要改」或「圖還沒到」，
 #                       而看票的人正是能處理的人
-#   "upload"            只有上傳那一步（以前的預設）
+#   "upload"            只有上傳那一步
 #   "always"            任何失敗都 emit
 #   "never"             一律不 emit
 #
@@ -619,10 +615,10 @@ _CONFIG_KEYS = {
 # 刻意列名字而不是「不認得的一律安靜跳過」：打錯的設定名如果被當成沒填，症狀是
 # 「我明明設了」，而那是 _CONFIG_KEYS 那張清單真正要擋的事。
 #
-# ⚠️ **OUTPUT_JSON 不要再加回來。** 收表那一步還是獨立的 get_variadic_tables.py
-# 的時候它確實是「別支的設定」；那一步併進這個檔案之後，它就是這一支自己的設定
-# （設定區宣告、artifact_path() 在用、也列在 _CONFIG_KEYS 裡）。這張清單在迴圈裡
-# **比 _CONFIG_KEYS 先檢查**，所以留在這裡會讓設定檔中的 OUTPUT_JSON 被無聲丟掉。
+# ⚠️ 這張清單在迴圈裡**比 _CONFIG_KEYS 先檢查**，所以一個名字同時列在兩邊的
+# 話，設定檔裡的那一行會被無聲丟掉。只放真的不屬於這一支的名字 —— 例如
+# OUTPUT_JSON 是這一支自己的設定（設定區宣告、artifact_path() 在用），不屬於
+# 這裡。
 _FOREIGN_KEYS = ("CONFIG_PATH",)
 
 # 範本值 —— 還留著這些就是「還沒填」，不是一個設定。
@@ -905,8 +901,8 @@ def start():
     except ImportError as exc:
         # 兩種完全不同的情形，訊息要分得出來：
         #   模組根本不在        → 這一支是在命令列上跑的（正常）
-        #   在、但它自己匯不動   → **那是個問題**，而且以前會被當成前一種，
-        #                        無聲地掉進命令列模式然後 exit 2
+        #   在、但它自己匯不動   → **那是個問題**：分不出來的話會無聲地掉進
+        #                        命令列模式然後 exit 2
         _HOST_IMPORT_ERROR = str(exc)
         found = [os.path.join(one, HOST_MODULE + ".py")
                  for one in _host_candidates()
@@ -1040,7 +1036,7 @@ def _say(level, msg, args=(), to_host=True, remember=True):
     line = "%s%s%s" % (mark, tag, text)
 
     if _fa is None:
-        # 命令列：照原本的 logger，等級和格式都和其他幾支一致。to_host=False
+        # 命令列：走 logger，等級和格式都和其他幾支一致。to_host=False
         # 的那幾行（子行程的輸出）不走這裡 —— 它們原樣往 stderr 流過去了，
         # 再經過 logger 一次會變成每一行印兩遍。
         #
@@ -1137,8 +1133,8 @@ def _write_runs_index(folder, record, temporary=False):
 # 任何會失敗的事都要等到它接上之後再做。
 #
 # import 失敗**不在這裡爆掉**：記下來，等 main()／host_main() 用 _say() 講出來。
-# 以前這裡是「檢查不過就 sys.exit(2)」，而那在 host 模式下等於無聲地結束 ——
-# 「它跑不起來，而且什麼都沒說」。
+# 在這裡 sys.exit(2) 的話，host 模式下等於無聲地結束 ——「它跑不起來，而且什麼都
+# 沒說」。
 # ===========================================================================
 
 _HOST_MODE = start()
@@ -1837,9 +1833,9 @@ def rows_for(rows, where, pattern, all_patterns, alternates=()):
                     "這次還是算它對上 —— 建議把那一格重打一次"
                     % (where, _codepoints(this), _codepoints(pattern or "")))
 
-    # 這一句是正常的，不是毛病：一頁上本來就會有別隻 log 的列。講「選到幾列」
-    # 而不是「跳過幾列」—— 以前那句話讀起來像出事了，但它在全部都跑成功的時候
-    # 也會印。
+    # 這一句是正常的，不是毛病：一頁上本來就會有別隻 log 的列。所以講「選到
+    # 幾列」而不是「跳過幾列」—— 它在全部都跑成功的時候也會印，講成跳過會讀起
+    # 來像出事了。
     if out and len(out) != len(rows):
         logger.info("%s：%d 列裡有 %d 列是這份 log（Pattern=%s）的，其餘 %d 列"
                     "是別隻 log 的，跳過"
@@ -1903,8 +1899,8 @@ def titles_of(rows, field="variadic_table_name"):
     清單」，所以去重的規矩要一樣 —— 同一個標題跑第二次會被消費端加上 `_2`，
     變成一堆看起來很像但其實重複的檔案。
 
-    舊的產物沒有 `plain_table_name` 這個鍵，`.get()` 會回 None，等於這一列
-    沒有這一類的表名。
+    產物沒有 `plain_table_name` 這個鍵時，`.get()` 會回 None，等於這一列沒有
+    這一類的表名。
     """
     out = []
     seen = set()
@@ -2545,8 +2541,8 @@ def main_run():
     # 的層次 —— 推錯了比不推更糟。
     #
     # **不要拿 --source-path 當這裡的根。** 那個旗標只影響消費端怎麼解析 log
-    # （它是 log 的根目錄），不影響輸出位置。以前這裡寫成
-    # `args.source_path or dirname(log_path)`，於是只要給了 --source-path，
+    # （它是 log 的根目錄），不影響輸出位置。寫成
+    # `args.source_path or dirname(log_path)` 的話，只要給了 --source-path，
     # 盯的就是一個永遠不會有東西的資料夾 —— 圖明明產出來了，這一支卻報
     # 「跑完了，但一個檔也沒多出來」並回 1。
     watch = os.path.join(os.path.dirname(log_path), "output")
@@ -2583,9 +2579,9 @@ def main_run():
         for row in rows:
             runs = row.get("runs") or []
             if not runs:
-                # 選到了卻無事可做。以前這一列是静悄悄的 —— 兩層迴圈裡內層
-                # 跑零次，外面看起來和「沒選到這一列」一模一樣。現在「整列
-                # 都不上色」是合法的，所以要分情形，見 _no_runs。
+                # 選到了卻無事可做。不分情形的話這一列會静悄悄的 —— 兩層
+                # 迴圈裡內層跑零次，外面看起來和「沒選到這一列」一模一樣。
+                # 「整列都不上色」是合法的，所以要分情形，見 _no_runs。
                 failures += _no_runs(row)
                 continue
             for one in runs:
@@ -2849,7 +2845,7 @@ def _run_step(number, title, argv):
 
     代價是那幾行會**整批出現在這一步的訊息後面**，不是即時交錯 —— 一步大約
     一秒，換到的是「原因留得住」。命令列模式照原樣往 stderr 流，所以本機看到
-    的和以前一樣。
+    的和沒有接管的時候一樣。
     """
     shown = " ".join(shlex.quote(one) for one in argv)
     _say("info", "第 %d 步 %s", (number, title))
@@ -2898,7 +2894,7 @@ def copy_log(log_path, folder):
 
     **這是輸出位置的關鍵**：消費端把圖寫在「log 旁邊」，所以 log 在哪，圖就在
     哪。複製進來之後，這一次的圖就只屬於這一次 —— 同 pattern 的另一張單蓋不到，
-    原本那個資料夾也不必寫得進去。
+    log 自己所在的那個資料夾也不必寫得進去。
     """
     target = os.path.join(folder, os.path.basename(log_path))
     try:
@@ -3232,7 +3228,7 @@ def should_emit_on_fail(stage):
     """失敗時要不要 emit。
 
       "actionable"（預設）  只在看票的人幫得上忙的那幾步（見 _ACTIONABLE_STAGES）
-      "upload"              只有上傳那一步（舊的預設）
+      "upload"              只有上傳那一步
       "always" / "never"    照字面
 
     也收 true／false：true 等於 "always"、false 等於 "never"。
@@ -3634,8 +3630,8 @@ def _selftest_rows():
 
     # --- 那幾支腳本 -------------------------------------------------------
     #
-    # 第 3、4 步已經併進這個檔案，所以查的是進入點在不在，不是旁邊有沒有那兩
-    # 個 .py —— 佈署的時候只要複製這一支。
+    # 第 3、4 步在這個檔案裡，所以查的是進入點在不在，不是旁邊有沒有那兩個
+    # .py —— 佈署的時候只要複製這一支。
     for name, entry in sorted(_ENTRY_BY_SCRIPT.items()):
         check("  %s 那一步" % name[:-3], callable(globals().get(entry)),
               "併在這個檔案裡（%s）" % entry)
@@ -3747,8 +3743,7 @@ def _no_host_report():
     return 2
 
 
-# 子指令 → 進入點。那兩步的旗標原封不動 —— 這裡只是把 sys.argv 擺好再叫它，
-# 和以前單獨跑那一支完全等價。
+# 子指令 → 進入點。這裡只是把 sys.argv 擺好再叫它，等價於直接跑那一步。
 _SUBCOMMANDS = (
     ("get",  "main_get",  "只去 Confluence 收表，產出那一份 JSON"),
     ("run",  "main_run",  "只拿現成的 JSON + log 跑圖"),
@@ -3757,7 +3752,7 @@ _SUBCOMMANDS = (
 
 
 def main_both():
-    """收表 + 跑圖，不碰 Jira。原本是獨立的 variadic_tables.py。
+    """收表 + 跑圖，不碰 Jira（原 variadic_tables.py）。
 
     兩步之間靠那一份 JSON 接起來，所以這裡只要把兩步的旗標各自擺好，中間那個
     檔名兩邊填同一個。

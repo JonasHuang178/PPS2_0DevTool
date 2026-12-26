@@ -26,7 +26,7 @@
                            ▼
                       04_note.txt
 
-單獨跑某一步（旗標和以前那幾支完全一樣）：
+單獨跑某一步：
 
     python add_analysis_note.py log    mylog.log --json --text
     python add_analysis_note.py rules  "v1.0, ssd, feat, p1"
@@ -45,9 +45,8 @@
 （網址、token、ROOT_PAGE／SPACE_KEY、四層的標題規則）、AI 的連線字串與 key、
 還有 host 模式那幾個開關。範本見 samples/add_analysis_note.conf.example。
 
-這個檔案以前是打包器從六支來源產生出來的。現在它就是來源
-本身 —— 編輯的檔案和上傳的檔案是同一個，沒有建置步驟。六支原本的分界用底下
-那幾條橫幅標著。
+這個檔案就是來源本身 —— 編輯的檔案和上傳的檔案是同一個，沒有建置步驟。
+六支的分界用底下那幾條橫幅標著。
 """
 
 import argparse
@@ -117,7 +116,7 @@ PATH_LEVEL_2_WHEN_MISSING = "develop"
 #   2      前兩層一定要有（預設）。第一層是產品、第二層是版本 —— 那兩頁不存在
 #          表示路徑或設定錯了，不是「還沒寫規則」，照 STRICT_PATHS 處理
 #   None   都不要求，走到哪算哪
-#   4      四層都要有，等於以前的行為
+#   4      四層都要有
 #
 # 第二層有一個例外在呼叫端（流程驅動那一段）：log 裡沒有 APP Release Version 時
 # 第二層用 PATH_LEVEL_2_WHEN_MISSING（預設 "develop"）。那一頁也不在的時候，
@@ -136,7 +135,7 @@ REQUIRED_DEPTH = 2
 #   "name"      只有這一層自己的名字。一個空間只擺一個產品、而且同一個名字不會
 #               在不同的父頁底下重複出現的時候才夠
 #
-# 舊的寫法 "{path}" 與 "{name}" 還認得。其餘的值會在送出第一個請求之前就失敗
+# 也認得 "{path}" 與 "{name}" 這兩種寫法。其餘的值會在送出第一個請求之前就失敗
 # —— 標題組錯不會自己報錯，只會每一層都找不到頁面，而那個訊息會把人帶去查
 # Confluence 上的樹，毛病其實在這一行。
 #
@@ -238,7 +237,7 @@ SPACE_KEY = "ENG"
 # 要把它帶到後面，note 就得從一個字串改成「文字 + 連結清單」，而那會一路動到
 # JSON 的形狀、make_report 的讀取、報告與終端機摘要四個地方。
 #
-# 設成 "" 就不換，只留顯示文字（網址丟掉，和加這個設定之前一樣）。
+# 設成 "" 就不換，只留顯示文字（網址丟掉）。
 NOTE_LINK_FORMAT = "[{text}|{url}]"
 
 # --- AI ------------------------------------------------------------------
@@ -257,7 +256,7 @@ AI_API_KEY = "PUT_YOUR_API_KEY_HERE"
 #
 #   True （預設）  照樣產出，判定那一筆寫 AI_FAILED_CASE，**回傳 0** —— 所以
 #                  流程會往下跑完，04_note.txt 照樣寫得出來
-#   False          回傳 1，什麼都不產出（舊行為）
+#   False          回傳 1，什麼都不產出
 #
 # 為什麼預設照樣產出：log 裡有一整串**不用問 AI 就知道**的事 —— 整次過不過、跑
 # 了多久、失敗在哪一段、device 那 7 格、pattern 是誰的哪一版。AI 只負責擷取額外
@@ -277,7 +276,7 @@ AI_FAIL_REPORT = True
 #                                DeviceName、ModelNumber、SHA 這種欄位時要它
 #                                —— 那些行在 front_info，不在 main
 #   ("front_info", "pre", "main", "post", "back_info")
-#                                整份（這是以前的行為）
+#                                整份
 #
 # 名字打錯不會悄悄少送：不是 pps_log_utils.SECTION_ORDER 裡的名字就直接失敗。
 # 判 pre／post 時不看這個設定 —— 那兩段一向只送自己那一段。
@@ -306,7 +305,7 @@ HOST_VERBOSE = False
 #
 #   "ai"     （預設）只有 AI 那一類的失敗才 emit —— AI 沒回應、逾時、prompt 太長
 #            （413）、限流、端點或金鑰不對。其餘一律不 emit，只回非 0
-#   "always" 任何失敗都 emit（以前的行為）
+#   "always" 任何失敗都 emit
 #   "never"  一律不 emit
 #
 # 為什麼預設是 "ai"：收不到規則頁、路徑走不到、404 這一類，**原因全都在 run.log
@@ -371,7 +370,7 @@ def _as_int(value):
 
 
 def _as_emit_policy(value):
-    """HOST_EMIT_ON_FAIL：ai／always／never，也收舊的 true／false。"""
+    """HOST_EMIT_ON_FAIL：ai／always／never，也收 true／false。"""
     low = value.strip().lower()
     if low in ("ai", "always", "never"):
         return low
@@ -379,7 +378,7 @@ def _as_emit_policy(value):
         return "always"
     if low in ("0", "false", "no", "off"):
         return "never"
-    raise ValueError("要 ai、always 或 never（也收舊的 true／false）")
+    raise ValueError("要 ai、always 或 never（也收 true／false）")
 
 
 def _as_tuple(value):
@@ -1615,10 +1614,11 @@ MAX_PAGES = 300
 
 # 兩個區段的標題文字。腳本找的是「這段文字之後的第一張表」。
 #
-# **一個區段只認一個字串**，沒有別名 —— 頁面上就得寫這兩個字。原本收「關鍵訊息」
-# 「案例說明」「案例」當別名，拿掉了：同一件東西有好幾個合法寫法，各頁就會各寫
-# 一種，而規則散在階層的好幾層、彼此還會互相覆蓋，到時候「這兩頁的區段是不是同
-# 一個」就得靠記憶判斷。少一個寫法比少一次誤判便宜。
+# **一個區段只認一個字串**，沒有別名 —— 頁面上就得寫這兩個字。
+#
+# 不收別名的理由：同一件東西有好幾個合法寫法的話，各頁就會各寫一種，而規則散在
+# 階層的好幾層、彼此還會互相覆蓋，到時候「這兩頁的區段是不是同一個」就得靠記憶
+# 判斷。少一個寫法比少一次誤判便宜。
 #
 # 比對前會剝掉項目符號與前後空白，所以 "- 額外資訊" 和 "額外資訊" 都算；用什麼
 # 排版（項目符號、標題、單純一行字）也都算。但標題不能帶冒號或其他標點。
@@ -2121,7 +2121,7 @@ class PathNotFound(Exception):
     """有路徑走不到，而且 STRICT_PATHS 開著 —— 整個收集作廢。"""
 
 
-# TITLE_FORMAT 認得的值 → 三種組法。舊的 "{path}" / "{name}" 當別名收。
+# TITLE_FORMAT 認得的值 → 三種組法。"{path}" / "{name}" 也當別名收。
 TITLE_SCHEMES = {
     "path": "path",
     "{path}": "path",
@@ -2139,7 +2139,7 @@ def title_scheme():
     scheme = TITLE_SCHEMES.get((TITLE_FORMAT or "").strip())
     if not scheme:
         raise SystemExit(
-            'TITLE_FORMAT 只認得 "path" 與 "name"（舊的 "{path}"、"{name}" 也還'
+            'TITLE_FORMAT 只認得 "path" 與 "name"（"{path}"、"{name}" 也還'
             "認得），現在填的是 %r。" % TITLE_FORMAT)
 
     for depth in sorted(TITLE_PREFIX_LEVELS):
@@ -2905,7 +2905,7 @@ LOG_FILENAME = "test.log"
 # 命令列的 --rules 可以臨時指到別的檔（例如比對兩份規則的差別）。
 RULES_JSON = "02_rules.json"
 
-# 要不要把報告再寫成一個 JSON 檔。**空字串＝不寫**，只印在 stdout（原本的行為）。
+# 要不要把報告再寫成一個 JSON 檔。**空字串＝不寫**，只印在 stdout。
 #
 # 寫死的相對路徑是相對於這個檔案所在的資料夾（tools/），和 RULES_JSON 一致 ——
 # 寫死的設定要「從哪裡跑都一樣」，不然換個目錄跑就多出一個檔，兩個看起來都成功。
@@ -3000,8 +3000,8 @@ PHASE_PAGE_NAMES = {
 #                           可讀，但那次執行確實沒跑完。
 #
 # **為什麼不自己掃 log**：掃出來的東西和 log 自己說的不是同一回事，而兩者不一
-# 致時掃出來的那個會贏 —— 錯得很安靜。原本掃的是 level 為 ERR 的行，兩個實際
-# 挑錯的例子：
+# 致時掃出來的那個會贏 —— 錯得很安靜。以掃 level 為 ERR 的行為例，兩個會挑錯的
+# 情形：
 #
 #   * main 裡有一行 ERR 但重試成功，log 自己說 `----> Run Pattern....Pass`，
 #     真正壞的是 post。掃 ERR 判到 main，拿測項頁的案例去判一段其實過了的
@@ -3198,7 +3198,7 @@ CODE_FENCE_CLOSE = "{code}"
 # 跟 log 比對）。設成 "" 就是整件事關掉，記號原樣印出來。
 LINE_BREAK_MARK = "<換行>"
 
-# 舊的反斜線寫法還留在「輸出」裡時提醒的那一句。%(ident)s 是規則編號、
+# 「輸出」裡還留著反斜線寫法時提醒的那一句。%(ident)s 是規則編號、
 # %(mark)s 是現在的記號。
 # 設成 "" 就不提醒。
 OLD_BREAK_HINT = ('額外資訊 %(ident)s 的「輸出」裡有 \\n —— 那不再是換行，'
@@ -3215,9 +3215,9 @@ MULTI_VALUE_JOIN = "、"
 # Confluence：第 2 步收成 JSON，rules_text_from_json()
 # 再把它組成下面這種文字。讀不到那份 JSON 就直接失敗（見 load_rules）。
 #
-# 以前這裡有一份內建的頂著，讀不到就退回去用。拿掉它是因為那條路生出來的是
-# 「看起來完全正常的錯答案」：報告照排、欄位照填、判定也有，只有判斷依據是別
-# 人的，而報告上唯一的線索是一行「規則來源」。缺規則該停下來，不該出一份。
+# **不留一份內建的規則當退路。** 讀不到就退回內建的那條路，生出來的是「看起來
+# 完全正常的錯答案」：報告照排、欄位照填、判定也有，只有判斷依據是別人的，而報
+# 告上唯一的線索是一行「規則來源」。缺規則該停下來，不該出一份。
 #
 # 組出來的那份文字是三件事的來源：
 #   1. 送給 AI 的規則說明
@@ -3670,7 +3670,7 @@ def _pair_by_number(rule):
 
 
 def _warn_old_break(rule):
-    """「輸出」裡還留著舊的 \\n 就提醒一行。見 OLD_BREAK_HINT。
+    """「輸出」裡還留著 \\n 就提醒一行。見 OLD_BREAK_HINT。
 
     只提醒、不改內容：那兩個字也可能真的就是要印出來的（Windows 路徑、C 的字
     串）。擋下來的話，一句本來印得出來的話會變成整次失敗。
@@ -4153,10 +4153,9 @@ SECTION_NAMES = [name for name, _phase in SECTION_PHASES]
 def stage_markers():
     """錯誤訊息裡要列的階段標記 —— 從 pps_log_utils 的名字拿，不寫死。
 
-    原本這裡數的是「邊界用的分隔線有幾條」，那個數字跟著版面 4、5、4 地變，
-    最後變成 0 —— 分隔線**不再是邊界**了，邊界全部是階段標記。數字只出現在
-    一句錯誤訊息裡，沒有人會因為訊息裡的數字不對而發現它過期，所以這裡不留
-    數字，改成把標記本身列出來。
+    **列標記本身，不數分隔線。** 邊界全部是階段標記，分隔線不是；而「有幾條
+    分隔線」那種數字會跟著版面變，它又只出現在一句錯誤訊息裡 —— 沒有人會因為
+    訊息裡的數字不對而發現它過期。
 
     照 MARKER_NAMES 的順序取，拿不到的就跳過：那個模組改名時，訊息會少列一個
     標記，但不會因為一句錯誤訊息而炸掉整支。
@@ -4552,10 +4551,9 @@ def collect_facts(doc, log_path):
       sections                  切段的結果，同樣來自 pps_log_utils。
       sections.<段>.verdict     **log 自己講的**那一段的判定，挑段落靠的是它。
       decision                  挑段落的結果：哪幾段失敗、哪幾段判不出來。
-                                原本這個鍵叫 fail_scan，因為那時候是這一支
-                                自己掃 log 的 ERR 行；現在判斷只讀 JSON，再
-                                叫 scan 會講錯它在做什麼。舊的鍵名還收（見
-                                load_log_doc 的形狀檢查），但不再產出。
+                                判斷只讀 JSON，不掃 log，所以這個鍵不叫
+                                scan。`fail_scan` 這個鍵名也還收（見
+                                load_log_doc 的形狀檢查），但不產出。
     """
     result = doc.get("test_result") or {}
     info = doc.get("info") or {}
@@ -5533,7 +5531,7 @@ def build_report_json(data, report, log_path):
         # 這一次**有幾條額外資訊規則**，不是抓到幾筆。接手的程式要分得出
         # 「這次沒命中」（有規則、extracts 是空的）和「根本沒有額外資訊規則」
         # —— 第 4 步的「額外資訊」那一區就靠它決定要不要整區
-        # 不印。沒有這個鍵的舊報告照原本的行為走。
+        # 不印。報告裡沒有這個鍵時，那一區照常印。
         "extract_rules": len(EXTRACT_RULES),
         # 判定的是哪一段。接手的程式要能分出「這份報告在講 pre」和「在講
         # main」，而從案例編號上看不出來 —— 編號是 Confluence 上寫的，哪一頁
@@ -6448,11 +6446,9 @@ PATH_FIELD_LEVELS = (2, 3, 4)
 
 # ---------------------------------------------------------------------------
 
-# 三支腳本的檔名。和這一支放在同一個資料夾。
-# 這三個以前是真的腳本檔名（流程會去開子行程跑它們）。合併成一個檔案之後它們
-# 只是 _ENTRY_BY_SCRIPT 的鍵 —— 留著這層間接，是因為回傳值的語意都掛在下面那張
-# STEPS 表上（收規則回 1 是「有格式問題但照產」、回 2 是「什麼都沒產」），改成
-# 直接呼叫就得把那套重寫一遍。
+# 後面三步的名字。這三個字串是 _ENTRY_BY_SCRIPT 的鍵 —— 留著這層間接，是因為
+# 回傳值的語意都掛在下面那張 STEPS 表上（收規則回 1 是「有格式問題但照產」、
+# 回 2 是「什麼都沒產」），改成直接呼叫就得把那套重寫一遍。
 COLLECT_SCRIPT = "get_rules.py"
 ANALYZE_SCRIPT = "make_report.py"
 FORMAT_SCRIPT = "make_note.py"
@@ -6884,8 +6880,7 @@ def _call_step(command):
 # 命令列
 # ===========================================================================
 
-# 子指令 → 進入點。每一支的旗標原封不動 —— 這裡只是把 sys.argv 擺好再叫它，
-# 和以前單獨跑那一支完全等價。
+# 子指令 → 進入點。這裡只是把 sys.argv 擺好再叫它，等價於直接跑那一步。
 _SUBCOMMANDS = (
     ("all", "main_all", "四步跑完（不給子指令時的預設）"),
     ("log", "main_log", "只切段並印出來，給人眼確認"),
