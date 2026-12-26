@@ -72,9 +72,21 @@ _REPO_ROOT = os.path.dirname(_HERE)
 #
 # 其餘幾十個（句子樣板、版面、要不要印哪一行）散在底下各步自己的設定區裡，
 # 各步的橫幅下面就是。
+#
+# 寫法（兩支腳本同一套，改的時候照著走）：
+#
+#   * 大段用 `# ===` 橫幅（寬 77），小組用 `# --- 標題 ---`（寬 75）
+#   * 每個設定上面先一句話講「它是什麼」，要補細節就空一行再寫
+#   * 有幾個值可以選的列成 `#   值   說明`，預設的那一個標「（預設）」
+#   * 憑證一律附「**填在設定檔裡，不要填在這裡**」
+#   * 範本值一律是 PUT_YOUR_..._HERE 或 example.com，好讓 _PLACEHOLDERS 認得
 # ===========================================================================
 
-# script_utils 這個資料夾的**上一層**。留空＝它就在這個檔案旁邊。
+# script_utils 那個資料夾的**上一層**。
+#
+# **留空＝這個檔案旁邊**（那個系統上的佈局：腳本和 script_utils 擺在一起）；
+# 在專案原樹裡跑的時候會自己多掛一條 ../scripts。兩條都掛，誰在就用誰，所以
+# 「全部擠在同一個資料夾」這種佈署不用填。詳見「script_utils 掛在哪」那一段。
 UTILS_PATH = ""
 
 # 外部設定檔。留空＝這個檔案旁邊的 add_analysis_note.conf（沒有就不讀，不是錯誤）。
@@ -181,7 +193,7 @@ TITLE_PREFIX_LEVELS = {4: (2, 3)}
 # 看前面那個欄位名（「路徑」還是「底下沒有」）。
 TITLE_JOIN = " / "
 
-# --- Confluence ------------------------------------------------
+# --- Confluence ----------------------------------------------------------
 
 # Confluence Server 的根網址。
 #
@@ -197,7 +209,15 @@ TITLE_JOIN = " / "
 # 不確定的話：瀏覽器打開任何一頁，網址裡 /display 或 /pages 之前的那一段就是。
 CONFLUENCE_URL = "https://wiki.example.com"
 
-# Confluence 的 personal access token（和 Jira 的 PAT 是兩回事，不能互用）。
+# Confluence 的 personal access token。**填在設定檔裡，不要填在這裡** ——
+# 這個檔案會進版控。
+#
+# ⚠️ 和 Jira 的是**兩組不同的權杖**，不能互用，用錯的症狀一樣是 404。
+#
+# 這支對 Confluence 只讀不寫（find_page／get_page_info／get_page_body／
+# get_child_pages／get_descendant_pages，沒碰 create_page 和 update_page），
+# 所以**唯讀的權杖就夠**，最好是服務帳號而不是你個人的 —— 個人 PAT 在整個
+# Confluence／Jira 上就等於「你」。
 CONFLUENCE_TOKEN = "PUT_YOUR_CONFLUENCE_PAT_HERE"
 
 # 路徑的第一層（v1.0、v2.0…）掛在哪裡，兩種填一種：
@@ -221,10 +241,15 @@ SPACE_KEY = "ENG"
 # 設成 "" 就不換，只留顯示文字（網址丟掉，和加這個設定之前一樣）。
 NOTE_LINK_FORMAT = "[{text}|{url}]"
 
-# --- AI ----------------------------------------------------------------
+# --- AI ------------------------------------------------------------------
 
+# AI 的連線字串，格式 provider:端點:shareCode。**整串填在這裡** —— shareCode
+# 不另外設一個名字。
+#
+# **填在設定檔裡，不要填在這裡** —— 這個檔案會進版控。
 AI_CONNECTION = "openai:https://ai.example.com/api/external/v1/chat:PUT_YOUR_SHARE_CODE_HERE"
 
+# AI 的 API key。**填在設定檔裡，不要填在這裡** —— 這個檔案會進版控。
 AI_API_KEY = "PUT_YOUR_API_KEY_HERE"
 
 # AI 那一通打不通（逾時、連不上、回來的形狀重問完還是不對）時，要不要照樣產出
@@ -258,7 +283,7 @@ AI_FAIL_REPORT = True
 # 判 pre／post 時不看這個設定 —— 那兩段一向只送自己那一段。
 MAIN_SECTIONS = ("main",)
 
-# --- 那個系統上（host 模式） ----------------------------------------
+# --- 那個系統上（host 模式） ---------------------------------------------
 
 # 四個產物（01_log.json、02_rules.json、03_report.json、04_note.txt）寫到哪。
 # 空字串＝每一次跑都開一個臨時資料夾。
@@ -315,6 +340,9 @@ HOST_FILE_VERBOSE = True
 # 不用 configparser：它預設會把值裡的 `%` 當成插值語法，而 API key 裡出現 `%`
 # 一點都不稀奇 —— 那會變成一個看不懂的 InterpolationSyntaxError。也不用 JSON：
 # 這個檔是手打的，JSON 的引號和逗號只會讓人打錯。
+#
+# 只切第一個 `=`，所以值裡面有 `=`、`:`、空白都沒關係（網址和權杖都會有）。
+# 值兩端成對的引號會去掉，要保留前後空白就靠那一對引號。
 # ===========================================================================
 
 _CONFIG_NAME = "add_analysis_note.conf"
@@ -324,8 +352,11 @@ _QUOTES = ("'", '"')
 
 
 def _as_bool(value):
-    """設定檔裡的 true／false。**不能直接拿字串當真假值** —— 非空字串一律是真，
-    所以 `HOST_VERBOSE = False` 會變成「開著」，而且不會有任何一行警告。"""
+    """設定檔裡的 true／false。
+
+    **不能直接拿字串當真假值** —— 非空字串一律是真，所以 `HOST_VERBOSE = False`
+    會變成「開著」，而且不會有任何一行警告。
+    """
     low = value.strip().lower()
     if low in ("1", "true", "yes", "on"):
         return True
@@ -335,6 +366,7 @@ def _as_bool(value):
 
 
 def _as_int(value):
+    """設定檔裡的整數。轉不過去就讓 ValueError 冒出去，由呼叫端喊。"""
     return int(value.strip())
 
 
@@ -365,11 +397,12 @@ def _as_tuple(value):
 # 結構，一行一個「名字 = 值」表達不了，硬塞只會變成另一套要學的小語法。它也是
 # 整組設定裡最少動的一個 —— 要改就改設定區。
 _CONFIG_KEYS = {
-    # --- Confluence：要去哪裡找那幾頁 ---
+    # --- Confluence：去哪裡找那幾頁 ---
     "CONFLUENCE_URL": None,
     "CONFLUENCE_TOKEN": None,
     "ROOT_PAGE": None,
     "SPACE_KEY": None,
+    # --- 頁面階層 ---
     "PATH_LEVEL_1": None,
     "PATH_LEVEL_2_WHEN_MISSING": None,
     "TITLE_FORMAT": None,
@@ -468,7 +501,7 @@ def _apply_config():
     globals().update(_read_config())
 
 
-# 出貨時就長這樣的值 —— 它們是「還沒填」，不是一個設定。
+# 範本值 —— 還留著這些就是「還沒填」，不是一個設定。
 #
 # 為什麼要特別擋：填著範本值去打 API，Confluence 回的是 **404**，而 404 的訊息
 # 看起來像「頁面不存在」，於是人往路徑的方向查。實際上根本還沒連上。
@@ -514,6 +547,12 @@ def _complain_placeholder(names, where):
 
 # ===========================================================================
 # script_utils 掛在哪
+#
+# 兩支腳本同一套：**預設就是這個檔案旁邊**，而不是版控裡的 ../scripts。那個
+# 系統上的佈局是「腳本和 script_utils 擺在同一個資料夾」，所以預設要對準那
+# 一邊；在專案原樹裡跑的時候再多掛一條 ../scripts。兩條都掛，誰在就用誰。
+#
+# 找不到的時候講清楚要放哪，不是丟一個 ImportError 出來。
 # ===========================================================================
 
 def _utils_parent():
@@ -523,8 +562,8 @@ def _utils_parent():
 def _mount_utils():
     """讓 `from script_utils import …` 找得到裝在這台機器上的那一份。
 
-    不靠 sys.path[0]：腳本被別的程式 import 進去的時候沒有那一條。所以自己算、
-    自己掛。
+    不靠 sys.path[0]：腳本被別的程式 import 進去的時候沒有那一條（本機用假的
+    fa_helper 驗 host 模式時就是這樣跑的）。所以自己算、自己掛。
     """
     where = _utils_parent()
     if where not in sys.path:
@@ -569,7 +608,7 @@ HOST_MODULE = "fa_helper"
 CLEAN_UP = False
 
 
-# --- 落地的那一份 log ------------------------------------------------------
+# --- 落地的那一份 log ----------------------------------------------------
 #
 # 那個系統的 fa_helper.log() 把訊息送到哪裡去、留多久，是它的事，而且所有單號
 # 的訊息混在一起。所以自己也留一份：一次執行一個資料夾，裡面有那一次的訊息全文
@@ -2906,7 +2945,7 @@ STRICT_KEYS = True
 # 設成 False 會回到「符合幾個案例就回幾筆」，prompt 與檢查都會跟著換。
 SINGLE_VERDICT = True
 
-# --- log 的段落與階段 -----------------------------------------------------
+# --- log 的段落與階段 ----------------------------------------------------
 
 # log 切成五段（front_info / pre / main / post / back_info）的事交給
 # script_utils/pps_log_utils.py —— 邊界長什麼樣、結束那一行算哪一段，都寫在它的
@@ -2942,7 +2981,7 @@ PHASE_PAGE_NAMES = {
     "post": "Post-process",
 }
 
-# --- 哪一段算失敗：**只看 JSON** ----------------------------------------
+# --- 哪一段算失敗：**只看 JSON** -----------------------------------------
 #
 # 這一支不再自己去看 log 原文。判斷只用 JSON 裡的三個鍵：
 #
@@ -2986,7 +3025,7 @@ SECTION_VERDICT_FAIL = "FAIL"
 # 規則寫在測項頁上、屬於 main，所以預設是 main。
 SECTION_DEFAULT = "main"
 
-# --- log 自己講的判定 -----------------------------------------------------
+# --- log 自己講的判定 ----------------------------------------------------
 #
 # post **之後**有一個結果區塊，裡面有一行 [Test Pass ] / [Test Fail ]，由
 # pps_log_utils.parse_test_result() 解出來，放在 doc["test_result"]。那個區塊是
@@ -3010,7 +3049,7 @@ WARN_ON_VERDICT_MISMATCH = True
 # 之類），而那種把它當成過，症狀是報告上寫著「通過」而測試其實沒跑完。
 PASS_VERDICTS = ("PASS",)
 
-# --- 吃現成的 log JSON -----------------------------------------------------
+# --- 吃現成的 log JSON ---------------------------------------------------
 #
 # --log-json 吃的是 log 子指令的 --json --text 產的那一份（也就是
 # pps_log_utils.parse_text() 的回傳值，含每一段的原始行）。
@@ -3042,7 +3081,7 @@ STRICT_LOG_JSON_VERSION = False
 # 產的 JSON 沒有這一組，取不到時就是空的 dict —— 不會因此壞掉。
 FACTS_INFO_GROUPS = ("log", "stage", "device", "pattern", "git_pattern")
 
-# --- 值的來源檢查 ---------------------------------------------------------
+# --- 值的來源檢查 --------------------------------------------------------
 
 CHECK_VALUE_IN_LOG = True
 CHECK_EVIDENCE_IS_LINE = True
@@ -3058,7 +3097,7 @@ CHECK_EVIDENCE_IN_SECTION = True
 # 比對時把連續空白視為一個空白。log 裡打了兩個空白、AI 回一個，不該算幻覺。
 COLLAPSE_WHITESPACE_WHEN_CHECKING = True
 
-# --- 案例欄位查表 ---------------------------------------------------------
+# --- 案例欄位查表 --------------------------------------------------------
 
 CHECK_ITEM_NAME = True
 
@@ -5930,7 +5969,7 @@ RULES_BASENAME = True          # True 只印檔名，False 印完整路徑
 RESULT_SENTENCE = ""
 
 
-# --- 測項說明 -------------------------------------------------------------
+# --- 測項說明 ------------------------------------------------------------
 # 說明前面那一行小標。星號是 Confluence／Jira 的粗體標記。不想要就設成 ""。
 # 和 Confluence 上的區段標題（收集腳本的 SECTION_NOTE）用同一個字。
 NOTE_LEAD = "*測項說明*"
@@ -5950,7 +5989,7 @@ NOTE_SENTENCE_CONT = "{note}"
 NOTE_PARAGRAPH_JOIN = "\n"
 
 
-# --- 額外分析：一個案例一塊 -----------------------------------------------
+# --- 額外分析：一個案例一塊 ----------------------------------------------
 # 清單前面那一行標題。
 VERDICT_LEAD = "*額外分析*"
 # 一個案例最多四行。欄位是空的那一行不出現，樣板設成 "" 的那一行也不出現。
@@ -5972,7 +6011,7 @@ VERDICT_BLANK_BETWEEN = True
 VERDICT_NONE = "* （沒有命中任何已知案例）"
 
 
-# --- 額外資訊：一條一行 ---------------------------------------------------
+# --- 額外資訊：一條一行 --------------------------------------------------
 # 哪幾個段落**本來就沒有**額外資訊，整區不出現（連「（沒有抓到…）」都不印）。
 #
 # 報告 JSON 的 section.name。Confluence 上的 Pre-process／Post-process 兩頁只有
@@ -6007,7 +6046,7 @@ EXTRACT_ITEM_CONT = "{text}"
 EXTRACT_NONE = "* （沒有抓到額外資訊）"
 
 
-# --- 版面 -----------------------------------------------------------------
+# --- 版面 ----------------------------------------------------------------
 # 最後面要不要加一行。
 CLOSING = ""
 

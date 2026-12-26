@@ -1,215 +1,310 @@
-# attach_variadic_tables.conf —— attach_variadic_tables.py 的外部設定檔
+# ===========================================================================
+# attach_variadic_tables.conf —— attach_variadic_tables.py 的外部設定檔（範本）
+# ===========================================================================
 #
-# 用法：複製到 attach_variadic_tables.py 的**同一層資料夾**，改名成
-#
-#     attach_variadic_tables.conf
-#
-# 然後 chmod 600（裡面有權杖）：
+# **用法** 複製到 attach_variadic_tables.py 的**同一層資料夾**、改名、
+# chmod 600（裡面有權杖）：
 #
 #     cp samples/attach_variadic_tables.conf.example attach_variadic_tables.conf
 #     chmod 600 attach_variadic_tables.conf
 #
-# 優先序：**這個檔案 → attach_variadic_tables.py 的設定區**。檔案不在不是
-# 錯誤，那時候就是設定區說了算。
+# **優先序** 這個檔案 → attach_variadic_tables.py 的設定區。檔案不在不是錯誤，
+# 那時候就是設定區說了算。
 #
+# **為什麼要它** 那個系統上的 .py 多半是大家都讀得到的，而且上傳過去的那一份
+# 還躺在它的資料庫和備份裡 —— chmod 磁碟上那一份也管不到那一層。憑證寫在這裡，
+# 那個 .py 就不必帶著它跑。
 #
-# ## 為什麼整份都是註解掉的
+# **整個流程只有這一份設定檔** 收表（Confluence）那一步已經併進
+# attach_variadic_tables.py 裡，所以 Confluence 那一組也填在這裡 —— 沒有第二個
+# get_variadic_tables.conf 了，也不必在兩個地方各填一次權杖、各 chmod 600
+# 一次。
 #
-# 因為**取消註解但沒改值，會蓋掉你設定區裡填好的真值**。這個檔案裡的
-# JIRA_URL 是範例站台，不是你的站台 —— 蓋掉之後最後一步會回 401 或 404，而
-# 那時候圖都畫好了，訊息看起來像 Jira 壞掉。
+# **寫法** 一行一個「名字 = 值」，`#` 開頭是註解，只切第一個 `=`。值裡有
+# `=`、`:`、`%` 都沒關係；空值＝沒設定，落回設定區。值的前後空白會被去掉，要
+# 保留就用引號框起來，例如 `EMIT_ITEM_JOIN = " "`。
 #
-# 所以：**要哪一行，就把那一行的 # 拿掉並且填上你的值。** 還留著範本值的話，
-# 腳本會在上傳之前就喊停並且指出是哪幾個（--no-upload 不檢查，它不碰 Jira）。
+# 名字打錯、值的型別看不懂（例如 true／false 那幾個填了別的字），都會喊一聲並
+# 略過那一行，退回設定區的值 —— 不會悄悄生效。
 #
+# `# 名字 = 值` 這個形狀**只留給真的可以取消註解的那幾行**。說明文字一律不長成
+# 那樣，所以「開頭是 `# 大寫名字 =`」的行可以照單全收地拿來改。
 #
-# ## 整個流程只有這一份設定檔
+# ⚠️ **底下每一行都是註解掉的，這是刻意的。** 設定檔**會蓋掉**設定區的值，所以
+# 留著一行範例值（例如 `JIRA_URL = https://jira.example.com`）就等於把你在 .py
+# 裡填好的真站台換成那個範例 —— 而症狀是最後一步回 401 或 404，那時候圖都畫好
+# 了，訊息看起來像 Jira 壞掉。**只取消註解你真的要覆寫的那幾行**；整份都註解掉
+# 的設定檔，行為和沒有這個檔案完全一樣。
 #
-# 收表（Confluence）那一步已經併進 attach_variadic_tables.py 裡，所以
-# Confluence 那一組也填在這裡 —— 沒有第二個 get_variadic_tables.conf 了，也
-# 不必在兩個地方各填一次權杖、各 chmod 600 一次。
+# 還留著範本值的話，腳本會在上傳之前就喊停並且指出是哪幾個（`--no-upload` 不
+# 檢查，它不碰 Jira；`--file` 不檢查 Confluence 那一組，它不連線）。
 #
-#
-# ## 寫法
-#
-#   名字 = 值          一行一個
-#   # 開頭             註解
-#   TITLE = " x "      要保留前後空白就用引號包起來
-#
-# 認得的名字只有下面這些，其餘會被跳過並留一行訊息。
+# ⚠️ 這個檔案不進版控（見 .gitignore 的 `tools/*.conf`）。
 
-
-# --- 這台機器上的佈局 ----------------------------------------------------
+# ===========================================================================
+# 這台機器上的佈局
+# ===========================================================================
 #
-# 三個路徑。版控裡的佈局（tools/ 和 scripts/ 同一層）和佈署到那個系統上的
-# 佈局多半不一樣，所以它們歸設定檔管 —— 不然每次佈署都得改那個 .py 本身。
+# 版控裡的佈局（tools/ 和 scripts/ 同一層）和佈署到那個系統上的佈局多半不一
+# 樣，所以這幾個路徑歸設定檔管 —— 不然每次佈署都得改那個 .py 本身。
 
-# script_utils 在哪。**留空＝這個 .py 旁邊**（那個系統上的佈局）；在專案原樹裡
-# 跑的時候會自己多掛一條 ../scripts。所以「全部擠在同一個資料夾」這種佈署，
-# 這一行和下一行都不用填。
-#UTILS_PATH = /opt/pps2/scripts
+# script_utils 那個資料夾的**上一層**。
+#
+# **留空＝這個 .py 旁邊**（那個系統上的佈局）；在專案原樹裡跑的時候會自己多掛
+# 一條 ../scripts。兩條都掛，誰在就用誰，所以「全部擠在同一個資料夾」這種佈署
+# 不用填。
+# UTILS_PATH         = /opt/pps2/scripts
 
-# get_variadic_tables.py 與 run_variadic_tables.py 在哪。留空＝這個 .py 旁邊。
+# 消費端那兩支（parsing_VariadicTable*.py）在哪。留空＝交給跑圖那一步自己的
+# 預設（scripts/log_info/log_script）。
 #
 # 那兩支是用絕對路徑叫起來的，Python 會把它們所在的資料夾放在 sys.path[0]，
-# 所以只要 script_utils 也在那個資料夾（或在它的上一層底下的 scripts/），它們
+# 所以只要 script_utils 也在那個資料夾（或在它上一層底下的 scripts/），它們
 # 自己就找得到 —— 不必為它們另外設定什麼。
-#TOOLS_PATH = /opt/pps2/tools
+# SCRIPT_DIR         = /opt/pps2/scripts/log_info/log_script
 
-# 消費端那兩支（parsing_VariadicTable*.py）在哪。留空＝交給
-# run_variadic_tables.py 自己的預設。
-#SCRIPT_DIR = /opt/pps2/scripts/log_info/log_script
-
-
-# --- Confluence（第 1 步「收表」用的）------------------------------------
+# ===========================================================================
+# Confluence：第 1 步「收表」用的
+# ===========================================================================
 #
 # 離線（`--file` 解析存下來的 storage 檔）不需要這三個。
 
 # 頁面 id。網址裡 pageId= 後面那一串。
-#PAGE_ID = 123456789
+# PAGE_ID            = 123456789
 
 # 站台網址，**要帶 context path**（API 的根是這個值後面接 /rest/api）。
-#CONFLUENCE_URL = https://wiki.your-company.com/confluence
+# CONFLUENCE_URL     = https://wiki.your-company.com/confluence
 
 # Confluence 的 personal access token。只讀頁面，唯讀的服務帳號權杖就夠。
 #
 # ⚠️ 和 Jira 的是**兩組不同的權杖**，不能互用。
-#CONFLUENCE_TOKEN = your-confluence-pat-here
+# CONFLUENCE_TOKEN   = your-confluence-pat-here
 
-
-# --- Jira ----------------------------------------------------------------
+# ===========================================================================
+# Jira：最後一步「上傳」用的
+# ===========================================================================
 
 # 站台網址，**要帶 context path**（API 的根是這個值後面接 /rest/api/2）。
-#JIRA_URL = https://jira.your-company.com
+# JIRA_URL           = https://jira.your-company.com
 
-# personal access token。**上傳附件要寫入權限** —— 唯讀的權杖會在最後一步才
-# 回 403，而那時候圖都畫好了。
-#JIRA_TOKEN = your-jira-pat-here
+# Jira 的 personal access token。
+#
+# ⚠️ **上傳附件要寫入權限** —— 唯讀的權杖會在最後一步才回 403，而那時候圖都
+# 畫好了。
+# JIRA_TOKEN         = your-jira-pat-here
 
 # 自簽憑證的站台設成 false。
-#VERIFY_SSL = true
+#
+# ⚠️ `VERIFY_SSL` 和 `TIMEOUT_SECONDS` 這**兩個名字在 Jira 與 Confluence 兩邊
+# 都認得**，所以會同時套用到兩邊。想各給各的值就得分成兩份設定檔。
+# VERIFY_SSL         = true
 
 # 一次請求等多久（秒）。附件是 multipart，比一般請求久一點。
+# TIMEOUT_SECONDS    = 60
+
+# ===========================================================================
+# 上傳
+# ===========================================================================
+
+# 同名的附件已經在那張單上了就跳過。
 #
-# ⚠️ 兩支共用一份設定檔的時候，VERIFY_SSL 和 TIMEOUT_SECONDS 這**兩個名字在兩支
-# 都認得**，所以會同時套用到 Jira 與 Confluence。想各給各的值就得分成兩份設定檔。
-#TIMEOUT_SECONDS = 60
+# Jira **不會覆蓋**同名附件，它會在檔名後面加序號，所以關掉之後同一張單跑第二
+# 次就會多一份長得幾乎一樣的附件。一次 GET 換「重跑不會長出第二份」。
+# SKIP_EXISTING      = true
 
-
-# --- 上傳 ----------------------------------------------------------------
-
-# 同名的附件已經在那張單上了就跳過。Jira 不會覆蓋同名附件，它會在檔名後面加
-# 序號，所以關掉之後同一張單跑第二次就會多一份長得幾乎一樣的附件。
-#SKIP_EXISTING = true
-
-# 要不要叫消費端只產 PNG（不產 .txt）。.txt 本來就不上傳，留著是出事時的線索。
-#RUN_PNG_ONLY = false
+# 要不要叫消費端只產 PNG（不產 .txt）。`.txt` 本來就不上傳，留著是出事時的線索
+# （圖上看不出來的空白、對齊都在那裡面）。
+# RUN_PNG_ONLY       = false
 
 # 不照 Pattern 挑列，整份產物都跑（＝給跑圖那一步 --all-patterns）。
 #
 # ⚠️ 「卡在 run：跑圖那一步沒跑成」最常見的成因就是**一列都挑不到** —— 跑圖那
 # 一支把頁面上的 Pattern 欄當成「這一列適用於哪一隻 log」，拿它和 log 判定下一
 # 行的 pattern name 比。那一欄寫的不是這個意思的話，設成 true 就把篩選關掉。
-#RUN_ALL_PATTERNS = false
+# RUN_ALL_PATTERNS   = false
 
-# 失敗時往上送幾行子行程自己的輸出（fa.log 與 boot.log）。0＝不送。
-#CHILD_TAIL_ON_FAIL = 20
-
-
-# --- 被別人叫起來的時候（n8n、CI、排程…）---------------------------------
-
-# 「找不到」不算失敗（預設 true）：
-#   * 規則頁上一列都沒對上這份 log 的 Pattern
-#   * 跑完了，但規則頁上那幾張表不在這份 log 裡
-# 這兩種退出碼回 0 —— 這份 log 和那一頁對不起來是常態，不是工具壞了。
+# 第 1 步寫出、第 2 步讀進的那一份 JSON 叫什麼。相對路徑是**相對於那個 .py 所在
+# 的資料夾**。
 #
-# 照樣非 0：設定沒填、那一頁拿不到、傳不上去、消費端不在或太舊。
-# 收斂的只有退出碼，runs.jsonl 與結果 JSON 裡的 "code" 不變。
-#NOT_FOUND_IS_OK = true
+# 完整流程不看它 —— 那時候檔名是這一次資料夾裡的 variadic_tables.json；單獨跑
+# `run` 子指令才用得到。
+# INPUT_JSON         = variadic_tables.json
 
-# 退出碼一律回 0。
-#
-# n8n 的 Execute Command、CI 的 step、set -e 的 shell 一律把非 0 當失敗，而這幾支
-# 的非 0 有一半是「跑完了但不完整」—— 一筆不完整就把整串停下來。
-#
-# ⚠️ 打開就**一定要讀那一行 JSON**（下一個設定）：連「設定錯」「圖一張都沒有」
-# 也會回 0。
-#EXIT_ZERO_ALWAYS = false
-
-# 把這一次的結果寫成一行 JSON。"-" ＝ stdout，或給一個檔名。
-# EXIT_ZERO_ALWAYS 打開而這一個留空的話，自動當成 "-"。
-#RESULT_JSON = -
-
-
-# --- 那個系統上 ----------------------------------------------------------
+# ===========================================================================
+# 那個系統上（host 模式）
+# ===========================================================================
 
 # fa_helper.py 在哪個資料夾。留空＝只靠 Python 自己的搜尋路徑。
 #
 # ⚠️ 「add_analysis_note.py 跑得起來、這一支 exit 2 而且什麼都沒說」最常見的
 # 成因就是**兩支不在同一個資料夾**，而 fa_helper.py 只在那一支旁邊
-# （`sys.path[0]` 是「被叫起來的那個 .py 所在的資料夾」）。填那一支所在的
-# 資料夾就行。
-#HOST_MODULE_PATH = /opt/pps2
+# （`sys.path[0]` 是「被叫起來的那個 .py 所在的資料夾」）。填那一支所在的資料
+# 夾就行。
+# HOST_MODULE_PATH   = /opt/pps2
+
+# run.log、runs.jsonl、產物、圖放哪。底下會自己分成 <日期>／<時間>-<單號>
+# 兩層。
+#
+# **這一個建議填** —— 留空會用臨時資料夾，而「出事之後才想去看」的時候它多半
+# 已經被系統清掉了。
+# HOST_LOG_DIR       = /var/log/attach_variadic_tables
 
 # 最早那幾行訊息寫到哪個檔（fa.log 接上之前就寫）。相對路徑是相對於
-# HOST_LOG_DIR，HOST_LOG_DIR 沒填就寫在那個 .py 旁邊。**只有出事時才寫**，
-# 所以平常不會長出這個檔。
-#BOOT_LOG_NAME = boot.log
-
-# run.log、runs.jsonl、產物、圖放哪。留空＝每一次跑開一個臨時資料夾。
+# HOST_LOG_DIR，HOST_LOG_DIR 沒填就寫在那個 .py 旁邊。留空＝不寫。
 #
-# **建議填一個固定路徑** —— 臨時資料夾會被系統清掉，而「出事之後才想去看」的
-# 時候它多半已經不在了。底下會自己分成 <日期>/<時間-單號>/。
-#HOST_LOG_DIR = /var/log/attach_variadic_tables
+# **只有出事時才寫**，所以平常不會長出這個檔。有它的話，「exit 2 而且什麼都沒
+# 說」至少在磁碟上留得下原因。
+# BOOT_LOG_NAME      = boot.log
 
-# 要不要把 DEBUG 也送給那個系統的畫面。實務上留 false —— 它只有一種等級，而且
-# 所有單號的訊息混在一起，DEBUG 全送會把畫面淹掉。
-#HOST_VERBOSE = false
+# 要不要把 DEBUG 也送給那個系統的畫面。**這一個只管送給它的那一路** —— 寫進
+# run.log 的那一路由 HOST_FILE_VERBOSE 決定，兩者分開。
+#
+# 實務上留 false —— 它只有一種等級，而且所有單號的訊息混在一起，DEBUG 全送會
+# 把畫面淹掉。
+# HOST_VERBOSE       = false
 
-# 送給那個系統的最低等級：debug / info（預設）/ warn / error / off。
+# 送給那個系統的**最低等級**。低於它的那幾行只進 run.log。
 #
-# **只想在那個系統上看到自己那一段字就填 off** —— 一行 log 都不送，只有 emit
-# 會出去。run.log 照樣寫滿，出事還是查得到（前提是 HOST_LOG_DIR 有填）。
+#   debug   全送（等於 HOST_VERBOSE = true）
+#   info    （預設）
+#   warn    只送 WARN 與 ERROR
+#   error   只送 ERROR
+#   off     一行都不送 —— **只有 emit 會出去**
 #
-# 注意這一個只管 log 那一路。失敗時 emit 的那段「為什麼沒成」是另一個設定
+# **只想在那個系統上看到自己那一段字就填 off。** run.log 照樣寫滿，出事還是查
+# 得到（前提是 HOST_LOG_DIR 有填）。
+#
+# ⚠️ 這一個只管 log 那一路。失敗時 emit 的那段「為什麼沒成」是另一個設定
 # （HOST_EMIT_ON_FAIL），要一起關成 never 才會真的只剩 EMIT_ITEM_FORMAT。
-#HOST_LOG_LEVEL = info
+# HOST_LOG_LEVEL     = info
 
-# run.log 要不要連 DEBUG 一起寫。留 true —— 出事時要看的（每一次下的指令、
-# 子行程自己的輸出、產出了哪幾個檔）都在 DEBUG 等級。
-#HOST_FILE_VERBOSE = true
+# run.log 要不要連 DEBUG 一起寫。
+#
+#   true   （預設）出事時要看的（每一次下的指令、子行程自己的輸出、產出了哪幾
+#          個檔）都在 DEBUG 等級
+#   false  只寫 INFO 以上
+# HOST_FILE_VERBOSE  = true
 
-# emit 出去的內容：
-#   attachments（預設）  Jira wiki markup，照上傳順序一張圖一段
-#   report               給人讀的那一段
-#   hello                固定送 EMIT_HELLO（接通那個系統時用的）
-#EMIT_MODE = attachments
+# 失敗的時候要不要 emit 一段文字到票上。
+#
+#   actionable  （預設）只在**看票的人幫得上忙**的那幾步 emit：upload（傳不
+#               上去）、run（規則頁和這份 log 對不起來）、get（那一頁拿不到或
+#               解不開）。config／log／copy／manifest 是這台機器自己的事，貼上
+#               去沒有用，原因都在 run.log 裡
+#   upload      只有上傳那一步
+#   always      任何失敗都 emit
+#   never       一律不 emit
+#
+# 也收 true／false：true 等於 always、false 等於 never。
+# HOST_EMIT_ON_FAIL  = actionable
 
-# EMIT_MODE = hello 時送出去的字串。
-#EMIT_HELLO = Hello world
+# 子行程失敗的時候，把它自己輸出的最後幾行往上送（fa.log 與 boot.log）。
+# 0＝不送。
+#
+# 消費端那兩支**自己把原因印得很清楚**（哪一列對不上、哪個標題在這份 log 裡沒
+# 有、那一份 checkout 太舊…），但那些話被收進 run.log 的 DEBUG 裡，於是那個系
+# 統上看到的只有「跑圖那一步沒跑成」。只在失敗時送，而且只送最後幾行。
+# CHILD_TAIL_ON_FAIL = 20
+
+# ===========================================================================
+# 被別人叫起來的時候（n8n、CI、排程…）
+# ===========================================================================
+
+# 「找不到」不算失敗 —— 退出碼回 0。指的是這兩種：
+#
+#   規則頁上一列都沒對上這份 log 的 Pattern
+#   跑完了，但規則頁上那幾張表不在這份 log 裡
+#
+# 這兩種都是**這份 log 和那一頁對不起來**，不是工具壞了 —— 而對不起來是常態
+# （一頁上本來就會有別隻 log 的列）。
+#
+# **不包含**這些，它們照樣非 0：設定沒填、log 路徑不對、那一頁拿不到、清單讀不
+# 開、傳不上去，以及消費端那兩支不在或太舊。
+#
+# 收斂的只有退出碼，runs.jsonl 與結果 JSON 裡的 "code" 不變。
+# NOT_FOUND_IS_OK    = true
+
+# 退出碼一律回 0。
+#
+# n8n 的 Execute Command、CI 的 step、`set -e` 的 shell 一律把非 0 當失敗，而
+# 這幾支的非 0 有一半是「跑完了但不完整」—— 一筆不完整就把整串停下來。
+#
+# ⚠️ 打開就**一定要讀那一行 JSON**（下一個設定）：連「設定錯」「圖一張都沒有」
+# 「全部傳不上去」也會回 0。
+# EXIT_ZERO_ALWAYS   = false
+
+# 把這一次的結果寫成一行 JSON。
+#
+#   （留空）  不寫
+#   -         寫到 stdout
+#   <路徑>    寫到那個檔（每一次覆蓋）
+#
+# 內容和 runs.jsonl 的那一行一樣：run、code、stage、issue、log、dir、uploaded、
+# skipped、failed、missing、attached、secs。
+#
+# EXIT_ZERO_ALWAYS 打開而這一個留空的話，自動當成 `-` —— 不然狀態就真的沒有任
+# 何地方看得到了。
+# RESULT_JSON        = -
+
+# ===========================================================================
+# emit 的內容與版型
+# ===========================================================================
+
+# emit 出去的是什麼：
+#
+#   attachments  （預設）Jira wiki markup，**照上傳順序**一張圖一段
+#   report       給人讀的那一段（上傳了哪幾張、照什麼順序、哪幾張沒有圖）
+#   hello        固定送 EMIT_HELLO —— 接通那個系統時用的
+# EMIT_MODE          = attachments
+
+# 送出去的字串，只有 EMIT_MODE 設成 hello 時才用得到。
+# EMIT_HELLO         = Hello world
 
 # attachments 的版型。{name} 換成檔名、{width}／{height} 換成下面兩個值。
 #
-# **`\n` 會換成真正的換行**（設定檔一行一個設定，所以多行的值只能這樣寫）。
-# 要字面的反斜線加 n 就寫 `\\n`。
+# 兩行各做一件事：
 #
-# ⚠️ 內嵌那一行的 `!` 後面**不可以有空白**，檔名和 width 之間是 `|`（直線）不是
-# `l`（小寫 L）。打錯的話 Jira 不會把它當巨集，票上會看到字面的文字。
+#     - [^檔名.png]                        項目符號 + 附件連結（點了會下載）
+#     !檔名.png|width=900,height=800!      內嵌那張圖，指定顯示尺寸
 #
-# 表名裡有中括號（`[CFW]`）的時候，`[^檔名]` 這一行可能被 Jira 的連結語法咬到
+# **`\n` 會換成真正的換行**（設定檔一行一個設定，所以多行的值只能這樣寫）。要
+# 字面的反斜線加 n 就寫 `\\n`。
+#
+# ⚠️ 內嵌那一行的 `!` 後面**不可以有空白**，而且檔名和 width 之間是 `|`（直線）
+# 不是 `l`（小寫 L）。打錯的話 Jira 不會把它當巨集，票上會看到字面的文字。
+#
+# 表名裡有中括號（`[CFW]`）的時候，`[^檔名]` 那一行可能被 Jira 的連結語法咬到
 # （巢狀的中括號）—— 真的壞掉就只留內嵌那一行：
-#   EMIT_ITEM_FORMAT = !{name}|width={width},height={height}!
-#EMIT_ITEM_FORMAT = - [^{name}]\n!{name}|width={width},height={height}!
+#
+#     EMIT_ITEM_FORMAT = !{name}|width={width},height={height}!
+# EMIT_ITEM_FORMAT   = - [^{name}]\n!{name}|width={width},height={height}!
 
 # 內嵌圖的顯示尺寸。
-#EMIT_IMAGE_WIDTH = 900
-#EMIT_IMAGE_HEIGHT = 800
+# EMIT_IMAGE_WIDTH   = 900
+# EMIT_IMAGE_HEIGHT  = 800
 
-# 失敗的時候要不要 emit 一段文字到票上。
-#   actionable（預設）upload／run／get —— 看票的人幫得上忙的那幾步（圖還沒到、
-#                     規則頁要改）。config／log／copy／manifest 是這台機器自己的
-#                     事，貼上去沒有用，原因都在 run.log 裡
-#   upload            只有上傳那一步（以前的預設）
-#   always            任何失敗都 emit
-#   never             一律不 emit
-#HOST_EMIT_ON_FAIL = actionable
+# 兩段之間放什麼。預設空一行（`\n` 會換成真正的換行）。
+# EMIT_ITEM_JOIN     = \n\n
+
+# ===========================================================================
+# 設定檔管不到的
+# ===========================================================================
+#
+# 認得的名字只有上面那些（完整清單是 attach_variadic_tables.py 的
+# _CONFIG_KEYS），其餘的會喊一聲並略過那一行。
+#
+# 這幾個只能改設定區：
+#
+#   GET_SCRIPT／RUN_SCRIPT      第 3、4 步的名字，只是查表的鍵
+#   PYTHON                      子行程用哪一個 python
+#   UPLOAD_SUFFIX               要傳哪些副檔名（預設只傳 .png）
+#   LOG_RUN_ID／LEVEL_MARKS      訊息前綴
+#   RUN_LOG_NAME／RUNS_INDEX_NAME／RUN_ID_FORMAT／RUN_LEAF_FORMAT
+#   ARTIFACT_NAME／MANIFEST_NAME 這一次資料夾裡那兩份產物的檔名
+#   NORMAL_TITLE／HIGHLIGHT_TITLE／FIELD_*／SEPARATOR*／KNOWN_COLORS
+#                               那一頁長什麼樣（第 1 步）
+#   HIGHLIGHT_SCRIPT／NORMAL_SCRIPT  消費端那兩支的檔名（第 2 步）
+#
+# ⚠️ `OUTPUT_JSON` 雖然列在 _CONFIG_KEYS 裡，但它同時也在 _FOREIGN_KEYS 裡，
+# 而 _FOREIGN_KEYS 先檢查 —— 所以寫在這個檔案裡會被**安靜地略過**，要改只能改
+# 設定區。

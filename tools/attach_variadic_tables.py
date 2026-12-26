@@ -121,11 +121,25 @@ import sys
 import tempfile
 
 # ===========================================================================
-# 設定區
+# 設定區：常要改的就這些
+#
+# 四個小組：這台機器上的佈局 → Confluence → Jira → 上傳 → 那個系統上。最後
+# 兩小組是原本那兩支腳本的設定區，併進來之後擺在同一個設定區的尾巴。
+#
+# 寫法（兩支腳本同一套，改的時候照著走）：
+#
+#   * 大段用 `# ===` 橫幅（寬 77），小組用 `# --- 標題 ---`（寬 75）
+#   * 每個設定上面先一句話講「它是什麼」，要補細節就空一行再寫
+#   * 有幾個值可以選的列成 `#   值   說明`，預設的那一個標「（預設）」
+#   * 憑證一律附「**填在設定檔裡，不要填在這裡**」
+#   * 範本值一律是 PUT_YOUR_..._HERE 或 example.com，好讓 _PLACEHOLDERS 認得
 # ===========================================================================
 
-# script_utils 在哪。**留空＝這個檔案旁邊**（那個系統上的佈局），在專案原樹裡
-# 跑的時候會自己多掛一條 ../scripts。見「script_utils 掛在哪」那一段。
+# script_utils 那個資料夾的**上一層**。
+#
+# **留空＝這個檔案旁邊**（那個系統上的佈局：腳本和 script_utils 擺在一起）；
+# 在專案原樹裡跑的時候會自己多掛一條 ../scripts。兩條都掛，誰在就用誰，所以
+# 「全部擠在同一個資料夾」這種佈署不用填。詳見「script_utils 掛在哪」那一段。
 UTILS_PATH = ""
 
 # 第 3、4 步的名字。那兩步已經併進這個檔案，這兩個字串現在只是
@@ -143,12 +157,13 @@ SCRIPT_DIR = ""
 # 子行程用哪一個 python。留空＝跑這一支的那一個。
 PYTHON = ""
 
-# --- Confluence（第 1 步「收表」用的）--------------------------------------
+# --- Confluence（第 1 步「收表」用的） -----------------------------------
 #
 # 收表那一步併進這個檔案之後，這三個就是它直接讀的值，不再有第二個
 # get_variadic_tables.conf，也不再需要把設定檔用 --config 傳下去。
 #
 # 離線（`--file`）不需要這三個 —— 那時候不連線，所以也不檢查範本值。
+
 # 要讀哪一頁。瀏覽器網址列那個 pageId。
 PAGE_ID = "PUT_YOUR_PAGE_ID_HERE"
 
@@ -157,6 +172,9 @@ CONFLUENCE_URL = "https://wiki.example.com"
 
 # Confluence 的 personal access token。**填在設定檔裡，不要填在這裡** ——
 # 這個檔案會進版控。
+#
+# ⚠️ 和 Jira 的是**兩組不同的權杖**，不能互用。只讀頁面，唯讀的服務帳號權杖
+# 就夠。
 CONFLUENCE_TOKEN = "PUT_YOUR_CONFLUENCE_PAT_HERE"
 
 # --- Jira ----------------------------------------------------------------
@@ -164,8 +182,11 @@ CONFLUENCE_TOKEN = "PUT_YOUR_CONFLUENCE_PAT_HERE"
 # 站台網址，**要帶 context path**（API 的根是這個值後面接 /rest/api/2）。
 JIRA_URL = "https://jira.example.com"
 
-# Jira 的 personal access token。**填在設定檔裡，不要填在這裡** —— 這個檔案會
-# 進版控。上傳附件要寫入權限，唯讀的權杖會在最後一步才回 403。
+# Jira 的 personal access token。**填在設定檔裡，不要填在這裡** —— 這個檔案
+# 會進版控。
+#
+# ⚠️ **上傳附件要寫入權限** —— 唯讀的權杖會在最後一步才回 403，而那時候圖都
+# 畫好了。
 JIRA_TOKEN = "PUT_YOUR_JIRA_PAT_HERE"
 
 # 自簽憑證的站台設成 False。
@@ -202,7 +223,7 @@ RUN_ALL_PATTERNS = False
 # 一次的資料夾裡是出事時的線索（圖上看不出來的空白、對齊都在那裡面）。
 RUN_PNG_ONLY = False
 
-# --- 那個系統上（host 模式） ----------------------------------------------
+# --- 那個系統上（host 模式） ---------------------------------------------
 
 # fa_helper.py 在哪個資料夾。留空＝只靠 Python 自己的搜尋路徑（跑腳本的時候，
 # `sys.path[0]` 就是**那個 .py 所在的資料夾**）。
@@ -216,7 +237,7 @@ RUN_PNG_ONLY = False
 # 填 add_analysis_note.py（或 fa_helper.py）所在的那個資料夾就行。
 HOST_MODULE_PATH = ""
 
-# --- 被別人叫起來的時候（n8n、CI、排程…）---------------------------------
+# --- 被別人叫起來的時候（n8n、CI、排程…） --------------------------------
 
 # 「找不到」不算失敗 —— 退出碼回 0。
 #
@@ -404,10 +425,7 @@ MAX_EMIT_ERROR_CHARS = 200
 ARTIFACT_NAME = "variadic_tables.json"
 MANIFEST_NAME = "manifest.json"
 
-
-
-# --- 第 1 步：那一頁長什麼樣（原 get_variadic_tables.py 的設定區）---
-
+# --- 第 1 步「收表」（原 get_variadic_tables.py 的設定區） ---------------
 
 # 兩個區段的標題。要和頁面上**完全一樣**（前後的項目符號會自己剝掉）。
 NORMAL_TITLE = "Normal_Table"
@@ -474,9 +492,7 @@ KNOWN_COLORS = ("red", "orange", "yellow", "green", "blue", "purple",
 # 相對於執行時的工作目錄。設成 "" 就印在 stdout。
 OUTPUT_JSON = "variadic_tables.json"
 
-
-
-# --- 第 2 步：消費端那兩支（原 run_variadic_tables.py 的設定區）---
+# --- 第 2 步「跑圖」（原 run_variadic_tables.py 的設定區） ---------------
 
 # 那兩支腳本的檔名。
 HIGHLIGHT_SCRIPT = "parsing_VariadicTable_Highlight.py"
@@ -489,6 +505,15 @@ INPUT_JSON = "variadic_tables.json"
 
 # ===========================================================================
 # 外部設定檔
+#
+# 格式刻意是最笨的那一種：一行一個 `名字 = 值`，`#` 開頭是註解，值取到行尾。
+#
+# 不用 configparser：它預設會把值裡的 `%` 當成插值語法，而 API key 裡出現 `%`
+# 一點都不稀奇 —— 那會變成一個看不懂的 InterpolationSyntaxError。也不用 JSON：
+# 這個檔是手打的，JSON 的引號和逗號只會讓人打錯。
+#
+# 只切第一個 `=`，所以值裡面有 `=`、`:`、空白都沒關係（網址和權杖都會有）。
+# 值兩端成對的引號會去掉，要保留前後空白就靠那一對引號。
 # ===========================================================================
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
@@ -499,6 +524,11 @@ _QUOTES = ("'", '"')
 
 
 def _as_bool(value):
+    """設定檔裡的 true／false。
+
+    **不能直接拿字串當真假值** —— 非空字串一律是真，所以 `HOST_VERBOSE = False`
+    會變成「開著」，而且不會有任何一行警告。
+    """
     text = value.strip().lower()
     if text in ("1", "true", "yes", "on"):
         return True
@@ -508,6 +538,7 @@ def _as_bool(value):
 
 
 def _as_int(value):
+    """設定檔裡的整數。轉不過去就讓 ValueError 冒出去，由呼叫端喊。"""
     return int(value.strip())
 
 
@@ -531,39 +562,48 @@ def _as_text(value):
 #
 # 沒列在這裡的名字只能改這個檔案的設定區 —— 它們不是「每台機器不一樣」的東西。
 _CONFIG_KEYS = {
-    # 那個系統上這三個路徑多半和版控裡的佈局不一樣，所以它們也歸設定檔管 ——
-    # 不然每次佈署都得改這個檔案本身。
+    # --- 這台機器上的佈局 ---
+    # 那個系統上的路徑多半和版控裡的佈局不一樣，所以它也歸設定檔管 —— 不然
+    # 每次佈署都得改這個檔案本身。
     "UTILS_PATH": None,
+    # --- Confluence：第 1 步「收表」用的 ---
     # 轉給收表那一步的（見設定區）。這一支只看它們「有沒有填」，不看值。
     "PAGE_ID": None,
     "CONFLUENCE_URL": None,
     "CONFLUENCE_TOKEN": None,
+    # --- Jira：最後一步「上傳」用的 ---
     "JIRA_URL": None,
     "JIRA_TOKEN": None,
     "VERIFY_SSL": _as_bool,
     "TIMEOUT_SECONDS": _as_int,
+    # --- 消費端與中間那一份 JSON ---
+    # 那一份 JSON 是第 1 步寫出、第 2 步讀進的。完整流程不看這兩個 —— 那時候
+    # 檔名是這一次資料夾裡的 ARTIFACT_NAME；單獨跑 get／run 子指令才用得到。
     "SCRIPT_DIR": None,
-    # 第 1 步寫出、第 2 步讀進的那一份 JSON（完整流程不看它們 —— 那時候檔名
-    # 是這一次資料夾裡的 ARTIFACT_NAME；單獨跑 get／run 子指令才用得到）。
     "OUTPUT_JSON": None,
     "INPUT_JSON": None,
+    # --- 那個系統上：這一次的東西放哪 ---
     "HOST_LOG_DIR": None,
     "HOST_MODULE_PATH": None,
     "BOOT_LOG_NAME": None,
     "CHILD_TAIL_ON_FAIL": _as_int,
+    # --- 被別人叫起來的時候（n8n、CI、排程…）---
     "NOT_FOUND_IS_OK": _as_bool,
     "EXIT_ZERO_ALWAYS": _as_bool,
     "RESULT_JSON": None,
+    # --- 那個系統上：訊息與 emit ---
     "HOST_VERBOSE": _as_bool,
     "HOST_LOG_LEVEL": None,
     "HOST_FILE_VERBOSE": _as_bool,
     "HOST_EMIT_ON_FAIL": None,
+    # --- emit 的內容與版型 ---
     "EMIT_MODE": None,
     "EMIT_HELLO": None,
     "EMIT_ITEM_FORMAT": _as_text,
     "EMIT_IMAGE_WIDTH": _as_int,
     "EMIT_IMAGE_HEIGHT": _as_int,
     "EMIT_ITEM_JOIN": _as_text,
+    # --- 上傳 ---
     "SKIP_EXISTING": _as_bool,
     "RUN_PNG_ONLY": _as_bool,
     "RUN_ALL_PATTERNS": _as_bool,
@@ -576,7 +616,7 @@ _CONFIG_KEYS = {
 # 「我明明設了」，而那是 _CONFIG_KEYS 那張清單真正要擋的事。
 _FOREIGN_KEYS = ("OUTPUT_JSON", "CONFIG_PATH")
 
-# 範本值。還留著這些就代表「沒填」，而不是「填了一個剛好長這樣的值」。
+# 範本值 —— 還留著這些就是「還沒填」，不是一個設定。
 #
 # 兩組分開列：Jira 那一組是最後一步（上傳）要的，Confluence 那一組是第 1 步
 # （收表）要的。`--no-upload` 不碰 Jira、`--file` 不碰 Confluence，所以檢查
@@ -690,10 +730,11 @@ def _apply_config():
 # ===========================================================================
 # script_utils 掛在哪
 #
-# 和 add_analysis_note.py 同一套（那一支的「script_utils 掛在哪」那一段）：
-# **預設就是這個檔案旁邊**，而不是版控裡的 ../scripts。那個系統上的佈局是「腳本
-# 和 script_utils 放在同一個資料夾」，所以預設要對準那一邊；在專案原樹裡跑的
-# 時候再多掛一條 ../scripts。兩條都掛，誰在就用誰。
+# 兩支腳本同一套：**預設就是這個檔案旁邊**，而不是版控裡的 ../scripts。那個
+# 系統上的佈局是「腳本和 script_utils 擺在同一個資料夾」，所以預設要對準那
+# 一邊；在專案原樹裡跑的時候再多掛一條 ../scripts。兩條都掛，誰在就用誰。
+#
+# 找不到的時候講清楚要放哪，不是丟一個 ImportError 出來。
 # ===========================================================================
 
 def _utils_parent():
@@ -1143,9 +1184,9 @@ def _check_imports():
     return False
 
 
-# =========================================================================
+# ===========================================================================
 # 第 1 步：收表 —— Confluence 那一頁 → JSON（原 get_variadic_tables.py）
-# =========================================================================
+# ===========================================================================
 
 # ===========================================================================
 
@@ -1572,9 +1613,9 @@ def main_get():
 
 
 
-# =========================================================================
+# ===========================================================================
 # 第 2 步：跑圖 —— JSON + log → PNG（原 run_variadic_tables.py）
-# =========================================================================
+# ===========================================================================
 
 # 這一段要用的那一層：消費端那兩支的預設位置是從這裡算的。
 _SCRIPTS_ROOT = os.path.join(_REPO_ROOT, "scripts")

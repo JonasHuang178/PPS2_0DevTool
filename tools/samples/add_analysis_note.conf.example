@@ -1,35 +1,37 @@
-# add_analysis_note.py 的外部設定檔 —— 範本。
+# ===========================================================================
+# add_analysis_note.conf —— add_analysis_note.py 的外部設定檔（範本）
+# ===========================================================================
 #
-# 用法：複製到 add_analysis_note.py 旁邊、改名成 add_analysis_note.conf，
-# 把**你要覆寫的那幾行**取消註解並填上值，然後
+# **用法** 複製到 add_analysis_note.py 的**同一層資料夾**、改名、chmod 600：
 #
+#     cp samples/add_analysis_note.conf.example add_analysis_note.conf
 #     chmod 600 add_analysis_note.conf
 #
-# 為什麼要它：那個系統上的 add_analysis_note.py 多半是大家都讀得到的，而且上傳
-# 過去的那一份還躺在它的資料庫和備份裡 —— chmod 磁碟上那一份也管不到那一層。
+# **優先序** 這個檔案 → add_analysis_note.py 的設定區。檔案不在不是錯誤，那時
+# 候就是設定區說了算。
 #
-# ===========================================================================
-# ⚠️ 底下每一行都是註解掉的，這是刻意的。
+# **為什麼要它** 那個系統上的 add_analysis_note.py 多半是大家都讀得到的，而且
+# 上傳過去的那一份還躺在它的資料庫和備份裡 —— chmod 磁碟上那一份也管不到那
+# 一層。憑證寫在這裡，那個 .py 就不必帶著它跑。
 #
-# 設定檔**會蓋掉** add_analysis_note.py 設定區的值。所以留著一行範例值（例如
-# CONFLUENCE_URL = https://wiki.example.com）就等於把你在 .py 裡填好的真網址
-# 換成那個範例 —— 而症狀是 Confluence 回 404，訊息看起來像「頁面不存在」，
-# 於是人往路徑的方向查，其實根本還沒連上。
+# **寫法** 一行一個「名字 = 值」，`#` 開頭是註解，只切第一個 `=`。值裡有
+# `=`、`:`、`%` 都沒關係；空值＝沒設定，落回設定區。值的前後空白會被去掉，要
+# 保留就用引號框起來（成對的引號在 strip 之後才去掉），例如
+# `TITLE_JOIN = " / "`。
 #
-# 所以：**只取消註解你真的要覆寫的那幾行。** 整份都註解掉的設定檔，行為和
-# 沒有這個檔案完全一樣。
-# ===========================================================================
-#
-# 格式：一行一個「名字 = 值」，# 開頭是註解，只切第一個 =。
-# 值裡有 =、:、% 都沒關係；空值＝沒設定。
-#
-# 值的前後空白會被去掉。**要保留前後空白就用引號框起來**（成對的引號在 strip
-# 之後才去掉），例如 TITLE_JOIN = " / "。
-#
-# 名字打錯、值的型別看不懂（例如 true/false 那幾個填了別的字），都會喊一聲並
+# 名字打錯、值的型別看不懂（例如 true／false 那幾個填了別的字），都會喊一聲並
 # 略過那一行，退回設定區的值 —— 不會悄悄生效。
 #
-# ⚠️ 這個檔案不進版控（見 .gitignore）。
+# `# 名字 = 值` 這個形狀**只留給真的可以取消註解的那幾行**。說明文字一律不長成
+# 那樣，所以「開頭是 `# 大寫名字 =`」的行可以照單全收地拿來改。
+#
+# ⚠️ **底下每一行都是註解掉的，這是刻意的。** 設定檔**會蓋掉**設定區的值，所以
+# 留著一行範例值（例如 `CONFLUENCE_URL = https://wiki.example.com`）就等於把你
+# 在 .py 裡填好的真網址換成那個範例 —— 而症狀是 Confluence 回 404，訊息看起來
+# 像「頁面不存在」，於是人往路徑的方向查，其實根本還沒連上。**只取消註解你真
+# 的要覆寫的那幾行**；整份都註解掉的設定檔，行為和沒有這個檔案完全一樣。
+#
+# ⚠️ 這個檔案不進版控（見 .gitignore 的 `tools/*.conf`）。
 
 # ===========================================================================
 # Confluence：去哪裡找那幾頁
@@ -43,81 +45,136 @@
 #     https://wiki.example.com              → https://wiki.example.com/rest/api
 #     https://wiki.example.com/confluence   → https://wiki.example.com/confluence/rest/api
 #
-# 少了或多了那一段，拿到的是 404，而 404 的訊息看起來像「頁面不存在」。
-# 不確定的話：瀏覽器打開任何一頁，網址裡 /display 或 /pages 之前的那一段就是。
-# CONFLUENCE_URL   = https://wiki.example.com/confluence
+# 少了或多了那一段，拿到的都是 404。不確定的話：瀏覽器打開任何一頁，網址裡
+# /display 或 /pages 之前的那一段就是。
+# CONFLUENCE_URL            = https://wiki.example.com/confluence
 
-# Confluence 的 personal access token。**和 Jira 的 PAT 不能互用**，用錯的
-# 症狀一樣是 404。
+# Confluence 的 personal access token。
 #
-# 這支對 Confluence 只讀不寫（find_page / get_page_info / get_page_body /
-# get_child_pages / get_descendant_pages，沒碰 create_page 和 update_page），
-# 所以**唯讀的 token 就夠**，最好是服務帳號而不是你個人的 —— 個人 PAT 在整個
+# ⚠️ 和 Jira 的是**兩組不同的權杖**，不能互用，用錯的症狀一樣是 404。
+#
+# 這支對 Confluence 只讀不寫（find_page／get_page_info／get_page_body／
+# get_child_pages／get_descendant_pages，沒碰 create_page 和 update_page），
+# 所以**唯讀的權杖就夠**，最好是服務帳號而不是你個人的 —— 個人 PAT 在整個
 # Confluence／Jira 上就等於「你」。
-# CONFLUENCE_TOKEN = 你的 PAT
+# CONFLUENCE_TOKEN          = 你的 PAT
 
-# 起點二選一（兩個都填的話 ROOT_PAGE 優先）：
-#   ROOT_PAGE   版本頁（v1.0、v2.0…）的共同父頁面，數字 id 或網址
-#   SPACE_KEY   沒有共同父頁時，用「空間 + 第一層標題」查
-# ROOT_PAGE      = 123456
-# SPACE_KEY      = ENG
+# 路徑第一層（v1.0、v2.0…）掛在哪裡，兩個填一個（都填的話 ROOT_PAGE 優先）：
+#
+#   ROOT_PAGE    那些版本頁的**共同父頁面**，數字 id 或網址。最精準
+#   SPACE_KEY    沒有共同父頁時填空間 key，第一層用「空間 + 標題」直接查
+#
+# 兩個都沒填就只能用 --page／--file 跑單頁。
+# ROOT_PAGE                 = 123456
+# SPACE_KEY                 = ENG
+
+# ===========================================================================
+# 頁面階層：那四層怎麼算、頁面標題長什麼樣
+# ===========================================================================
 
 # 第一層頁面的名稱（固定不變的那一層，產品）。**要和頁面標題一字不差。**
-# PATH_LEVEL_1   = validation
+# PATH_LEVEL_1              = validation
 
-# log 裡沒有 APP Release Version 時，第二層用這個字串。
+# log 裡沒有 APP Release Version（或那一行是空的）時，第二層用這個字串 ——
+# 還沒出版的 pattern 就是跑在那條分支上。
 # PATH_LEVEL_2_WHEN_MISSING = develop
 
-# 某一層在頁面上叫什麼標題：path＝整條串起來（一定唯一）、name＝只有這一層自己的名字
-# TITLE_FORMAT   = path
+# 某一層在 Confluence 上的**頁面標題**怎麼組：
+#
+#   path   （預設）整條路徑都帶。唯一性由構造保證
+#   name   只有這一層自己的名字。一個空間只擺一個產品時才夠
+#
+# ⚠️ 哪一層的前綴要少帶幾層（TITLE_PREFIX_LEVELS）**設定檔管不到**，見下面
+# 「設定檔管不到的」那一段。
+# TITLE_FORMAT              = path
 
-# TITLE_FORMAT = path 時，前綴和這一層的名字之間用什麼串。
-# 前後有空白，所以一定要框引號 —— 不框的話 " / " 會變成 "/"，標題就都對不上。
-# TITLE_JOIN     = " / "
+# 前綴和這一層的名字之間用什麼串（只有 TITLE_FORMAT 設成 path 時用得到）。
+#
+# ⚠️ 前後有空白，所以**一定要框引號** —— 不框的話 " / " 會被 strip 成 "/"，
+# 每一層的標題就都對不上，而症狀是「每一層都找不到頁面」。
+# TITLE_JOIN                = " / "
 
-# 前幾層一定要有。走不到的那一層以下不收，前面幾層照收。整數。
-# REQUIRED_DEPTH = 2
+# 前幾層是「一定要有」的。走不到的那一層**以下就不收**，前面幾層照收，並記一
+# 筆進 problems（回傳 1，不是 2）。整數。
+#
+#   2      （預設）前兩層一定要有。第一層是產品、第二層是版本，那兩頁不存在
+#          表示路徑或設定錯了，不是「還沒寫規則」
+#   4      四層都要有
+#
+# 第三、四層走不到是「這個測項還沒寫專屬規則」，不是錯誤 —— 上層的通則本來就
+# 適用，所以拿前幾層的規則去分析。
+# REQUIRED_DEPTH            = 2
 
 # 測項說明裡的超連結寫成什麼樣子。預設是 Jira 的 [顯示文字|網址]。
-# NOTE_LINK_FORMAT = [{text}|{url}]
+# 設成空字串就不換，只留顯示文字（網址丟掉）。
+# NOTE_LINK_FORMAT          = [{text}|{url}]
 
 # ===========================================================================
 # AI
 # ===========================================================================
 
-# 連線字串，格式 provider:端點:shareCode。**整串寫在這裡** —— shareCode 不另外設。
-# AI_CONNECTION  = openai:https://ai.example.com/api/external/v1/chat:你的shareCode
+# 連線字串，格式 provider:端點:shareCode。**整串寫在這裡** —— shareCode 不另外
+# 設一個名字。
+# AI_CONNECTION             = openai:https://ai.example.com/api/external/v1/chat:你的shareCode
 
-# AI_API_KEY     = 你的 key
+# AI 的 API key。
+# AI_API_KEY                = 你的 key
 
-# AI 那一通打不通（逾時、連不上）時要不要照樣產出報告。
-# true＝照樣產出，判定那一筆寫「AI 分析失敗」、回傳 0；false＝回傳 1，什麼都不產。
-# AI_FAIL_REPORT = true
+# AI 那一通打不通（逾時、連不上、回來的形狀重問完還是不對）時，要不要照樣產出
+# 報告。
+#
+#   true   （預設）照樣產出，判定那一筆寫「AI 分析失敗」，**回傳 0** —— 流程
+#          會往下跑完，04_note.txt 照樣寫得出來
+#   false  回傳 1，什麼都不產出
+#
+# 預設照樣產出的理由：log 裡有一整串**不用問 AI 就知道**的事（整次過不過、跑了
+# 多久、失敗在哪一段、device 那 7 格、pattern 是誰的哪一版），AI 只負責擷取額外
+# 資訊與判案例這兩件事。
+#
+# ⚠️ 代價：回 0 之後，**從回傳值上看不出 AI 掛過**。看得出來的地方有三個 ——
+# 04_note.txt 上那一筆判定、stderr 上那行 ERROR、報告 JSON 裡的 case_id。
+# AI_FAIL_REPORT            = true
 
-# 判 main 時 prompt 裡放 log 的哪幾段，逗號隔開。
-# 額外資訊的規則指到前面那段的欄位時，改成 front_info, main。
-# MAIN_SECTIONS  = main
+# 判 main 的時候，prompt 裡放 log 的哪幾段，逗號隔開。
+#
+#   main                         （預設）只有 main —— 判定本來就只看 main
+#   front_info, main             再加前面那段欄位。額外資訊的規則指到
+#                                DeviceName、ModelNumber、SHA 這種欄位時要它
+#   front_info, pre, main, post, back_info
+#                                整份
+#
+# 名字打錯不會悄悄少送：不是 pps_log_utils.SECTION_ORDER 裡的名字就直接失敗。
+# MAIN_SECTIONS             = main
 
 # ===========================================================================
 # 那個系統上（host 模式）
 # ===========================================================================
 
-# run.log、runs.jsonl 與四個產物放哪。底下再分 <日期>/<時間>-<單號> 兩層。
+# run.log、runs.jsonl 與四個產物放哪。底下再分 <日期>／<時間>-<單號> 兩層。
+#
 # **這一個建議填** —— 留空會用臨時資料夾，而「出事之後才想去看」的時候它多半
 # 已經被系統清掉了。
-# HOST_LOG_DIR   = /var/log/add_analysis_note
+# HOST_LOG_DIR              = /var/log/add_analysis_note
 
 # 四個產物另外放別的地方時才填；留空＝跟著 HOST_LOG_DIR。
-# HOST_OUT_DIR   =
+# HOST_OUT_DIR              = /var/log/add_analysis_note/out
 
-# 要不要把 DEBUG 也送到那個系統的畫面上。那個系統只有一種等級，開了會被淹掉，
-# 所以實務上永遠是 false —— 要看 DEBUG 去翻 run.log（見 HOST_FILE_VERBOSE）。
-# HOST_VERBOSE   = false
+# 要不要把 DEBUG 也送到那個系統的畫面上。**這一個只管送給它的那一路** ——
+# 寫進 run.log 的那一路由 HOST_FILE_VERBOSE 決定，兩者分開。
+#
+# 那個系統只有一種等級，開了會被淹掉，所以實務上永遠是 false —— 要看 DEBUG 去
+# 翻 run.log。
+# HOST_VERBOSE              = false
 
-# run.log 要不要連 DEBUG 一起寫。true＝prompt 全文、AI 的原始回覆都留下來。
-# HOST_FILE_VERBOSE = true
+# run.log 要不要連 DEBUG 一起寫。
+#
+#   true   （預設）全寫 —— prompt 全文、AI 的原始回覆都在 DEBUG 等級，而那兩樣
+#          正是出事時唯一看得出成因的東西
+#   false  只寫 INFO 以上
+# HOST_FILE_VERBOSE         = true
 
-# 失敗的時候要不要把錯誤文字 emit 到票上。三選一：
+# 失敗的時候要不要把錯誤文字 emit 到票上。
+#
 #   ai      （預設）只有 AI 那一類的失敗才 emit —— 沒回應、逾時、prompt 太長
 #           （413）、限流、端點或金鑰不對。其餘一律不 emit，只回非 0
 #   always  任何失敗都 emit
@@ -125,11 +182,25 @@
 #
 # 預設不是 always 的理由：收不到規則頁、路徑走不到、404 這一類，原因全都在
 # run.log 裡（請求那一行、那一層有哪些頁面、404 的四種成因都印了），貼到票上
-# 只是讓看票的人讀一段他幫不上忙的訊息。
+# 只是讓看票的人讀一段他幫不上忙的訊息。AI 那一類不一樣 —— 它是「這次分析沒
+# 做成」，而等著看分析的人就在票上。
 #
 # 也收舊的 true／false：true 等於 always、false 等於 never。
 #
 # ⚠️ 和 AI_FAIL_REPORT 有關：AI_FAIL_REPORT = true（預設）時 AI 打不通會照樣
-# 產出報告、回 0，那是成功路徑，票上看到的是正常的 04_note.txt（判定寫
-# 「AI 分析失敗」）。這個設定的 ai 只蓋到 AI_FAIL_REPORT = false 那條路。
-# HOST_EMIT_ON_FAIL = ai
+# 產出報告、回 0，那是成功路徑，票上看到的是正常的 04_note.txt（判定寫「AI 分析
+# 失敗」）。這個設定的 ai 只蓋到 AI_FAIL_REPORT = false 那條路。
+# HOST_EMIT_ON_FAIL         = ai
+
+# ===========================================================================
+# 設定檔管不到的
+# ===========================================================================
+#
+# 認得的名字只有上面那些（完整清單是 add_analysis_note.py 的 _CONFIG_KEYS），
+# 其餘的會喊一聲並略過那一行。
+#
+# `TITLE_PREFIX_LEVELS` 是刻意不收的：它的值是 `{4: (2, 3)}` 這種巢狀結構，
+# 一行一個「名字 = 值」表達不了，硬塞只會變成另一套要學的小語法。它也是整組設
+# 定裡最少動的一個 —— 要改就改設定區。
+#
+# `UTILS_PATH` 與 `CONFIG_PATH` 同樣只能改設定區：讀設定檔之前就得先知道它們。
