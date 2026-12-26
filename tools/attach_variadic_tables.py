@@ -385,11 +385,7 @@ DIR_COLLISION_LIMIT = 50
 #   "attachments"（預設）  Jira wiki markup：**照上傳順序**，一張圖一段附件連結
 #                          ＋內嵌圖。見 EMIT_ITEM_FORMAT
 #   "report"               給人讀的那一段（上傳了哪幾張、照什麼順序、哪幾張沒有圖）
-#   "hello"                固定送 EMIT_HELLO —— 接通那個系統時用的
 EMIT_MODE = "attachments"
-
-# EMIT_MODE 是 "hello" 時送出去的字串。
-EMIT_HELLO = "Hello world"
 
 # --- EMIT_MODE = "attachments" 的版型 ------------------------------------
 #
@@ -594,7 +590,6 @@ _CONFIG_KEYS = {
     "HOST_EMIT_ON_FAIL": None,
     # --- emit 的內容與版型 ---
     "EMIT_MODE": None,
-    "EMIT_HELLO": None,
     "EMIT_ITEM_FORMAT": _as_text,
     "EMIT_IMAGE_WIDTH": _as_int,
     "EMIT_IMAGE_HEIGHT": _as_int,
@@ -3075,18 +3070,13 @@ def emit_text(issue_key, done, skipped, missing, failed):
 def _emit_payload(issue_key, done, skipped, missing, failed, attached):
     """這一次要 emit 的字串，照 EMIT_MODE 決定形狀。
 
-    不管哪一種，**組出來的另外兩種也寫進 run.log** —— 換一種版型之前想先看看它
+    兩種都會組，**沒選上的那一種也寫進 run.log** —— 換一種版型之前想先看看它
     長什麼樣，不必為了這件事跑一次真的上傳。
     """
     report = emit_text(issue_key, done, skipped, missing, failed)
     markup = attachment_text(attached)
 
-    if EMIT_MODE == "hello":
-        chosen = EMIT_HELLO
-    elif EMIT_MODE == "report":
-        chosen = report
-    else:
-        chosen = markup
+    chosen = report if EMIT_MODE == "report" else markup
 
     _say("debug", "emit 送出去的（EMIT_MODE=%r）：\n%s", (EMIT_MODE, chosen),
          to_host=False)
@@ -3498,8 +3488,7 @@ def run_once(issue_key, log_path, out_dir="", script_dir="",
         payload = _emit_payload(issue_key, done, skipped, missing, failed,
                                 attached)
     elif should_emit_on_fail(stage):
-        payload = EMIT_HELLO if EMIT_MODE == "hello" \
-            else fail_text(code, stage, missing)
+        payload = fail_text(code, stage, missing)
     record["emit"] = payload
 
     if _fa is not None and payload:

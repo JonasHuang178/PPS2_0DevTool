@@ -258,11 +258,7 @@
 #
 #   attachments  （預設）Jira wiki markup，**照上傳順序**一張圖一段
 #   report       給人讀的那一段（上傳了哪幾張、照什麼順序、哪幾張沒有圖）
-#   hello        固定送 EMIT_HELLO —— 接通那個系統時用的
 # EMIT_MODE          = attachments
-
-# 送出去的字串，只有 EMIT_MODE 設成 hello 時才用得到。
-# EMIT_HELLO         = Hello world
 
 # attachments 的版型。{name} 換成檔名、{width}／{height} 換成下面兩個值。
 #

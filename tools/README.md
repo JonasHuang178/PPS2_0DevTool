@@ -3183,18 +3183,16 @@ HOST_EMIT_ON_FAIL = never    # fa.emit()：失敗時不要送那段「為什麼�
 一張圖都沒有的時候 emit 不會送（不是送一個空白段落）。失敗的那一次則是整個
 不送 —— 票上不會多出任何東西。
 
-想換成固定一句話就改 `EMIT_MODE`：
+想換成給人讀的那一段就改 `EMIT_MODE`：
 
 ```ini
-EMIT_MODE = hello
-EMIT_HELLO = 這是我自訂的字串
+EMIT_MODE = report
 ```
 
 | 設定 | 管什麼 |
 |---|---|
 | `HOST_LOG_LEVEL` | 送給那個系統的最低等級：`debug` / `info`（預設）/ `warn` / `error` / `off` |
-| `EMIT_MODE` | `attachments`（預設，附件 markup）/ `report`（給人讀的一段）/ `hello`（固定送 `EMIT_HELLO`）|
-| `EMIT_HELLO` | `EMIT_MODE = hello` 時送出去的那一串 |
+| `EMIT_MODE` | `attachments`（預設，附件 markup）/ `report`（給人讀的一段）|
 | `HOST_EMIT_ON_FAIL` | 失敗時要不要 emit：`actionable`（預設）/ `upload` / `always` / `never` |
 
 `HOST_LOG_LEVEL` **不影響 emit**（那是 `HOST_EMIT_ON_FAIL` 和 `EMIT_MODE` 的
@@ -3315,10 +3313,9 @@ EMIT_ITEM_FORMAT = !{name}|width={width},height={height}!
 |---|---|
 | `attachments`（預設）| 上面那段 markup |
 | `report` | 給人讀的那一段（上傳了哪幾張、哪幾張沒有圖）|
-| `hello` | 固定送 `EMIT_HELLO` —— 接通那個系統時用的 |
 
-**另外兩種版型也會寫進 `run.log`**（`另一種版型 … 長這樣`），想換之前先看它長什麼
-樣，不必為了這件事跑一次真的上傳。
+**沒選上的那一種也會寫進 `run.log`**（`另一種版型 … 長這樣`），想換之前先看它長
+什麼樣，不必為了這件事跑一次真的上傳。
 
 ### 順序
 
