@@ -123,11 +123,16 @@
 # 行的 pattern name 比。那一欄寫的不是這個意思的話，設成 true 就把篩選關掉。
 # RUN_ALL_PATTERNS   = false
 
-# 第 1 步寫出、第 2 步讀進的那一份 JSON 叫什麼。相對路徑是**相對於那個 .py 所在
-# 的資料夾**。
+# 中間那一份 JSON 叫什麼：第 1 步（收表）寫出 OUTPUT_JSON，第 2 步（跑圖）讀進
+# INPUT_JSON。相對路徑是**相對於那個 .py 所在的資料夾**。
 #
-# 完整流程不看它 —— 那時候檔名是這一次資料夾裡的 variadic_tables.json；單獨跑
-# `run` 子指令才用得到。
+# 完整流程不看這兩個 —— 那時候檔名是這一次資料夾裡的 variadic_tables.json；單獨
+# 跑 `get`／`run` 子指令才用得到。兩個要填一樣的值，不然 get 寫出來的那一份 run
+# 讀不到。
+#
+# `get` 的 `-o` 和 `run` 的 `--json` 優先，而且照一般習慣，相對於執行時的工作
+# 目錄。
+# OUTPUT_JSON        = variadic_tables.json
 # INPUT_JSON         = variadic_tables.json
 
 # ===========================================================================
@@ -305,6 +310,6 @@
 #                               那一頁長什麼樣（第 1 步）
 #   HIGHLIGHT_SCRIPT／NORMAL_SCRIPT  消費端那兩支的檔名（第 2 步）
 #
-# ⚠️ `OUTPUT_JSON` 雖然列在 _CONFIG_KEYS 裡，但它同時也在 _FOREIGN_KEYS 裡，
-# 而 _FOREIGN_KEYS 先檢查 —— 所以寫在這個檔案裡會被**安靜地略過**，要改只能改
-# 設定區。
+# `CONFIG_PATH` 寫在這裡不會被嫌，但也不生效：它是 add_analysis_note.py 的
+# 設定，而這一支的設定檔路徑是寫死的（就是這個檔案）。它列在 _FOREIGN_KEYS
+# 裡，所以兩支的設定檔被接成同一個檔的時候不會喊。

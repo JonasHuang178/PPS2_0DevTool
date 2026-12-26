@@ -609,12 +609,21 @@ _CONFIG_KEYS = {
     "RUN_ALL_PATTERNS": _as_bool,
 }
 
-# 這幾個名字是 get_variadic_tables.py 的。同一份設定檔兩支共用的時候，這一支
-# 看到它們要安靜地跳過 —— 那不是打錯。反過來那一支也有同一張清單。
+# 不是這支的設定，但看到了要**安靜地**跳過 —— 那不是打錯。
+#
+# CONFIG_PATH 是 add_analysis_note.py 的設定（設定檔要去哪裡讀）。這一支的
+# _config_file() 寫死讀旁邊的 attach_variadic_tables.conf，所以那個名字對這一支
+# 沒有意義；但兩支的設定檔被接成同一個檔（symlink）的時候會看到它，那時候喊一聲
+# 「不認得」只是噪音。
 #
 # 刻意列名字而不是「不認得的一律安靜跳過」：打錯的設定名如果被當成沒填，症狀是
 # 「我明明設了」，而那是 _CONFIG_KEYS 那張清單真正要擋的事。
-_FOREIGN_KEYS = ("OUTPUT_JSON", "CONFIG_PATH")
+#
+# ⚠️ **OUTPUT_JSON 不要再加回來。** 收表那一步還是獨立的 get_variadic_tables.py
+# 的時候它確實是「別支的設定」；那一步併進這個檔案之後，它就是這一支自己的設定
+# （設定區宣告、artifact_path() 在用、也列在 _CONFIG_KEYS 裡）。這張清單在迴圈裡
+# **比 _CONFIG_KEYS 先檢查**，所以留在這裡會讓設定檔中的 OUTPUT_JSON 被無聲丟掉。
+_FOREIGN_KEYS = ("CONFIG_PATH",)
 
 # 範本值 —— 還留著這些就是「還沒填」，不是一個設定。
 #
