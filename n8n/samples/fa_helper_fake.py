@@ -9,9 +9,9 @@
 和 script_utils，然後不給參數跑：
 
     mkdir /tmp/try && cd /tmp/try
-    cp .../tools/add_analysis_note.py .
-    cp .../tools/samples/fa_helper_fake.py ./fa_helper.py
-    cp .../tools/samples/sample_pass.log .
+    cp .../n8n/add_analysis_note/add_analysis_note.py .
+    cp .../n8n/samples/fa_helper_fake.py ./fa_helper.py
+    cp .../n8n/add_analysis_note/samples/sample_pass.log .
     ln -s .../scripts/script_utils .
     python add_analysis_note.py            # 沒有參數，和那個系統一樣
 

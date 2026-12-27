@@ -43,10 +43,14 @@ Thumbs.db
 # 範本是 PPS2_0DevTool.example.json；實際的設定檔不追蹤，避免權杖被提交。
 PPS2_0DevTool.json
 
-# attach_variadic_tables.py 跑起來會在旁邊留下的東西（出事時的落地紀錄、
-# 假 fa_helper 的 emit 收件匣、本機驗 host 模式時複製進來的 log）。
-tools/boot.log
-tools/emitted.txt
-tools/fa_helper.py
-tools/sample_pass.log
-tools/*.conf
+# n8n/ 底下那兩支腳本跑起來會在旁邊留下的東西（出事時的落地紀錄、假 fa_helper
+# 的 emit 收件匣、本機驗 host 模式時複製進來的 log）。
+n8n/**/boot.log
+n8n/**/emitted.txt
+n8n/**/fa_helper.py
+n8n/**/*.log
+!n8n/**/samples/*.log
+
+# ⚠️ 真正的設定檔就放在那支 .py 旁邊，裡面有 Confluence／Jira／AI 的權杖。
+# **這一條不能漏** —— 範本是 .conf.example，只有填好的 .conf 會被擋下來。
+n8n/**/*.conf

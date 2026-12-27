@@ -114,19 +114,25 @@ PPS2_0DevTool/
 │   ├── app_icon_{16..256}.png          去背後的多尺寸圖（內嵌進執行檔）
 │   └── PPS2_0DevTool.ico               多尺寸 ICO（給 RC_ICONS 用）
 │
-├── tools/                    命令列工具（**不參與 Qt 的建置與執行**）
+├── tools/                    開發用的命令列工具（**不參與 Qt 的建置與執行**）
 │   ├── README.md             這一區的使用說明
 │   ├── make_app_icon.py      圖示資產產生腳本
-│   ├── pps_log.py            把一份 log 切段印出來，核對邊界
-│   │                         （`python3 tools/pps_log.py <log>`）
-│   ├── add_analysis_note.py  一份 log + Confluence 上的規則 → AI 分析報告
+│   └── pps_log.py            把一份 log 切段印出來，核對邊界
+│                             （`python3 tools/pps_log.py <log>`）
+│
+├── n8n/                      給 n8n 與那個 FA 系統叫的腳本（**不參與 Qt 的建置
+│   │                         與執行**）。一個功能一個資料夾，腳本和它的設定檔
+│   │                         範本放在一起，佈署只要複製那個資料夾裡的 .py
+│   ├── README.md             兩支共通的規矩（設定檔優先序、host 模式、退出碼）
+│   ├── samples/
+│   │   └── fa_helper_fake.py 本機驗 host 模式用的假 fa_helper（兩支共用）
+│   ├── add_analysis_note/    一份 log + Confluence 上的規則 → AI 分析報告
 │   │                         → 可以往別處貼的一段文字（四步，可單獨跑）
-│   ├── attach_variadic_tables.py
-│   │                         Confluence 的表 → PNG → 上傳到 Jira 單上。
-│   │                         一個檔案四種跑法：`get` 收表、`run` 跑圖、
-│   │                         `both` 兩步、不給子指令＝七步跑完（host／n8n
-│   │                         的入口，向 fa_helper 要單號與 log）
-│   └── samples/              設定檔範本、假的 fa_helper、sample log 與頁面
+│   └── attach_variadic_tables/
+│                             Confluence 的表 → PNG → 上傳到 Jira 單上。
+│                             一個檔案四種跑法：`get` 收表、`run` 跑圖、
+│                             `both` 兩步、不給子指令＝七步跑完（host／n8n
+│                             的入口，向 fa_helper 要單號與 log）
 │
 ├── ci/
 │   └── pps-ai-analysis.gitlab-ci.yml  五步分析流程的 GitLab CI 範例

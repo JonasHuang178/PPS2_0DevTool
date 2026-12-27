@@ -63,7 +63,12 @@ import unicodedata
 from urllib.parse import unquote, urlparse
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
-_REPO_ROOT = os.path.dirname(_HERE)
+
+# repo 根 —— 這個檔案住在 n8n/<功能>/ 底下，所以要往上兩層。只在專案原樹裡跑
+# 的時候用得到（多掛一條 ../../scripts 找 script_utils，見「script_utils 掛在
+# 哪」那一段）；那個系統上的佈局是「腳本和 script_utils 擺在同一個資料夾」，
+# 走的是 UTILS_PATH 或這個檔案旁邊那一條。
+_REPO_ROOT = os.path.dirname(os.path.dirname(_HERE))
 
 
 # ===========================================================================
@@ -1208,9 +1213,6 @@ from script_utils import confluence_table_utils  # noqa: E402
 # 第 1 步：讀 log —— 切段與檢視（原 show_log.py）
 # ===========================================================================
 
-# 共用模組在 scripts/ 底下。這支不在那棵樹裡，所以自己把路徑接上。
-_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-
 
 # 某一段整段沒出現時，最可能的原因。只是提示，不是判斷 —— 真正的原因要看
 # 上一段的判定，而那一欄就印在同一張表上。
@@ -1699,7 +1701,7 @@ _NUMBERED = re.compile(r"^(\d+)\s*[.、)）]\s*(.+)$", re.S)
 
 # JSON 寫到哪個檔。命令列的 -o 優先；兩邊都沒給才印在 stdout。
 #
-# 相對路徑是**相對於本腳本所在的資料夾**（也就是 tools/），不是執行時的工作
+# 相對路徑是**相對於本腳本所在的資料夾**（也就是 n8n/add_analysis_note/），不是執行時的工作
 # 指令 —— 這樣從哪個目錄跑都會寫到同一個地方，而且和第 3 步
 # 的 RULES_JSON 預設值對得上，兩支不用各自改。命令列給的 -o 則照一般習慣，
 # 相對於執行時的工作目錄。
@@ -2891,10 +2893,10 @@ AI_TIMEOUT_SECONDS = 120
 AI_RETRIES = 1
 
 # 一步跑完、又沒給 log 路徑時要分析哪一份。相對於這個檔案所在的資料夾
-# （tools/）。走 --log-json（預設的跑法）時用不到這一個。
+# （n8n/add_analysis_note/）。走 --log-json（預設的跑法）時用不到這一個。
 LOG_FILENAME = "test.log"
 
-# 規則 JSON 寫在哪、從哪讀，相對於這個檔案所在的資料夾（tools/）。**寫死**。
+# 規則 JSON 寫在哪、從哪讀，相對於這個檔案所在的資料夾。**寫死**。
 #
 # 預設值和 第 2 步的 OUTPUT_JSON 是同一個地方，所以
 # 兩支接得上，不用各自改。
@@ -2907,7 +2909,7 @@ RULES_JSON = "02_rules.json"
 
 # 要不要把報告再寫成一個 JSON 檔。**空字串＝不寫**，只印在 stdout。
 #
-# 寫死的相對路徑是相對於這個檔案所在的資料夾（tools/），和 RULES_JSON 一致 ——
+# 寫死的相對路徑是相對於這個檔案所在的資料夾，和 RULES_JSON 一致 ——
 # 寫死的設定要「從哪裡跑都一樣」，不然換個目錄跑就多出一個檔，兩個看起來都成功。
 # 命令列的 -o 優先，而且照一般習慣相對於執行時的工作目錄。
 #
@@ -2920,7 +2922,7 @@ RULES_JSON = "02_rules.json"
 # 只放後者，就不是「把報告輸出成檔案」了。
 REPORT_OUT = ""
 
-# --paths 時要叫哪一支去收。同樣相對於 tools/。
+# --paths 時要叫哪一支去收。同樣相對於這個檔案所在的資料夾。
 #
 # 刻意**不**在這裡放一份 PATHS 設定：那支腳本的設定區已經有 PATHS、ROOT_PAGE、
 # SPACE_KEY、PATH_DEPTH、STRICT_PATHS 一整組，在這裡再放一份，兩邊遲早會不一樣，
@@ -5681,7 +5683,7 @@ def main_report():
         doc, log_text, log_path = load_log_doc(LOG_JSON_SOURCE)
     else:
         # log 的路徑照一般命令列習慣，相對於執行時的工作目錄；設定區的
-        # LOG_FILENAME 則相對於 tools/，和 RULES_JSON 一致。
+        # LOG_FILENAME 則相對於這個檔案所在的資料夾，和 RULES_JSON 一致。
         if args.log:
             log_path = os.path.abspath(args.log)
         else:
@@ -6064,7 +6066,7 @@ PARAGRAPH_JOIN = "\n\n"
 STRIP_TAIL_MARKS = False
 TAIL_MARKS = "。．.，,、；;：: \t\u3000"
 
-# 沒給 JSON 路徑時讀哪一份。相對於這個檔案所在的資料夾（tools/），
+# 沒給 JSON 路徑時讀哪一份。相對於這個檔案所在的資料夾，
 # 從哪裡讀那份報告。和第 3 步 的 REPORT_OUT（寫到哪）是一對，名字
 # 刻意分開 —— 同一個名字在兩邊意思相反，合併成一個檔案的時候會安靜地打架。
 REPORT_IN = "03_report.json"
@@ -6342,7 +6344,7 @@ def load_report(path):
 
 
 def input_path(from_argv):
-    """命令列給的相對於執行時的工作目錄；設定區的相對於 tools/。"""
+    """命令列給的相對於執行時的工作目錄；設定區的相對於這個檔案所在的資料夾。"""
     if from_argv:
         return from_argv
     configured = (REPORT_IN or "").strip()
@@ -6464,7 +6466,7 @@ RULES_NAME = "02_rules.json"
 REPORT_NAME = "03_report.json"
 NOTE_NAME = "04_note.txt"
 
-# 產出寫到哪個資料夾。空字串＝這個檔案所在的資料夾（tools/），也就是那三支
+# 產出寫到哪個資料夾。空字串＝這個檔案所在的資料夾，也就是那三支
 # 腳本的預設位置。命令列的 --out-dir 優先。
 OUT_DIR = ""
 
@@ -6726,7 +6728,8 @@ def main_all():
     note_path = os.path.join(out_dir, NOTE_NAME)
 
     # 路徑都換成絕對路徑再交出去。那三支的相對路徑規則不一樣（命令列的 -o 相對
-    # 於工作目錄，--rules 相對於 tools/），絕對路徑在三支底下都是同一個意思。
+    # 於工作目錄，--rules 相對於這個檔案所在的資料夾），絕對路徑在三支底下
+    # 都是同一個意思。
     logger.info("%s: %s" % (_pad("log"), log_path))
     logger.info("%s: %s" % (_pad("產出"), out_dir))
 

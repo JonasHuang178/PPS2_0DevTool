@@ -14,7 +14,7 @@ Confluence 的 storage HTML，然後走真的那條路：
 
 改範例就改 EXAMPLES / OVERRIDE，然後：
 
-    python tools/samples/make_example_page.py
+    python n8n/add_analysis_note/samples/make_example_page.py
 
 唯一手填的是 AI 那一步（哪幾條條件成立、取到什麼值），因為那一步要連線。
 這一支不參與任何流程，只是文件的產生器。

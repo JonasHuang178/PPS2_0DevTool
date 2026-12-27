@@ -509,7 +509,12 @@ INPUT_JSON = "variadic_tables.json"
 # ===========================================================================
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
-_REPO_ROOT = os.path.dirname(_HERE)
+
+# repo 根 —— 這個檔案住在 n8n/<功能>/ 底下，所以要往上兩層。只在專案原樹裡跑
+# 的時候用得到（多掛一條 ../../scripts 找 script_utils，見「script_utils 掛在
+# 哪」那一段）；那個系統上的佈局是「腳本和 script_utils 擺在同一個資料夾」，
+# 走的是 UTILS_PATH 或這個檔案旁邊那一條。
+_REPO_ROOT = os.path.dirname(os.path.dirname(_HERE))
 
 _CONFIG_NAME = "attach_variadic_tables.conf"
 _QUOTES = ("'", '"')
@@ -858,14 +863,16 @@ def _host_candidates():
     """去哪裡找 fa_helper。順序就是優先序。
 
     `sys.path` 本來就有「這個 .py 所在的資料夾」（跑腳本時的 sys.path[0]），所以
-    同一個資料夾的情形不必管。這裡多找的是**上一層**和**工作目錄** —— 那一支和
-    這一支不在同一層、而 fa_helper 只在那一支旁邊的時候，差的就是這一條。
+    同一個資料夾的情形不必管。這裡多找的是**上一層**（n8n/，兩個功能資料夾的共同
+    父層）、**repo 根**和**工作目錄** —— 那一支和這一支不在同一層、而 fa_helper
+    只在那一支旁邊的時候，差的就是這幾條。
     """
     out = []
     if HOST_MODULE_PATH:
         out.append(HOST_MODULE_PATH)
     out.append(_HERE)
-    out.append(_REPO_ROOT)                      # 上一層
+    out.append(os.path.dirname(_HERE))          # 上一層（n8n/）
+    out.append(_REPO_ROOT)                      # repo 根
     try:
         out.append(os.getcwd())
     except OSError:
