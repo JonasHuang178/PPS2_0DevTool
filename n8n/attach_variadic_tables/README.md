@@ -10,8 +10,7 @@ Confluence 上的兩張表 → PNG → 上傳到那張 Jira 單。一個檔案�
 ```
 n8n/attach_variadic_tables/
 ├── attach_variadic_tables.py               這一支
-├── attach_variadic_tables.conf.example     設定檔範本（複製到旁邊、改名成 .conf）
-└── samples/                                sample log、離線用的 storage 檔
+└── attach_variadic_tables.conf.example     設定檔範本（複製到旁邊、改名成 .conf）
 ```
 
 這份文件講怎麼用。設計理由寫在腳本的檔頭。
@@ -738,7 +737,7 @@ highlight_table 的 2 列裡沒有一列的 Pattern 對得上這份 log 的 'PPS
 `samples/` 裡有一頁和一份 log，照這三行就能從頭跑到尾：
 
 ```bash
-python attach_variadic_tables.py get --file samples/variadic_tables_page.xml -o /tmp/vt.json
+python attach_variadic_tables.py get --file page.xml -o /tmp/vt.json
 ```
 
 ```bash
@@ -746,7 +745,7 @@ python attach_variadic_tables.py run --json /tmp/vt.json --list
 ```
 
 ```bash
-python attach_variadic_tables.py run --json /tmp/vt.json --log samples/sample_variadic.log
+python attach_variadic_tables.py run --json /tmp/vt.json --log run.log
 ```
 
 那份 log 的 pattern 是 `PPS2_E21T_RDT`，裡面有兩張 Variadic Table

@@ -27,7 +27,7 @@
 
 和 `add_analysis_note.py` 同一套 host 模式：**匯入得到 `fa_helper` 就是 host
 模式**，匯不到就是命令列模式（`--log` / `--issue` 自己給），所以整條路徑在本機
-就測得完，不必為了試一行改動上傳一次。`samples/fa_helper_fake.py` 是本機用的
+就測得完，不必為了試一行改動上傳一次。`../samples/fa_helper_fake.py` 是本機用的
 假貨，改名成 `fa_helper.py` 放旁邊就行。
 
 ## 為什麼要把 log 複製進這一次的資料夾
@@ -3761,7 +3761,7 @@ def main_both():
 畫圖為止。
 
   %(prog)s --log run.log
-  %(prog)s --log run.log --file samples/variadic_tables_page.xml
+  %(prog)s --log run.log --file page.xml
   %(prog)s --log run.log --reuse          跳過收表，用現成的那一份 JSON
 """)
     parser.add_argument("--log", required=True, help="要處理的 log")

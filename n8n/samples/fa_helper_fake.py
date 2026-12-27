@@ -11,7 +11,7 @@
     mkdir /tmp/try && cd /tmp/try
     cp .../n8n/add_analysis_note/add_analysis_note.py .
     cp .../n8n/samples/fa_helper_fake.py ./fa_helper.py
-    cp .../n8n/add_analysis_note/samples/sample_pass.log .
+    cp .../your.log .
     ln -s .../scripts/script_utils .
     python add_analysis_note.py            # 沒有參數，和那個系統一樣
 
@@ -27,8 +27,9 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
-# 要分析的 log。預設是同一個資料夾裡的 sample_pass.log。
-LOG_NAME = "sample_pass.log"
+# 要分析的 log，相對於這個檔案所在的資料夾。**填成那份 log 的檔名** —— repo 裡
+# 沒有附範例 log，所以這個預設值只是個佔位。
+LOG_NAME = "run.log"
 
 # emit 收到的東西也寫成一個檔，方便 diff。
 EMIT_NAME = "emitted.txt"

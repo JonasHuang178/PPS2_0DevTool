@@ -2892,9 +2892,11 @@ AI_VERIFY_SSL = False
 AI_TIMEOUT_SECONDS = 120
 AI_RETRIES = 1
 
-# 一步跑完、又沒給 log 路徑時要分析哪一份。相對於這個檔案所在的資料夾
-# （n8n/add_analysis_note/）。走 --log-json（預設的跑法）時用不到這一個。
-LOG_FILENAME = "test.log"
+# 一步跑完、又沒給 log 路徑時要分析哪一份。相對於這個檔案所在的資料夾。
+#
+# **空字串＝沒有預設**，那時候一定要在命令列給一個 log 路徑，不給會得到一句講
+# 清楚的錯誤。走 --log-json（預設的跑法）時用不到這一個。
+LOG_FILENAME = ""
 
 # 規則 JSON 寫在哪、從哪讀，相對於這個檔案所在的資料夾。**寫死**。
 #
@@ -5614,7 +5616,7 @@ def main_report():
                         help="一步跑完用的：直接給 log，這支自己切段"
                              "（結果和 --log-json 相同）。"
                              "和 --log-json 不能一起給；兩個都不給就用設定區的"
-                             " LOG_FILENAME")
+                             " LOG_FILENAME（預設是空的，所以一定要給一個）")
     parser.add_argument("--paths", action="append", metavar="路徑",
                         help="頁面階層的路徑，逗號分隔，例如 "
                              '"v1.0, ssd, feat, p1"。給了就先去 Confluence 收一次'
@@ -5686,8 +5688,12 @@ def main_report():
         # LOG_FILENAME 則相對於這個檔案所在的資料夾，和 RULES_JSON 一致。
         if args.log:
             log_path = os.path.abspath(args.log)
-        else:
+        elif LOG_FILENAME:
             log_path = os.path.join(_HERE, LOG_FILENAME)
+        else:
+            logger.error("要分析哪一份 log？在命令列給一個路徑，"
+                         "或填設定區的 LOG_FILENAME。")
+            return 1
 
         if not os.path.isfile(log_path):
             logger.error("找不到 log：%s" % log_path)

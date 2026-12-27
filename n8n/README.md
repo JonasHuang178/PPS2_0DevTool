@@ -17,11 +17,12 @@ n8n/
 │   ├── add_analysis_note.conf.example
 │   ├── README.md                      怎麼用
 │   └── samples/
+│       ├── example_page.md            「額外資訊表格怎麼填」的範例集（14 個例子）
+│       └── make_example_page.py       上面那份的產生器
 └── attach_variadic_tables/
     ├── attach_variadic_tables.py
     ├── attach_variadic_tables.conf.example
-    ├── README.md                      怎麼用
-    └── samples/
+    └── README.md                      怎麼用
 ```
 
 ## 兩支共通的規矩

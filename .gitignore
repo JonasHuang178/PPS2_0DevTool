@@ -51,6 +51,16 @@ n8n/**/fa_helper.py
 n8n/**/*.log
 !n8n/**/samples/*.log
 
+# 跑起來寫在腳本旁邊的產生物（分析結果、收下來的規則、表格對應、圖的清單）。
+# 02_rules.json 與 variadic_tables.json 的內容是公司內部的測試規則與頁面對應。
+n8n/**/01_log.json
+n8n/**/02_rules.json
+n8n/**/03_report.json
+n8n/**/04_note.txt
+n8n/**/variadic_tables.json
+n8n/**/manifest.json
+n8n/**/runs.jsonl
+
 # ⚠️ 真正的設定檔就放在那支 .py 旁邊，裡面有 Confluence／Jira／AI 的權杖。
 # **這一條不能漏** —— 範本是 .conf.example，只有填好的 .conf 會被擋下來。
 n8n/**/*.conf

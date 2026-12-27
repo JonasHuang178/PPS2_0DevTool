@@ -66,7 +66,6 @@ python add_analysis_note.py mylog.log        # 四步跑完
 Variadic Table 那條流程和這一條無關，自成一組，文件在
 [`../attach_variadic_tables/`](../attach_variadic_tables/README.md)。
 
-[`samples/test.log`](samples/test.log) 是跑這一支時的範例 log。
 
 ### 訊息走 stderr，產出走 stdout
 
@@ -283,10 +282,8 @@ PATH_FIELD_LEVELS = (2, 3, 4)      # 上面那三個各是第幾層
 | `02_rules.json` | 收下來的規則。產生物，**不進 git**（見第 7 節） |
 | `03_report.json` | 一次分析的結果（見 4.4）。只有給了 `-o` 才會產生。產生物，**不進 git** |
 | `04_note.txt` | 流程驅動那一段 第三步寫出來的那段文字（就是要貼的內容）。產生物，**不進 git** |
-| [`test.log`](samples/test.log) | 範例 log，不給 log 來源時分析的就是它。**它沒有階段邊界**，所以現在直接跑它會被擋下（見 4.6） |
-| [`samples/`](samples) | 六份真實版面的 log，用來驗切段：`sample_pass`、`sample_fail`（main 判定 FAIL）、`sample_pre_fail`（pre 就 FAIL，整段沒有 main）、`sample_post_fail`（main PASS，post 的 Create Server Result FAIL）、`sample_partial`（段落之間有一行誰都不屬於）、`sample_truncated`（檔案斷在 main） |
 | [`samples/example_page.md`](samples/example_page.md) | **「額外資訊表格怎麼填」的範例集** —— 14 個例子，每個都有：log 的內容、表格長什麼樣、預期的 04_note.txt、以及為什麼要那樣寫。想知道某種需求怎麼表達就翻這一份 |
-| [`samples/add_analysis_note.conf.example`](add_analysis_note.conf.example) | **外部設定檔的範本** —— 複製到 `add_analysis_note.py` 旁邊、改名成 `add_analysis_note.conf`、填值、`chmod 600`。憑證就不必填進那個大家都讀得到的 .py 裡（見「憑證不要填在單一檔裡」）|
+| [`add_analysis_note.conf.example`](add_analysis_note.conf.example) | **外部設定檔的範本** —— 複製到 `add_analysis_note.py` 旁邊、改名成 `add_analysis_note.conf`、填值、`chmod 600`。憑證就不必填進那個大家都讀得到的 .py 裡（見「憑證不要填在單一檔裡」）|
 | [`samples/make_example_page.py`](samples/make_example_page.py) | 上面那份的產生器。範例集**不是手寫的**，是真的跑一次這條工具鏈產出來的（`parse_rules()` → `_render_rows()` → `build_text()`），所以和實際輸出一定一致。改範例改這一支，然後 `python samples/make_example_page.py` |
 
 ### 搬到別的系統上跑：host 模式
@@ -393,7 +390,7 @@ AI 呼叫失敗（AI_413）：prompt 太長，AI 服務拒收（413）
 mkdir /tmp/try && cd /tmp/try
 cp …/add_analysis_note.py .
 cp …/n8n/samples/fa_helper_fake.py ./fa_helper.py
-cp …/samples/sample_pass.log .
+cp …/your.log .
 ln -s …/scripts/script_utils .
 python add_analysis_note.py                 # 沒有參數，和那個系統一樣
 ```
@@ -702,7 +699,7 @@ AI 呼叫失敗（AI_ERROR）：缺少 requests 套件，無法呼叫 REST API�
 分析結果長這樣：
 
 ```
-log 分析結果（test.log）
+log 分析結果（mylog.log）
 規則來源：/Users/.../n8n/add_analysis_note/02_rules.json
 
 [測項說明]
@@ -1279,7 +1276,6 @@ python add_analysis_note.py rules "v1.0, ssd, feat, p1"
 | 報告也留一份檔案 | `-o 03_report.json`（見 4.4） |
 | 不想每次打路徑 | 寫死在收集腳本的 `PATHS`，然後不給 `--paths` |
 | 不連線先看格式對不對 | 把一頁的 storage 存下來，收集腳本下 `--file page.xml` |
-| 分析預設的 `n8n/add_analysis_note/test.log` | 不給 log 參數 |
 | 指定判定哪一段 | `--phase pre`／`--phase main`／`--phase post`（見 4.6） |
 | 只看切段和 prompt，不呼叫 AI | `--dry-run` |
 | 只把 log 裡的內容撈出來（判定、每一段） | `--facts`（見 4.7） |
@@ -1643,7 +1639,7 @@ main 這一段判不出來：判定寫的是「Abort」，不是 PASS 也不是 
 `--dry-run` 看得到切成什麼樣、挑了哪一段、為什麼：
 
 ```bash
-python add_analysis_note.py report samples/sample_fail.log --dry-run
+python add_analysis_note.py report mylog.log --dry-run
 ```
 
 ```
@@ -1663,7 +1659,7 @@ prompt   : 4681 字元（送進去的是 main 段的第 20 - 25 行）
 不想讓它自己挑就用 `--phase`：
 
 ```bash
-python add_analysis_note.py report samples/sample_fail.log --phase pre
+python add_analysis_note.py report mylog.log --phase pre
 ```
 
 ```
@@ -1757,7 +1753,7 @@ prompt 有**三份**完整的樣板，照現行規則集挑 —— 空的那一�
 - `[測項說明]` 仍然會印 —— 那講的是這個測項在做什麼，和哪一段失敗無關
 
 ```
-log 分析結果（sample_fail.log）
+log 分析結果（mylog.log）
 規則來源：/…/n8n/add_analysis_note/02_rules.json
 判定段落：pre（第 35–38 行，--phase 指定）
 
@@ -1932,7 +1928,7 @@ prompt 換成只做「第二件事」的那一份（`PROMPT_TEMPLATE_CASES_ONLY`
 
 #### 切不出階段的時候
 
-`n8n/add_analysis_note/test.log` 就是這種 —— 它沒有任何一個 `---->` 階段標記：
+一份沒有任何 `---->` 階段標記的 log 就是這種：
 
 ```
 這份 log 裡找不到階段邊界 —— 連第一段都沒切出來，所以 pre／main／post 一段都沒有。
@@ -1940,7 +1936,7 @@ prompt 換成只做「第二件事」的那一份（`PROMPT_TEMPLATE_CASES_ONLY`
 「----> Exit Test....」，而且要一字不差、區分大小寫（每一個還有一個加上 Pass 或
 Fail 的結束標記）。
 分隔線（72 個 '='；不是邊界，只有 post 之後的結果區塊靠它夾出來）。
-（n8n/add_analysis_note/log <log> --markers 會印出檔案裡長得像邊界的每一行，並指出差在哪裡）
+（add_analysis_note.py log <log> --markers 會印出檔案裡長得像邊界的每一行，並指出差在哪裡）
 ```
 
 **不默默把整份當成 `main`**：那會拿測項的案例去判一份不知道是什麼的檔案，而結果
@@ -2002,7 +1998,7 @@ python add_analysis_note.py report --log-json 01_log.json --facts > facts.json
 ```json
 {
   "schema_version": 20,
-  "log": "/.../sample_fail.log",
+  "log": "/.../mylog.log",
   "line_count": 51,
   "truncated_at": null,
   "verdict": "FAIL", "verdict_text": "Test Fail", "passed": false,
@@ -2208,7 +2204,7 @@ python add_analysis_note.py rules "v1.0, ssd, feat, p1"
 **四、AI 端點通不通** —— 拿一份 sample log 跑完整兩步：
 
 ```bash
-python add_analysis_note.py log samples/sample_fail.log --json --text > 01_log.json
+python add_analysis_note.py log mylog.log --json --text > 01_log.json
 ```
 
 ```bash
@@ -2334,13 +2330,15 @@ Confluence。所以讀不到規則 JSON（不存在、壞掉、裡面一條規�
 
 | | 為什麼 |
 |---|---|
-| `n8n/add_analysis_note/02_rules.json` | 內容是公司內部的測試規則 |
-| `n8n/add_analysis_note/03_report.json`、`n8n/add_analysis_note/04_note.txt`、`n8n/add_analysis_note/01_log.json` | 某一份 log 的分析結果，一次一次換 |
-| `n8n/add_analysis_note/variadic_tables.json` | 內容是公司內部那一頁的表格對應 |
-| `n8n/add_analysis_note/add_analysis_note.conf`、`n8n/add_analysis_note/attach_variadic_tables.conf` | **憑證**。範本在 `samples/`，那兩份是刻意要追蹤的 |
+| `02_rules.json` | 收下來的規則，內容是公司內部的測試規則 |
+| `03_report.json`、`04_note.txt`、`01_log.json` | 某一份 log 的分析結果，一次一次換 |
+| `variadic_tables.json`、`manifest.json` | 另一支的產物，內容是公司內部那一頁的表格對應 |
+| `run.log`、`runs.jsonl`、`boot.log`、`emitted.txt` | host 模式的落地紀錄 |
+| `*.conf` | **憑證**。範本是同一層的 `*.conf.example`，那幾份是刻意要追蹤的 |
 
-`add_analysis_note.py` 本身**是追蹤的**。它以前是打包出來的，現在不是 ——
-編輯的檔案就是上傳的檔案。
+規則一律是 `n8n/**/<檔名>`，所以兩個功能資料夾都蓋得到。
+
+`add_analysis_note.py` 本身**是追蹤的** —— 編輯的檔案就是上傳的檔案。
 
 要帶著走就自己複製一份，或用 `-o` 寫到別的地方：
 

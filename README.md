@@ -127,7 +127,8 @@ PPS2_0DevTool/
 │   ├── samples/
 │   │   └── fa_helper_fake.py 本機驗 host 模式用的假 fa_helper（兩支共用）
 │   ├── add_analysis_note/    一份 log + Confluence 上的規則 → AI 分析報告
-│   │                         → 可以往別處貼的一段文字（四步，可單獨跑）
+│   │                         → 可以往別處貼的一段文字（四步，可單獨跑）。
+│   │                         samples/ 裡是「表格怎麼填」的範例集與它的產生器
 │   └── attach_variadic_tables/
 │                             Confluence 的表 → PNG → 上傳到 Jira 單上。
 │                             一個檔案四種跑法：`get` 收表、`run` 跑圖、
