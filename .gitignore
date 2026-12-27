@@ -43,6 +43,15 @@ Thumbs.db
 # 範本是 PPS2_0DevTool.example.json；實際的設定檔不追蹤，避免權杖被提交。
 PPS2_0DevTool.json
 
+# 舊位置（那兩支腳本搬到 n8n/ 之前住在 tools/）。規則留著當安全網：既有的
+# checkout 裡可能還躺著填好的 tools/*.conf，裡面有權杖 —— 少了這幾條，它們會在
+# pull 之後變成未追蹤檔案，一個 git add -A 就收進去了。
+tools/*.conf
+tools/boot.log
+tools/emitted.txt
+tools/fa_helper.py
+tools/*.log
+
 # n8n/ 底下那兩支腳本跑起來會在旁邊留下的東西（出事時的落地紀錄、假 fa_helper
 # 的 emit 收件匣、本機驗 host 模式時複製進來的 log）。
 n8n/**/boot.log
