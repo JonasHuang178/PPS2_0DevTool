@@ -115,3 +115,4 @@
 | `v3.46.1` | 2026-12-25 | Log list 上方多一個「只顯示 FAIL 的 log」：藏起非 FAIL 的列，右邊顯示份數（`6 份，其中 3 份 FAIL` ／ `顯示 3 / 6 份`）。切換過濾會把每一列的勾選清空 —— 先勾過濾、再從剩下的挑是這個流程的用法。三顆匯出鈕跟著只吃**看得到**的那幾份；過濾到一份不剩時停用。是不是 FAIL 仍由列表腳本的檔名規則決定 |
 | `v3.47.0` | 2026-12-25 | Create Jira：專案與類型改由工具設定檔決定（`Function` → `Log Info` → `Jira_Project_Key` / `Jira_Issue_Type`），不再寫在腳本裡；支援一次對勾選的 N 份各建一張單（確認框列出每一份、預設不建、一份失敗不中斷、跑完給對照表）；建完的 key 記回清單那一列（`a.log → PPS2-123`），同一批再按一次會先提醒；結果框改用 HTML，key 可以直接點開。Update Jira 勾超過一份時停用並說明原因 |
 | `v3.47.1` | 2026-12-25 | Log list 加搜尋框，規格照 Single Building 那一格：`Filter` + `Clear`、區分大小寫、`*`／`?` 是普通字元、過濾會清空勾選。和「只顯示 FAIL」疊加（兩個條件都成立才顯示）；比對的是檔名，不含建單後掛在後面的 `→ KEY` |
+| `v3.47.2` | 2026-12-27 | 兩支 Variadic Table 腳本的命令列入口不再 `import log_info`：改成自己用 `pps_log_utils` 組那一筆 `inputs["log"]`（欄位與 `export_document._export_entry()` 完全相同，實測兩條路的內容一字不差）。複製到只有 `script_utils/` 的地方跑（n8n 那條鏈）不會再丟 `ModuleNotFoundError: No module named 'log_info'` |

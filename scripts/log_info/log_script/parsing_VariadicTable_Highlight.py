@@ -1101,11 +1101,49 @@ def _relative_name():
 
 
 def _standalone_inputs(log_path, source_path):
-    """組一份和 log_info_run_log_script.py 給的同形狀的 inputs。"""
-    from log_info import export_document
+    """組一份和 log_info_run_log_script.py 給的同形狀的 inputs。
 
-    document, _ok, _failed = export_document.build_document(
-        [log_path], source_path)
+    **自己用 pps_log_utils 組，不 import log_info。** 從工具按下去的時候那一
+    筆是 log_info/export_document.py 做的，但那一支只住在完整的 scripts/ 樹
+    裡；而這支腳本會被複製到別的地方跑（n8n 那條鏈就是把它當子行程叫），那邊
+    常常只有 script_utils。少了這一層，症狀是
+    `ModuleNotFoundError: No module named 'log_info'`，而錯誤訊息完全看不出
+    「少複製了一個資料夾」。
+
+    欄位和 export_document._export_entry() 一模一樣（file / parsed / found /
+    info / error），所以腳本拿到的東西兩條路一致。解析失敗時照樣給一筆，
+    parsed 是 False、info 是空殼 —— 直接略過的話，「跑了 3 份只看到 2 筆」
+    沒有地方說得出少的是哪一份。
+    """
+    import collections
+
+    from script_utils import pps_log_utils
+
+    entry = collections.OrderedDict()
+    entry["file"] = collections.OrderedDict((
+        ("name", os.path.basename(log_path)),
+        ("path", os.path.relpath(log_path, source_path)
+                 if source_path else os.path.basename(log_path)),
+    ))
+    try:
+        parsed = pps_log_utils.parse_file(log_path)
+    except pps_log_utils.PpsLogError as exc:
+        logger.warn("略過 %s：%s", log_path, exc)
+        entry["parsed"] = False
+        entry["error"] = collections.OrderedDict((
+            ("code", "LOG_PARSE_FAILED"),
+            ("message", str(exc)),
+        ))
+        entry["found"] = 0
+        entry["info"] = pps_log_utils.empty_info()
+    else:
+        entry["parsed"] = True
+        entry["found"] = parsed["found"]
+        entry["info"] = parsed["info"]
+
+    document = {"logs": [entry],
+                "source_path": os.path.abspath(source_path)
+                               if source_path else ""}
 
     name = os.path.splitext(os.path.basename(os.path.abspath(__file__)))[0]
 

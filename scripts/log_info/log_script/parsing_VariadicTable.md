@@ -127,6 +127,7 @@ error: --tables：最外層要是一個陣列 [ ... ]，現在是 dict
 |---|---|
 | Pillow | **只有要產 PNG 時才需要**（`pip install pillow`）。沒裝不會在載入時爆掉，而是按下去之後回一則說得清楚的錯誤。`OUTPUTS` 只留 `"text"` 的話不用裝 |
 | 字型 | 系統現成的等寬字型，見下面「字型」 |
+| `script_utils` | 複製到別的地方跑時（n8n 那條鏈就是），旁邊要有 `script_utils/`。**不需要 `log_info/`** —— 這支自己用 `pps_log_utils` 組那一筆 |
 
 ## 認得的格式
 
