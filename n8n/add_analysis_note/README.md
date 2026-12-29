@@ -447,7 +447,7 @@ chmod 600 add_analysis_note.conf
 | 組 | 名字 |
 |---|---|
 | Confluence 要去哪裡找那幾頁 | `CONFLUENCE_URL`、`CONFLUENCE_TOKEN`、`ROOT_PAGE`、`SPACE_KEY`、`PATH_LEVEL_1`、`PATH_LEVEL_2_WHEN_MISSING`、`TITLE_FORMAT`、`TITLE_JOIN`、`REQUIRED_DEPTH`、`NOTE_LINK_FORMAT` |
-| AI | `AI_CONNECTION`、`AI_API_KEY`、`AI_FAIL_REPORT`、`MAIN_SECTIONS` |
+| AI | `AI_CONNECTION`、`AI_API_KEY`、`AI_FAIL_REPORT`、`MAIN_SECTIONS`、`PROMPT_LINE_PREFIX` |
 | 那個系統上 | `HOST_OUT_DIR`、`HOST_LOG_DIR`、`HOST_VERBOSE`、`HOST_FILE_VERBOSE`、`HOST_EMIT_ON_FAIL` |
 
 | | |
@@ -466,6 +466,7 @@ chmod 600 add_analysis_note.conf
 | 整數 | `REQUIRED_DEPTH` | `2` |
 | 真假 | `AI_FAIL_REPORT`、`HOST_VERBOSE`、`HOST_FILE_VERBOSE` | `true`／`false`，也收 `yes`／`no`、`on`／`off`、`1`／`0` |
 | 三選一 | `HOST_EMIT_ON_FAIL` | `ai`（預設）／`always`／`never`，也收舊的 `true`／`false` |
+| 三選一 | `PROMPT_LINE_PREFIX` | `full`／`level`（預設）／`none` |
 | 一串 | `MAIN_SECTIONS` | 逗號隔開，例如 `front_info, main` |
 | 字串 | 其餘 | 原樣 |
 
@@ -1698,6 +1699,56 @@ MAIN_SECTIONS = ("front_info", "main")
 可以用的是：front_info、pre、main、post、back_info
 ```
 
+#### 行首那一段前綴可以剝掉
+
+少送幾段之後還是太大的話，下一刀剝的是**每一行的行首前綴**。一行 log 長這樣：
+
+```
+[2026/11/19 19:37:18:161411(0000:00:00:000001)] [  MSG    ] LOG MESSAGE
+ └──────── time 26 字 ──────┘ └ elapsed 17 字 ┘  └ level 11 字┘
+```
+
+前綴固定佔 **60 個半形字元**，而 message 本體常常才 30 到 60 字 —— 也就是說
+**log 那一段有一半以上是前綴**。判案例看的是訊息內容與嚴重度，不是哪一年哪一
+月，所以這一刀很便宜。
+
+設定區的 `PROMPT_LINE_PREFIX`：
+
+| 值 | 送出去長什麼樣 | 一行省 |
+|---|---|---|
+| `"full"` | `[2026/11/19 …(…)] [  MSG    ] LOG MESSAGE` | 0 字 |
+| `"level"`（預設） | `[  MSG    ] LOG MESSAGE` | 48 字 |
+| `"none"` | `LOG MESSAGE` | 60 字 |
+
+預設留 `level` 而不是全剝：`[  ERR    ]` 與 `[  MSG    ]` 的差別是判案例最直接
+的依據之一，省那 12 個字不值得把它丟掉。要再小一點才換 `"none"`。
+
+剝到哪、省了多少，跑的時候印在 `prompt` 那一行底下：
+
+```
+prompt   : 4682 字元（送進去的是 main 段的第 11 - 43 行）
+  ↑ 行首前綴剝到 level，log 那一段 3001 → 1417 字元（省 1584，53%）
+```
+
+要判斷「還要不要再剝」就看那一行 —— 省了八成之後剩下的大頭是規則清單，再剝也
+沒用，那時候該去減的是 Confluence 上的案例數。
+
+**不會被剝到的**：
+
+* **沒有前綴的行**（`front_info`／`back_info`，還有段落之間那些行）原樣保留
+  —— 它們本來就沒有前綴。
+* **行數**。一進一出都是一行，所以 `pre`／`main`／`post` 那組絕對行號照樣對得
+  上，「evidence 落在這次判定的那一段裡」那一關不受影響。
+* **報告上的 `evidence`**。AI 回的是剝好的那一行，程式會照原文對回去，寫進
+  `03_report.json` 的仍然是**含時間戳的完整原文**，追票的時候不會少一個時間。
+  同一個訊息在 log 裡出現兩次（時間不同、內容一樣）時對不回去 —— 那時候本來就
+  分不出 AI 指的是哪一次，所以留著剝好的版本，不猜一個。
+
+prompt 裡那句「evidence 整行照抄」會**跟著剝法換一套說法**。這一點很要緊：log
+已經沒有時間戳了而規則還寫著「含時間戳」的話，AI 會照話補一個回來，然後被
+`CHECK_EVIDENCE_IS_LINE` 擋下、重問、再補一次，重問次數用完還是失敗 —— 而那個
+錯誤訊息講的是「evidence 不是 log 裡的完整一行」，離成因很遠。
+
 **evidence 的行號範圍檢查（`CHECK_EVIDENCE_IN_SECTION`）只有在五段全給的時候
 才開。** 行號是拿 AI 回的那一行去 prompt 裡的文字數出來的 —— 送的不是整份，數出
 來的就是「第幾行**在送出去的那幾段裡**」，和絕對行號不是同一個座標系，開著會把
@@ -1719,6 +1770,7 @@ python add_analysis_note.py report mylog.log -v 2> run.log
 
 ```
 prompt   : 4681 字元（送進去的是 main 段的第 20 - 25 行）     ← 一直都有
+  ↑ 行首前綴剝到 level，log 那一段 3001 → 1417 字元（省 1584，53%）  ← 剝了才有
 [2026-12-10 14:36:36.124] [ PY DEBUG ] prompt 全文：          ← 只有 -v 才有
 你是一個 log 分析助手。請對下面這份 log 做兩件事：…
 ```

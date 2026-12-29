@@ -287,6 +287,38 @@ AI_FAIL_REPORT = True
 # 判 pre／post 時不看這個設定 —— 那兩段一向只送自己那一段。
 MAIN_SECTIONS = ("main",)
 
+# 送進 prompt 的每一行 log，行首那一段前綴要帶多少。
+#
+# 帶 timestamp 的那幾段（pre／main／post），一行長這樣：
+#
+#   [2026/11/19 19:37:18:161411(0000:00:00:000001)] [  MSG    ] LOG MESSAGE
+#    └──────── time 26 字 ──────┘ └ elapsed 17 字 ┘  └ level 11 字┘
+#
+# 前綴固定佔 60 個半形字元，而 message 本體常常才 30 到 60 字 —— 也就是說
+# **log 那一段有一半以上是前綴**。prompt 太大時 AI 那一通會回不完整（回來的
+# JSON 被截斷，形狀檢查擋下、重問到用完還是失敗），而前綴是最便宜的那一刀：
+# 判案例看的是訊息內容與嚴重度，不是哪一年哪一月。
+#
+#   "full"    原樣送，什麼都不剝
+#   "level"   剝掉 time 與 elapsed，留下 level（預設）
+#             → `[  MSG    ] LOG MESSAGE`，一行省 48 字
+#   "none"    連 level 也剝掉，只剩 message
+#             → `LOG MESSAGE`，一行省 60 字
+#
+# 預設留 level 而不是全剝：`[  ERR    ]` 與 `[  MSG    ]` 的差別是判案例最直接
+# 的依據之一，省那 12 個字不值得把它丟掉。要再小一點才換 "none"。
+#
+# **不帶 timestamp 的行（front_info／back_info，還有段落之間那些行）原樣保留**
+# —— 它們沒有前綴可以剝，而 parse_entry() 認不出來的行一律不動。剝不剝都不會
+# 動到行數，所以行號座標系不變，evidence 那幾關照常運作。
+#
+# 報告上的 evidence **不受影響**：AI 回的是剝好的那一行，程式會照原文對回去，
+# 寫進 03_report.json 的仍然是含 timestamp 的完整原文（見 restore_evidence）。
+PROMPT_LINE_PREFIX = "level"
+
+# PROMPT_LINE_PREFIX 認得的值。順序就是「剝得由少到多」。
+LINE_PREFIX_MODES = ("full", "level", "none")
+
 # --- 那個系統上（host 模式） ---------------------------------------------
 
 # 四個產物（01_log.json、02_rules.json、03_report.json、04_note.txt）寫到哪。
@@ -394,6 +426,19 @@ def _as_tuple(value):
     return parts
 
 
+def _as_line_prefix(value):
+    """PROMPT_LINE_PREFIX 的三個值之一。
+
+    在讀設定檔的時候就擋下來，不等到組 prompt 那一刻：打錯字的症狀是「前綴沒
+    被剝掉、prompt 還是一樣大」，而那看起來像這個設定沒有用，不像填錯。
+    """
+    low = value.strip().lower()
+    if low in LINE_PREFIX_MODES:
+        return low
+    raise ValueError("要 %s 其中一個"
+                     % "、".join(LINE_PREFIX_MODES))
+
+
 # 設定檔可以蓋掉的名字 → 怎麼把那一行的字串變成該有的型別。
 # None＝本來就是字串，原樣用。
 #
@@ -418,6 +463,7 @@ _CONFIG_KEYS = {
     "AI_API_KEY": None,
     "AI_FAIL_REPORT": _as_bool,
     "MAIN_SECTIONS": _as_tuple,
+    "PROMPT_LINE_PREFIX": _as_line_prefix,
     # --- 那個系統上 ---
     "HOST_OUT_DIR": None,
     "HOST_VERBOSE": _as_bool,
@@ -3317,6 +3363,26 @@ MISSING_RULE_ON = ('如果某一條額外資訊在 log 裡一次都沒命中，�
                    '放那些條件的編號，否則給 ["X"]。')
 MISSING_RULE_OFF = "如果某一條額外資訊在 log 裡一次都沒命中，就不要為它輸出任何一筆。"
 
+# 「evidence 整行照抄」那一句後面的括號，依 PROMPT_LINE_PREFIX 換。
+#
+# 這一句**一定要跟著剝法走**：prompt 裡的 log 已經沒有時間戳了，規則卻還寫著
+# 「含時間戳」的話，AI 會照話去補一個回來 —— 然後 _check_evidence_is_line() 比
+# 不到、重問、再補一次，重問次數用完還是失敗。而那個錯誤訊息講的是「evidence
+# 不是 log 裡的完整一行」，離成因（prompt 裡兩句話互相矛盾）很遠。
+#
+# "none" 那一則連「訊息等級」也要講：只說「時間戳拿掉了」的話，AI 會把
+# `[  MSG    ]` 當成還在，然後補一個它以為的等級上去。
+EVIDENCE_VERBATIM = {
+    "full": "含時間戳",
+    # 這裡不寫死 `[  MSG    ]` 的寬度：level 是補到固定寬度的，而那個寬度由
+    # log 自己決定。寫死一個的話，AI 會照它去湊，然後補出一行寬度對不上的
+    # evidence，比不到原文。
+    "level": "含行首那個方括號裡的訊息等級。"
+             "下面的 log **已經把時間戳拿掉了**，不要自己補回去",
+    "none": "下面的 log **已經把行首的時間戳與訊息等級都拿掉了**，"
+            "照它現在的樣子抄，不要自己補回去",
+}
+
 # verdict 的筆數規則，依 SINGLE_VERDICT 換。編號要和 PROMPT_TEMPLATE 裡的位置對上。
 VERDICT_COUNT_RULE_SINGLE = (
     "1. 只能從「案例清單」裡選，不可以自己發明案例，也不要把不符合的硬湊進來。"
@@ -3370,7 +3436,7 @@ PROMPT_TEMPLATE = """你是一個 log 分析助手。請對下面這份 log 做�
 {ai_verdict_key_doc}
    case_id 只能是這幾個編號之一：{case_ids}
 4. **不要回案例名稱、根本原因、處理方式。** 那三項由程式自己照案例清單填，你回了也會被忽略，而且會被當成格式錯誤要求重答。你只要選對 case_id。
-5. evidence 必須是 log 裡的完整一行，整行照抄（含時間戳），不要只回片段、不要把兩行拼在一起、不要改任何字。同樣會被拿去跟 log 比對。
+5. evidence 必須是 log 裡的完整一行，整行照抄（{evidence_verbatim}），不要只回片段、不要把兩行拼在一起、不要改任何字。同樣會被拿去跟 log 比對。
 {verdict_order_rule}
 7. 如果沒有任何案例符合，verdict 就只輸出這一筆：{unknown_row}
 
@@ -3409,7 +3475,7 @@ PROMPT_TEMPLATE_CASES_ONLY = """你是一個 log 分析助手。下面這一段�
 {ai_verdict_key_doc}
    case_id 只能是這幾個編號之一：{case_ids}
 4. **不要回案例名稱、根本原因、處理方式。** 那三項由程式自己照案例清單填，你回了也會被忽略，而且會被當成格式錯誤要求重答。你只要選對 case_id。
-5. evidence 必須是下面那一段 log 裡的完整一行，整行照抄（含時間戳），不要只回片段、不要把兩行拼在一起、不要改任何字。它會被拿去跟原文比對，比不到就算你答錯、會要求你重答。
+5. evidence 必須是下面那一段 log 裡的完整一行，整行照抄（{evidence_verbatim}），不要只回片段、不要把兩行拼在一起、不要改任何字。它會被拿去跟原文比對，比不到就算你答錯、會要求你重答。
 {verdict_order_rule}
 7. 如果沒有任何案例符合，verdict 就只輸出這一筆：{unknown_row}
 
@@ -4541,6 +4607,93 @@ def sections_text(doc, names):
     return "\n".join(one for one in parts if one)
 
 
+# ---------------------------------------------------------------------------
+# 行首前綴：送進 prompt 之前剝掉，evidence 回來之後對回去
+# ---------------------------------------------------------------------------
+
+def trim_line_prefix(line, mode):
+    """剝掉一行的行首前綴，回剝好的那一行。見 PROMPT_LINE_PREFIX。
+
+    認不出前綴的行（front_info／back_info、段落之間那些行、佔位字串）**原樣
+    回**：它們沒有前綴可以剝。這一支一進一出都是一行，不動行數。
+
+    用 pps_log_utils.ENTRY_RE 拆，不自己寫一份 regex —— 一行 log 長什麼樣是那
+    個模組的事，兩邊各寫一份的話，log 格式改了只有一邊會跟著改，而症狀是「剝
+    了一半」這種不會報錯的錯。
+
+    用 ENTRY_RE 而不是 parse_entry()：那一支回的 level 已經去過空白，而這裡要
+    的是**原樣**的 level（見下）。
+    """
+    if mode == "full":
+        return line
+
+    match = pps_log_utils.ENTRY_RE.match(line)
+    if match is None:
+        return line
+
+    if mode == "none":
+        return match.group("message")
+
+    # "level"：level 原樣帶著 —— 連同它補到固定寬度的那幾個空白，因為那是對齊
+    # 用的，去掉之後每一行的 message 起點會參差不齊，AI 讀起來更費事。
+    return "[%s] %s" % (match.group("level"), match.group("message"))
+
+
+def trim_log_text(text, mode):
+    """逐行剝前綴，回 (剝好的文字, {剝好的那一行: 原始那一行})。
+
+    對照表是給 restore_evidence() 用的：AI 回的 evidence 是剝好的那一行，而
+    報告上要寫回含 timestamp 的完整原文。
+
+    鍵先 strip 過，和 _is_log_line() 認的是同一個形狀。**同一條剝好的行對到兩
+    句不同的原文時，那個鍵的值設成 None** —— 那表示「對不回去」，restore 時原
+    樣留著剝好的版本。會發生的情形是同一個訊息在 log 裡出現兩次（時間不同、
+    內容一樣），那時候本來就分不出 AI 指的是哪一次，猜一個反而是編出來的。
+    """
+    if mode == "full":
+        return text, {}
+
+    back = {}
+    lines = []
+    for line in text.splitlines():
+        trimmed = trim_line_prefix(line, mode)
+        lines.append(trimmed)
+
+        if trimmed == line:
+            continue                    # 沒剝到，不必對回去
+
+        key = trimmed.strip()
+        if key in back and back[key] != line:
+            back[key] = None            # 兩句原文撞同一個鍵，放棄這個鍵
+        elif key not in back:
+            back[key] = line
+
+    return "\n".join(lines), back
+
+
+def restore_evidence(data, back):
+    """把 verdict 每一筆的 evidence 換回含 timestamp 的完整原文。
+
+    就地改 data 並回傳它。對照表裡沒有、或對到兩句原文（值是 None）的，原樣
+    留著剝好的那一行 —— 報告上少一個 timestamp，比寫一個指錯地方的 timestamp
+    好得多。
+
+    只動 verdict 的 evidence，不動 extracts 的 value：value 是行裡的一小段，
+    不是一整行，本來就沒有前綴可以還原。
+    """
+    if not back:
+        return data
+
+    for row in data.get("verdict") or ():
+        evidence = row.get("evidence")
+        if not evidence:
+            continue
+        original = back.get(evidence.strip())
+        if original:
+            row["evidence"] = original
+    return data
+
+
 def collect_facts(doc, log_path):
     """把一份 log 裡「我們需要的內容」整理成可直接序列化的 dict。
 
@@ -4899,6 +5052,12 @@ def build_prompt(log_text, name="", first=0, last=0, whole=False):
         verdict_order_rule=(VERDICT_ORDER_RULE_SINGLE if SINGLE_VERDICT
                             else VERDICT_ORDER_RULE_MULTI),
         unknown_row=json.dumps(unknown_row, ensure_ascii=False),
+        # 設定值是在讀設定檔時驗過的（_as_line_prefix），所以這裡一定查得到；
+        # get 的預設值是防著「設定區被手改成別的字」—— 那時候退回最保守的那一
+        # 則（講得最清楚、對哪一種剝法都不會錯），而不是讓 KeyError 炸在組
+        # prompt 這一步。
+        evidence_verbatim=EVIDENCE_VERBATIM.get(PROMPT_LINE_PREFIX,
+                                               EVIDENCE_VERBATIM["none"]),
         cases=CASES.strip(),
         log=log_text.strip(),
         name=name,
@@ -5780,6 +5939,14 @@ def main_report():
                      else "%s 這幾段（%s 是第 %d - %d 行）"
                           % ("、".join(MAIN_SECTIONS), section, first, last))
 
+    # 行首前綴剝到剩多少（見設定區的 PROMPT_LINE_PREFIX）。剝完的那一份才是
+    # 「送出去的 log」—— 守門比對的也是它（make_parser 收的是同一個變數），所以
+    # AI 照剝好的樣子回一行，不會被判成「不是 log 裡的完整一行」。
+    #
+    # 剝不動行數，所以 first／last 這組絕對行號照樣對得上。
+    full_text = sent_text
+    sent_text, prefix_back = trim_log_text(sent_text, PROMPT_LINE_PREFIX)
+
     prompt = build_prompt(sent_text, name=section, first=first, last=last,
                           whole=whole)
     provider, url, share_code = ai_utils.split_connection(AI_CONNECTION)
@@ -5813,6 +5980,15 @@ def main_report():
         logger.info("shareCode: %d 字元" % len(share_code))
         logger.info("prompt   : %d 字元（送進去的是 %s）"
                     % (len(prompt), sent_what))
+        # 前綴剝掉之後省了多少。印出來是因為「prompt 太大」是這一支最常見的失敗
+        # 成因，而要判斷「還要不要再剝」只能看這個數字 —— 省了八成的話剩下的大
+        # 頭是規則清單，再剝也沒用。
+        if PROMPT_LINE_PREFIX != "full":
+            saved = len(full_text) - len(sent_text)
+            logger.info("  ↑ 行首前綴剝到 %s，log 那一段 %d → %d 字元（省 %d，%.0f%%）"
+                        % (PROMPT_LINE_PREFIX, len(full_text), len(sent_text),
+                           saved,
+                           100.0 * saved / len(full_text) if full_text else 0.0))
         # 全文走 DEBUG：-v 才印。真的送出去的就是這一份（下面交給
         # ai_utils.ask() 的是同一個變數），重問那一次送的是這一份再加上
         # ai_utils.REASK_HINT。要單獨拿這一份就用 --dry-run（走 stdout）。
@@ -5905,6 +6081,15 @@ def main_report():
             # 陣列（_check_verdict_count() 擋著，不是空的就重問），判定這一筆
             # 由程式接上去。
             data["verdict"] = no_cases_verdict()
+
+    # evidence 換回含 timestamp 的完整原文。放在這裡而不是 make_parser 裡面：
+    # 那幾關比對的是**送出去的**那一份（剝好的），換回原文之後就比不到了，而
+    # 重問那一次送的也還是剝好的。所以「驗」用剝好的、「寫進報告」用原文，兩
+    # 件事分開。
+    #
+    # 這一步對三條路都做得通：AI 回來的、兩份清單都空的、AI 掛了 —— 後兩條的
+    # evidence 本來就是空字串，restore 不動它。
+    restore_evidence(data, prefix_back)
 
     # 要看原始 JSON 就把這行的註解拿掉。
     # print(json.dumps(data, ensure_ascii=False, indent=2))
