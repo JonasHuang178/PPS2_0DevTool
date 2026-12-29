@@ -4091,6 +4091,28 @@ NO_CASES_WHY = ""
 # 報告那一區整區不出現（SUMMARY_EXTRACT_BLOCK_NONE 是空字串）。
 NO_EXTRACTS_WHY = ""
 
+# AI **最後一次**回來的原始文字。由 make_parser 的 parse 記下來 —— 那一支拿得到
+# 原文，而 ai_utils.ask() 的例外裡沒有帶（它只帶 parse 丟出來的那句話）。
+#
+# 為什麼要留：AI 掛掉有兩種，而處理方式完全不同 ——
+#
+#   連線層（逾時、斷線、5xx）   一個字都沒回來，這裡是空的。要查的是網路與端點
+#   內容層（回來的形狀不對）     回了，但不是我們要的 JSON。要查的是**它回了什麼**
+#
+# 第二種才是常見的那一種（prompt 太大→回覆被截斷、前面多一句「好的，以下是」、
+# 把 markdown 圍欄帶上），而光看「AI 的回覆不是預期的格式」那句話分不出是哪一
+# 種。原文以前只進 run.log 的 DEBUG，但那個檔案在那個系統上要另外去翻，而看票
+# 的人根本翻不到 —— 所以現在也帶進報告與貼用文字。
+#
+# **重問那一次會蓋掉前一次。** 留最後一次是對的：重問還是失敗的話，最後那一份
+# 才是「連提示都給了還是這樣」的證據。
+_last_ai_reply = ""
+
+# 這一次 AI 怎麼掛的。None＝沒掛。
+#   {"code": 錯誤代號, "message": 錯誤訊息, "reply": AI 回來的原始文字}
+# 進 03_report.json 的 ai_error，第 4 步再從那裡組出貼用文字的那一區。
+AI_ERROR = None
+
 RULES_SOURCE = ""          # summary 與 stderr 都會印，免得悄悄用了舊規則
 NOTES = []                 # Confluence 上「測項說明」那一段，只印在報告上
 
@@ -5621,6 +5643,12 @@ def make_parser(log_text, first=0, last=0):
         # 類的問題只能用猜的。
         logger.debug("AI 原始回覆（%d 字元）：\n%s", len(text or ""), text)
 
+        # 也留一份在模組上。這裡是唯一拿得到原文的地方 —— ask() 失敗時丟的
+        # AiError 只帶 parse 丟出來的那句話，沒有帶原文（見 _last_ai_reply）。
+        # 記在檢查之前，所以**被擋下來的那一份也記得住**，而那正是要看的。
+        global _last_ai_reply
+        _last_ai_reply = text or ""
+
         data = ai_utils.as_json(text, require=("extracts", "verdict"))
 
         # 一、形狀
@@ -5714,6 +5742,14 @@ def build_report_json(data, report, log_path):
             "end_time":   TEST_RESULT.get("end_time", ""),
             "lines":      TEST_RESULT.get("lines"),
         },
+        # AI 那一通怎麼掛的。**沒掛就是 None**，不是一個空物件 —— 接手的程式
+        # 一個 if 就分得出來，而空物件還要再看裡面有沒有東西。
+        #
+        # 為什麼進報告而不是只留在 run.log：AI_FAIL_REPORT 開著的時候這一支
+        # **回 0**，所以從回傳值上看不出 AI 掛過，而報告照樣產、照樣 emit 到票
+        # 上。看票的人翻不到 run.log，所以「這一份報告是在 AI 掛掉的情況下產
+        # 的、它回了這些東西」必須跟著報告走。
+        "ai_error": AI_ERROR,
         "notes": [{"text": one.get("text", ""), "source": one.get("path", "")}
                   for one in NOTES],
         "extracts": [{key: row.get(key, "") for key in EXTRACT_KEYS}
@@ -5754,6 +5790,12 @@ def write_report_json(path, payload):
 
 def main_report():
     global SECTION, SECTION_WHY, SECTION_RANGE, TEST_RESULT, LOG_JSON_SOURCE
+    global AI_ERROR
+
+    # 每次重置。同一個行程裡只會跑一次，但 host 模式與測試會連著呼叫好幾次，
+    # 而上一次留下來的 AI_ERROR 會讓這一次的報告附上**上一份** log 的錯誤 ——
+    # 那種錯不會報，只會讓人去查一個已經修好的問題。
+    AI_ERROR = None
 
     # Windows 的主控台預設不是 UTF-8，中文會變亂碼或直接丟 UnicodeEncodeError。
     try:
@@ -6065,6 +6107,20 @@ def main_report():
             # 記一筆給 host 那一層看：HOST_EMIT_ON_FAIL = "ai" 時，只有這一類
             # 失敗才會把錯誤文字 emit 到票上（見那個設定的說明）。
             note_ai_failure(ai_code, str(exc))
+            # 連同 AI 回來的原文一起留著 —— 進 03_report.json 的 ai_error，第 4
+            # 步再從那裡組出貼用文字裡的那一區（見 AI_ERROR_LEAD）。
+            #
+            # reply 空的是**有意義的資訊**，不是漏記：那表示一個字都沒回來（逾
+            # 時、斷線、5xx），要查的方向是網路與端點，不是 prompt。
+            AI_ERROR = {"code": ai_code,
+                        "message": str(exc),
+                        "reply": _last_ai_reply}
+            if _last_ai_reply:
+                logger.error("AI 回了 %d 字元，但不是能用的 JSON —— 原文會一起"
+                             "附在報告與貼用文字裡。" % len(_last_ai_reply))
+            else:
+                logger.error("AI 一個字都沒有回來 —— 看網路與端點，"
+                             "這一次不是 prompt 的問題。")
             if not AI_FAIL_REPORT:
                 return 1
             # 報告照出，判定那一筆寫 AI 分析失敗。log 自己講的那些事實（判定段
@@ -6235,6 +6291,62 @@ EXTRACT_ITEM = "* {item}: {text}"
 EXTRACT_ITEM_CONT = "{text}"
 # 一條都沒有時印什麼。不想印就設成 ""。
 EXTRACT_NONE = "* （沒有抓到額外資訊）"
+
+
+# --- AI 掛掉時那一區 ------------------------------------------------------
+#
+# AI_FAIL_REPORT 開著時（預設），AI 那一通掛掉**不會讓流程停下來**：第 3 步回 0、
+# 報告照產、04_note.txt 照寫、host 模式照樣 emit 到票上。判定那一筆寫的是「AI 分
+# 析失敗」。
+#
+# 代價是看票的人只看到那一句，看不出**為什麼**掛 —— 而那兩種成因的處理方式完全
+# 不同（連線不通要找網路，回覆形狀不對通常是 prompt 太大導致回覆被截斷）。run.log
+# 裡有原文，但那個檔案在那個系統上要另外去翻，看票的人翻不到。
+#
+# 所以這一區把「怎麼掛的」連同 **AI 回來的原始文字**一起附在貼用文字最後面。
+# 沒掛的時候整區不出現（報告的 ai_error 是 null）。
+#
+# 舊版的報告（沒有 ai_error 這個鍵）一樣不出現 —— 認不出來就當沒掛。
+
+# 整區的開關。關掉就完全不印（錯誤仍然會進 03_report.json 的 ai_error）。
+SHOW_AI_ERROR = True
+
+# 區塊前面那一行標題。星號是 Confluence／Jira 的粗體標記。
+AI_ERROR_LEAD = "*AI 分析失敗*"
+
+# 「怎麼掛的」那一行。可以用 {error_code}（錯誤代號）與 {message}（錯誤訊息）。
+#
+# 刻意**不叫** {code}：程式碼框的標記本身就是 `{code}`（Jira 的 code 巨集，見
+# CODE_FENCE_OPEN），兩個同名的話，改這一行的人分不出哪個是哪個。
+AI_ERROR_LINE = "* {error_code}: {message}"
+
+# AI 真的有回東西時，原文前面那一行。設成 "" 就不印標題、直接接原文。
+AI_ERROR_REPLY_LEAD = "* AI 的回覆："
+
+# 一個字都沒回來時印這一行（逾時、斷線、5xx）。這一句要講出**方向** —— 看票的
+# 人分不出兩種成因，而「沒有回覆」和「回了但看不懂」要查的地方不一樣。
+AI_ERROR_NO_REPLY = "* AI 沒有回覆（逾時或連不上），這一次沒有送出任何分析。"
+
+# 原文要不要包在程式碼框裡。AI 回的東西裡常常有大括號、星號、底線 —— 不包起來
+# 的話 Jira 會把它們當成標記去解析，排版會炸掉，而且**內容會被改掉**。
+AI_ERROR_REPLY_FENCED = True
+
+# 原文最多帶幾個字元，超過就截斷並在後面接 AI_ERROR_REPLY_CUT。
+#
+# **一定要有上限。** 「回覆被截斷」正是最常見的那一種失敗，而那種回覆常常是好
+# 幾 KB 的半份 JSON —— 整份貼進票裡會把別的內容全部洗掉，那個系統的畫面一次也
+# 只看得到幾十行。前面那一段通常就夠判斷是哪一種毛病了（開頭是不是 `{`、有沒
+# 有多一句開場白、是不是從中間斷掉）。
+#
+# 0 或 None＝不截斷（不建議）。
+AI_ERROR_REPLY_MAX = 800
+
+# 截斷之後接的那一句。可以用 {shown}、{total}、{rest} 三個數字。
+#
+# 要講出**全文在哪裡** —— 不然看到「還有 3000 字元」只會知道少了東西，不知道
+# 去哪裡看。run.log 要有東西得開 HOST_VERBOSE／-v（prompt 與回覆原文都走 DEBUG）。
+AI_ERROR_REPLY_CUT = ("* （以上是前 {shown} 字元，全文共 {total} 字元；"
+                      "剩下的 {rest} 字元在 run.log 裡，要 -v 才會寫進去）")
 
 
 # --- 版面 ----------------------------------------------------------------
@@ -6468,6 +6580,77 @@ def result_lines(report):
                   end_time=clean(result.get("end_time")))]
 
 
+def ai_error_lines(report):
+    """AI 掛掉時那一區。沒掛（或關掉了）回 []。
+
+    報告的 ai_error 是 {"code", "message", "reply"}；舊版的報告沒有這個鍵，
+    認不出來就當沒掛。
+
+    **reply 空的和有東西是兩句不同的話**，不是同一句的有無：空的表示一個字都
+    沒回來（逾時、連不上），要查網路與端點；有東西表示回了但不是能用的 JSON，
+    要看它回了什麼。混成一句的話，看票的人會往錯的方向查。
+    """
+    if not SHOW_AI_ERROR:
+        return []
+
+    error = report.get("ai_error")
+    if not isinstance(error, dict):
+        return []
+
+    code = clean(error.get("code")) or "AI"
+    message = clean(error.get("message"))
+    reply = error.get("reply")
+    reply = reply if isinstance(reply, str) else ""
+
+    out = []
+    if AI_ERROR_LEAD:
+        out.append(AI_ERROR_LEAD)
+    if AI_ERROR_LINE:
+        out.append(_fill(AI_ERROR_LINE, "AI_ERROR_LINE",
+                         error_code=code, message=message))
+
+    if not reply.strip():
+        if AI_ERROR_NO_REPLY:
+            out.append(AI_ERROR_NO_REPLY)
+        # 只有標題、沒有任何內容時整區不出現 —— 一個孤零零的「*AI 分析失敗*」
+        # 比不印還糟，看起來像下面那幾行漏掉了。
+        return out if len(out) > (1 if AI_ERROR_LEAD else 0) else []
+
+    if AI_ERROR_REPLY_LEAD:
+        out.append(AI_ERROR_REPLY_LEAD)
+
+    total = len(reply)
+    shown = reply
+    cut = ""
+    if AI_ERROR_REPLY_MAX and total > AI_ERROR_REPLY_MAX:
+        shown = reply[:AI_ERROR_REPLY_MAX]
+        if AI_ERROR_REPLY_CUT:
+            cut = _fill(AI_ERROR_REPLY_CUT, "AI_ERROR_REPLY_CUT",
+                        shown=len(shown), total=total, rest=total - len(shown))
+
+    # 原文原樣放進來，不套每一行的樣板：它不是我們寫的句子，加上項目符號會讓
+    # 人以為那幾行是分析的結果。程式碼框也是為了這個 —— 框裡的東西 Jira 不解
+    # 析，所以 AI 回的大括號與星號不會把版面吃掉。
+    if AI_ERROR_REPLY_FENCED:
+        # 回覆裡剛好有程式碼框的收尾標記時，框會在那裡提早關掉，後面那一段就
+        # 散到票上去當標記解析 —— 版面炸掉，而且**不會有人喊**。把標記拆開再
+        # 放進去：那一段本來就只是拿來看的診斷文字，差一個空白不影響判斷，
+        # 版面散掉卻會讓整段讀不下去。
+        if CODE_FENCE_CLOSE and CODE_FENCE_CLOSE in shown:
+            logger.warn("AI 的回覆裡有 %r —— 那會讓程式碼框提早關掉，"
+                        "所以那幾個字被拆開了（原文在 run.log 裡）"
+                        % CODE_FENCE_CLOSE)
+            shown = shown.replace(CODE_FENCE_CLOSE,
+                                  CODE_FENCE_CLOSE[:-1] + " "
+                                  + CODE_FENCE_CLOSE[-1:])
+        out.append(_fenced(shown))
+    else:
+        out.append(shown)
+    if cut:
+        out.append(cut)
+    return out
+
+
 def build_paragraphs(report):
     """組出一到多區。回的是字串陣列，每個元素是一區。"""
     log_name = os.path.basename(clean(report.get("log"))) or UNKNOWN_LOG_NAME
@@ -6487,6 +6670,10 @@ def build_paragraphs(report):
         verdict_lines(report.get("verdict") or []),
         extract_lines(report.get("extracts") or [], _section_name(report),
                       _extract_rules(report)),
+        # AI 掛掉那一區放在最後、CLOSING 之前：它是「這一份為什麼只有這些」的
+        # 註腳，不是分析的結果。擺前面會把真正有內容的那幾區擠到下面去，而
+        # log 自己講的那些事實（判定、執行時間、device 欄位）照樣是有用的。
+        ai_error_lines(report),
         [CLOSING] if CLOSING else [],
     ]
 

@@ -374,7 +374,7 @@ AI 呼叫失敗（AI_413）：prompt 太長，AI 服務拒收（413）
 >
 > | `AI_FAIL_REPORT` | AI 打不通時票上看到 |
 > |---|---|
-> | `True`（預設）| 正常的 `04_note.txt`，判定寫「AI 分析失敗」 |
+> | `True`（預設）| 正常的 `04_note.txt`，判定寫「AI 分析失敗」，最後面附上錯誤與 AI 的回覆原文 |
 > | `False` | 錯誤文字（因為 `HOST_EMIT_ON_FAIL = "ai"`）|
 
 `fa.emit()` 之前會把 `sys.stdout` **換回來** —— host 模式下 stdout 被導去
@@ -1338,6 +1338,7 @@ python add_analysis_note.py report --log-json 01_log.json -o 03_report.json
                    "duration": "00:01:45",
                    "start_time": "2026/11/19 19:37:18",
                    "end_time": "2026/11/19 19:39:03", "lines": [44, 47] },
+  "ai_error": null,
   "notes":    [{ "text": "...", "source": "v1.0 / ssd / feat / p1" }],
   "extracts": [{ "item": "測試模式", "value": "debug mode", "text": "..." }],
   "verdict":  [{ "case_id": "CASE-001", "case_name": "...",
@@ -1351,6 +1352,22 @@ AI 回的 `conds`（它選了哪幾個編號）**不寫進去**，那是過程�
 
 `extract_rules` 是**這一次有幾條額外資訊規則**，不是 `extracts` 有幾筆。兩個都
 要是因為「有規則但這次沒命中」和「根本沒有那張表」要分得開（見 4.6）。
+
+`ai_error` **沒掛就是 `null`**，不是一個空物件 —— 接手的程式一個 `if` 就分得出
+來。掛了的話長這樣，而 `04_note.txt` 最後面那一區就是從它組出來的：
+
+```json
+"ai_error": {
+  "code": "AI_ERROR",
+  "message": "AI 的回覆不是預期的格式：不是合法的 JSON…",
+  "reply": "好的，以下是我的分析結果：\n\n```json\n{\"extracts\": [{…"
+}
+```
+
+`reply` 是 **AI 最後一次回來的原始文字**（重問那一次會蓋掉前一次 —— 留最後一次
+才是「連提示都給了還是這樣」的證據）。**空字串表示一個字都沒回來**，那是資訊不是
+漏記：要查的是網路與端點，不是 prompt。這個鍵是 `AI_FAIL_REPORT = True` 之下唯一
+能從 JSON 上一眼看出「這一次 AI 掛過」的地方 —— 那條路回傳值是 0。
 
 `test_result` 和 `verdict` 是**兩件不同的事**，所以分兩個鍵：
 
@@ -1949,7 +1966,8 @@ prompt 換成只做「第二件事」的那一份（`PROMPT_TEMPLATE_CASES_ONLY`
 [ PY WARN  ] 照樣產出報告 —— 判定那一筆寫「AI 分析失敗」，額外資訊這次沒有問到。（設定區的 AI_FAIL_REPORT）
 ```
 
-報告和 `04_note.txt` 照出，判定那一筆由程式填 `AI_FAILED_CASE`：
+報告和 `04_note.txt` 照出，判定那一筆由程式填 `AI_FAILED_CASE`，而**怎麼掛的、
+AI 回了什麼，一起附在最後面**：
 
 ```
 [Append Analysis Note]
@@ -1962,16 +1980,77 @@ prompt 換成只做「第二件事」的那一份（`PROMPT_TEMPLATE_CASES_ONLY`
 
 *額外資訊*
 * （沒有抓到額外資訊）
+
+*AI 分析失敗*
+* AI_ERROR: AI 的回覆不是預期的格式：不是合法的 JSON（Expecting value: line 1 column 1 (char 0)）：好的，以下是我的分析結果…
+* AI 的回覆：
+{code}
+好的，以下是我的分析結果：
+
+```json
+{"extracts": [{"item": "失敗的 LBA", "value": "0x001234"}], "verdict": [{"case_id": "C-00
+{code}
 ```
+
+host 模式下這一份就是 emit 到票上的那一份（`AI_FAIL_REPORT = True` 時第 3 步回
+0，四步都過，emit 走的是正常的 note 路徑），所以**看票的人不必去翻 run.log 就看
+得到 AI 到底回了什麼**。
+
+##### 那一區長什麼樣
+
+| 設定 | 預設 | 做什麼 |
+|---|---|---|
+| `SHOW_AI_ERROR` | `True` | 整區的開關。關掉仍然會進 `03_report.json` 的 `ai_error` |
+| `AI_ERROR_LEAD` | `*AI 分析失敗*` | 區塊標題 |
+| `AI_ERROR_LINE` | `* {error_code}: {message}` | 「怎麼掛的」那一行 |
+| `AI_ERROR_REPLY_LEAD` | `* AI 的回覆：` | 原文前面那一行 |
+| `AI_ERROR_NO_REPLY` | `* AI 沒有回覆（逾時或連不上）…` | 一個字都沒回來時那一行 |
+| `AI_ERROR_REPLY_FENCED` | `True` | 原文包在 `{code}` 框裡 |
+| `AI_ERROR_REPLY_MAX` | `800` | 原文最多幾個字元 |
+| `AI_ERROR_REPLY_CUT` | `* （以上是前 {shown} 字元…）` | 截斷後接的那一句 |
+
+`AI_ERROR_LINE` 的錯誤代號佔位字串刻意叫 `{error_code}` 而不是 `{code}`：程式碼框
+的標記本身就是 `{code}`（Jira 的 code 巨集），兩個同名的話，改那一行的人分不出哪
+個是哪個。
+
+**兩種掛法是兩句不同的話**，不是同一句的有無 —— 要查的地方不一樣：
+
+| `ai_error.reply` | 意思 | 往哪裡查 |
+|---|---|---|
+| 空字串 | 一個字都沒回來（逾時、斷線、5xx） | 網路與端點。**不是 prompt 的問題** |
+| 有東西 | 回了，但不是能用的 JSON | 看它回了什麼 —— 多半是 prompt 太大導致回覆被截斷 |
+
+stderr 上也會各講一句：
+
+```
+[ PY ERROR ] AI 回了 125 字元，但不是能用的 JSON —— 原文會一起附在報告與貼用文字裡。
+[ PY ERROR ] AI 一個字都沒有回來 —— 看網路與端點，這一次不是 prompt 的問題。
+```
+
+⚠️ **原文一定會被截斷到 `AI_ERROR_REPLY_MAX`（預設 800 字元）。**「回覆被截斷」
+正是最常見的那一種失敗，而那種回覆常常是好幾 KB 的半份 JSON —— 整份貼進票裡會
+把別的內容全部洗掉，那個系統的畫面一次也只看得到幾十行。前面那一段通常就夠判斷
+是哪一種毛病（開頭是不是 `{`、有沒有多一句開場白、是不是從中間斷掉）。全文要
+`-v`／`HOST_VERBOSE` 才會寫進 run.log。
+
+⚠️ 回覆裡剛好有 `{code}` 時，那幾個字會被**拆開**（變成 `{code }`）再放進框裡
+—— 不拆的話程式碼框會在那裡提早關掉，後面那一段散到票上被當成標記解析，版面炸
+掉而且不會有人喊。拆過會在 stderr 上講一句，原文在 run.log 裡。
+
+⚠️ 第一行的 `{message}` 和下面的原文**有一段重複**：`ai_utils` 組那句錯誤訊息時
+自己就帶了回覆的前 120 字元。留著沒有改 —— 那句話是共用模組的，改它會動到另一支
+用同一個模組的腳本。
 
 **為什麼值得這樣做**：log 裡有一整串不用問 AI 就知道的事 —— 整次過不過、跑了多
 久、失敗在哪一段、device 那 7 格、pattern 是誰的哪一版。AI 只負責擷取額外資訊與
 判案例這兩件事，那一通掛了就把前面那些一起丟掉並不划算，而使用者要的常常正是
 那些。`AI_FAIL_REPORT = False` 會回到舊行為：回傳 1，什麼都不產出。
 
-⚠️ **回 0 之後，從回傳值上看不出 AI 掛過。** 看得出來的地方有三個：`04_note.txt`
-上那一筆判定、stderr 上那行 ERROR、以及報告 JSON 的 `verdict[0].case_id` 是
-`AI-FAILED`。靠回傳值判成敗的流程要留意這一點。
+⚠️ **回 0 之後，從回傳值上看不出 AI 掛過。** 看得出來的地方有四個：`04_note.txt`
+上那一筆判定、同一份文字最後面那一區「AI 分析失敗」、stderr 上那行 ERROR、以及報
+告 JSON 的 `ai_error` 不是 `null`（`verdict[0].case_id` 也會是 `AI-FAILED`）。靠
+回傳值判成敗的流程要留意這一點 —— 接手的程式判「這一次 AI 有沒有掛」看 `ai_error`
+一個鍵就夠。
 
 ⚠️ 額外資訊那一區印的是「（沒有抓到額外資訊）」，和「有問、這次沒命中」**長得一
 樣** —— 分得開的地方是判定那一筆寫著「AI 分析失敗」，兩行是一起讀的。想讓它整區
