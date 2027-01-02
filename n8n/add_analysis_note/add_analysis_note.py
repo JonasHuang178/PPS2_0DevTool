@@ -3277,6 +3277,27 @@ SECTION_PLACEHOLDER_INDEXED = "<區段%d>"
 CODE_FENCE_OPEN = "{code}"
 CODE_FENCE_CLOSE = "{code}"
 
+# 一個區段最多帶幾個字元，超過就截斷並在框後面接一句 SECTION_CUT。
+#
+# **為什麼要有上限**：`<區段>` 取的是 log 裡的一整段（暫存器傾印、設定檔那幾
+# 行），而那一段有多長由 log 決定，不是由規則決定 —— 一份 500 行的 dump 會整份
+# 貼進票裡，把別的內容全部洗掉，而那個系統的畫面一次也只看得到幾十行。
+#
+# 前面那一段通常就夠判斷了（暫存器的前幾個、設定檔的前幾行），要全文的人看原始
+# log —— 票上本來就有它的路徑。
+#
+# 0 或 None＝不截斷（改回以前的行為）。
+SECTION_MAX_CHARS = 300
+
+# 截斷之後接在**程式碼框後面**的那一句。可以用 {shown}、{total}、{rest} 三個數字。
+#
+# 擺在框外而不是框裡：框裡的每一行都是 log 的原文，塞一句我們自己寫的話進去，
+# 看票的人會以為那也是 log 裡的內容。
+#
+# 設成 "" 就只截斷、不講 —— **不建議**：截掉的那一份看起來就只是一段「剛好到這
+# 裡結束」的 dump，沒有人會知道後面還有東西。
+SECTION_CUT = "（區段太長，以上是前 {shown} 字元，全文共 {total} 字元，請看原始 log）"
+
 # 「輸出」那一格裡的換行記號。
 #
 # Confluence 的表格格子裡是可以按 shift+enter 換行的，但那個換行在這條路上活不
@@ -5546,8 +5567,26 @@ def _break_lines(template):
 
 
 def _fenced(part):
-    """一段區段 → 圍在程式碼框裡的三行以上。"""
-    return "%s\n%s\n%s" % (CODE_FENCE_OPEN, part, CODE_FENCE_CLOSE)
+    """一段區段 → 圍在程式碼框裡的三行以上。太長就截斷並在框後面補一句。
+
+    截斷是**照字元數**，不湊整行 —— SECTION_MAX_CHARS 說幾個字就是幾個字。切在
+    半行中間的話，框裡最後那一行會看起來像壞掉的資料，但緊接著的那一句話就講明
+    了是截斷，而湊整行會讓「上限 300」變成一個對不上的數字。
+    """
+    text = part
+    cut = ""
+    if SECTION_MAX_CHARS and len(text) > SECTION_MAX_CHARS:
+        total = len(text)
+        text = text[:SECTION_MAX_CHARS]
+        if SECTION_CUT:
+            cut = "\n" + _fill(SECTION_CUT, "SECTION_CUT",
+                               shown=len(text), total=total,
+                               rest=total - len(text))
+        # 截斷了一定要講一聲：票上少掉的那一段是 log 的內容，而從票上看不出來。
+        logger.warn("區段被截斷：%d → %d 字元（設定區的 SECTION_MAX_CHARS）"
+                    % (total, len(text)))
+
+    return "%s\n%s\n%s%s" % (CODE_FENCE_OPEN, text, CODE_FENCE_CLOSE, cut)
 
 
 def _render_text(template, parts):
@@ -5562,10 +5601,16 @@ def _render_text(template, parts):
     """
     text = _break_lines(template)
     for number, part in enumerate(parts, start=1):
-        text = text.replace(SECTION_PLACEHOLDER_INDEXED % number, _fenced(part))
+        # 先確定樣板裡真的有這個佔位字串才組框 —— _fenced() 會截斷並喊一聲，
+        # 不分青紅皂白先算的話，一條規則只用 <區段> 也會收到 <區段1> 那一次的
+        # 警告，同一件事喊兩遍。
+        mark = SECTION_PLACEHOLDER_INDEXED % number
+        if mark in text:
+            text = text.replace(mark, _fenced(part))
         text = text.replace(VALUE_PLACEHOLDER_INDEXED % number, part)
     first = parts[0] if parts else ""
-    text = text.replace(SECTION_PLACEHOLDER, _fenced(first) if first else "")
+    if SECTION_PLACEHOLDER in text:
+        text = text.replace(SECTION_PLACEHOLDER, _fenced(first) if first else "")
     return text.replace(VALUE_PLACEHOLDER, first)
 
 
