@@ -6402,30 +6402,52 @@ def note_lines(notes):
 
     只有一份就不標來源：整份報告就是在講那一個測項，標了是雜訊。好幾份的時候
     不標才是問題，因為「這段在講哪個測項」會沒有答案。
+
+    說明裡可以手寫程式碼框（Confluence 上把 {code} 各自擺成一段），框裡的行
+    **原樣保留縮排、不套樣板** —— 和「額外資訊」那一區認的是同一組圍欄字串。
+    不這樣做的話每一行都會被 strip()，而縮排正是程式碼框的重點：一份對齊好的
+    暫存器表或設定檔被推到最左邊，就看不出它原本的結構了。
     """
     out = []
     for one in notes:
         text = clean(one.get("text"))
         if not text:
             continue
-        pieces = [piece.strip() for piece in text.split("\n") if piece.strip()]
+
+        pieces = _code_fenced(text)
+        # NOTE_PARAGRAPH_JOIN 是「整份黏成一段」的選項，但有程式碼框的時候黏不
+        # 得 —— 黏起來框和內文會擠成一行，Jira 連框都認不出來。有框就照行走，
+        # 並講一聲，不要靜靜地忽略一個設定。
         if NOTE_PARAGRAPH_JOIN != "\n":
-            # 整份黏成一段，套一次樣板。
-            pieces = [NOTE_PARAGRAPH_JOIN.join(pieces)]
+            if any(fenced for _piece, fenced in pieces):
+                logger.warn("測項說明裡有程式碼框，NOTE_PARAGRAPH_JOIN 這一次不"
+                            "套用（黏成一段的話框會壞掉）")
+            else:
+                pieces = [(NOTE_PARAGRAPH_JOIN.join(
+                    piece for piece, _fenced in pieces), False)]
+
         if not NOTE_SENTENCE:
             continue                # 設成 "" = 這一區不要內文，整份說明不印
 
         source = clean(one.get("source"))
 
-        for position, piece in enumerate(pieces):
-            if position == 0 and len(notes) > 1 and source and NOTE_WITH_SOURCE:
+        first = True
+        for piece, fenced in pieces:
+            if fenced:
+                out.append(piece)       # 原樣，縮排留著，不加項目符號
+                continue
+            if first and len(notes) > 1 and source and NOTE_WITH_SOURCE:
                 out.append(_fill(NOTE_WITH_SOURCE, "NOTE_WITH_SOURCE",
                                  note=piece, source=source))
+                first = False
                 continue
             # 第二段起用 CONT —— 來源只標在第一段上，每一段都標是雜訊。
-            template = NOTE_SENTENCE if position == 0 else NOTE_SENTENCE_CONT
-            name = "NOTE_SENTENCE" if position == 0 else "NOTE_SENTENCE_CONT"
+            # first 只數**框外**的段落：框裡的行不是句子，不該把「第一句」這個
+            # 位置用掉，不然框後面的第一句會拿到 CONT、少掉項目符號。
+            template = NOTE_SENTENCE if first else NOTE_SENTENCE_CONT
+            name = "NOTE_SENTENCE" if first else "NOTE_SENTENCE_CONT"
             out.append(_fill(template or "{note}", name, note=piece))
+            first = False
 
     # 小標只在真的有說明時才出現 —— 沒寫說明的測項不該多一行空標題。
     if not out:
