@@ -4,10 +4,10 @@
 這**不是**工具執行時會用到的東西，也不是 Qt 走的路徑 —— 它是開發與驗證用的
 命令列外殼，包著 `scripts/script_utils/pps_log_utils.py`：
 
-    python3 tools/pps_log.py test.log            切段摘要
-    python3 tools/pps_log.py test.log --json     完整的 JSON
-    python3 tools/pps_log.py test.log --lines    摘要 + 每段的前後幾行
-    python3 tools/pps_log.py test.log --markers  找出長得像邊界的每一行
+    python3 tools/pps_log.py <log>            切段摘要
+    python3 tools/pps_log.py <log> --json     完整的 JSON
+    python3 tools/pps_log.py <log> --lines    摘要 + 每段的前後幾行
+    python3 tools/pps_log.py <log> --markers  找出長得像邊界的每一行
 
 拿到一份新的 log、或懷疑邊界切錯時，第一件事就是跑這支看行號對不對。
 
