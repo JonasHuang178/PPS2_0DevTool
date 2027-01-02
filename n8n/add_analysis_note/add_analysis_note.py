@@ -1718,6 +1718,25 @@ EXTRACT_FIELDS = {
     "condition": "輸出條件",
     "output": "輸出",
 }
+
+# 額外資訊表「可有可無」的欄：有就收、沒有也不報錯（和案例表的 JIRA 連結同一個
+# 機制），所以**舊頁面一頁都不用改**。
+#
+# 「適用案例」：填案例編號，逗號分隔，**留空＝一律適用**。填了就表示「只有那
+# 幾個案例命中時，這一條才要出現在貼用文字裡」。
+#
+# 為什麼是「要不要印」而不是「要不要抓」：額外資訊與判定案例是同一通 prompt 裡
+# 的兩件事，要等同一份回覆回來才知道判成哪個案例 —— 所以過濾一定是事後的。也
+# 因為它是輸出的閘門，這一欄才擺在「輸出條件／輸出」旁邊，而不是掛在案例表上。
+#
+# **這一欄不進 prompt。** 進去的話 AI 會以為自己該判斷要不要抓，然後漏抓。
+EXTRACT_OPTIONAL_FIELDS = {
+    "only_cases": "適用案例",
+}
+
+# 「適用案例」那一格裡，案例編號之間用什麼隔開。
+ONLY_CASES_SEPARATORS = ",，、;；"
+
 CASE_FIELDS = {
     "id": "編號",
     "name": "案例名稱",
@@ -1970,6 +1989,25 @@ def pair_numbered(cond_cell, out_cell, where, problems):
 _INHERIT = ("item", "how", "what", "multiple")
 
 
+def _split_only_cases(cell):
+    """「適用案例」那一格 → 案例編號清單。空的回 []。
+
+    逗號、頓號、分號都認（全形半形都有人打），順序照寫的、重複的去掉。編號本身
+    不在這裡驗 —— 那要比對案例清單，而這一步只看得到額外資訊這一張表。驗在
+    rules_text_from_json()，那裡兩張表都在手上。
+    """
+    text = cell_text(cell)
+    for mark in ONLY_CASES_SEPARATORS[1:]:
+        text = text.replace(mark, ONLY_CASES_SEPARATORS[0])
+
+    out = []
+    for piece in text.split(ONLY_CASES_SEPARATORS[0]):
+        piece = piece.strip()
+        if piece and piece not in out:
+            out.append(piece)
+    return out
+
+
 def build_extracts(rows, problems):
     """把「額外資訊」的列組成規則清單。
 
@@ -1991,9 +2029,19 @@ def build_extracts(rows, problems):
         rule = by_id.get(ident)
         if rule is None:
             rule = {"id": ident, "item": "", "how": "", "what": "",
-                    "multiple": "", "default_output": "", "conds": []}
+                    "multiple": "", "default_output": "", "conds": [],
+                    "only_cases": []}
             by_id[ident] = rule
             rules.append(rule)
+
+        # 適用案例：這一欄是**整條規則**的屬性，不是某一列的。所以和 _INHERIT
+        # 那幾欄一樣「續列留空＝同上」，但合併方式不同 —— 它收的是一個集合，
+        # 續列再列幾個就併進來，不算「又寫了一次而且不一樣」。把一長串編號拆成
+        # 好幾列寫是填表的人很自然會做的事（那一格會很寬）。
+        if "only_cases" in row:
+            for one in _split_only_cases(row["only_cases"]):
+                if one not in rule["only_cases"]:
+                    rule["only_cases"].append(one)
 
         for key in _INHERIT:
             text = cell_text(row[key])
@@ -2100,7 +2148,8 @@ def parse_rules(storage, allow_container=False, cases_only=False):
         if table is not None:
             extracts = build_extracts(
                 rows_as_dicts(table, EXTRACT_FIELDS, SECTION_EXTRACTS,
-                              problems),
+                              problems,
+                              optional=EXTRACT_OPTIONAL_FIELDS),
                 problems)
 
     table = table_after(tables, texts, SECTION_CASES, problems)
@@ -4001,6 +4050,59 @@ def _phase_cases(data, where, phase):
     return cases
 
 
+def _apply_only_cases(extracts, cases, where):
+    """處理「適用案例」：驗編號、砍掉無效的規則。
+
+    回 (留下來的規則, {項目名稱: [案例編號]})。第二個是給第 3 步在 AI 回來之後
+    過濾用的 —— 那時候才知道這次判成哪個案例。
+
+    兩道關卡，都在送出 prompt **之前**：
+
+      1. 編號不在案例清單裡 → 那一個編號丟掉，喊一聲。改了案例編號卻忘了改這
+         裡，是這個功能最容易壞的地方，而壞法是「那條規則從此永遠不出現」——
+         不喊的話沒有人會發現。
+      2. 一條規則填了適用案例、但**沒有一個有效** → **整條不放進 prompt**。
+
+    第 2 關順便把「案例清單是空的」那個情境處理掉了：那時候每一個編號都不存在，
+    所以掛了案例的規則全部不進 prompt，票上就只剩一律適用的那些。那正是講好的
+    行為，而且連問都不問 —— prompt 還跟著小一點。
+
+    **不算錯誤、不進 problems。** 案例清單還沒寫是正常狀況（見 NO_CASES_WHY），
+    為了這個讓整次分析失敗不划算。
+    """
+    known = set()
+    for case in cases:
+        if isinstance(case, dict) and case.get("id"):
+            known.add(case["id"])
+
+    kept, only_cases = [], {}
+    for rule in extracts:
+        want = rule.get("only_cases") or []
+        if not want:
+            kept.append(rule)                   # 留空＝一律適用
+            continue
+
+        good = [one for one in want if one in known]
+        bad = [one for one in want if one not in known]
+
+        if bad:
+            logger.warn("%s 的「%s」寫了案例編號 %s，但案例清單裡沒有 —— "
+                        "那幾個當作沒填（案例清單有的是：%s）"
+                        % (where, rule.get("item") or rule.get("id") or "?",
+                           "、".join(bad),
+                           "、".join(sorted(known)) or "（一個都沒有）"))
+
+        if not good:
+            logger.warn("  ↑ 這一條因此整條不放進 prompt —— 它只在那幾個案例下"
+                        "才適用，而那幾個都不存在")
+            continue
+
+        only_cases[rule["item"]] = good
+        kept.append(rule)
+
+    return kept, only_cases
+
+
 def rules_text_from_json(data, where, phase=""):
     """規則 JSON → (EXTRACTS 文字, CASES 文字, 測項說明)。
 
@@ -4062,9 +4164,14 @@ def rules_text_from_json(data, where, phase=""):
             path = source["path"]
         texts.append({"text": text.strip(), "path": path})
 
+    # 適用案例：驗編號、砍掉無效的規則。擺在這裡是因為**只有這個函式同時拿得到
+    # 兩張表** —— 第 2 步只看得到額外資訊那一張，驗不了編號存不存在。
+    extracts, only_cases = _apply_only_cases(extracts, cases, where)
+
     return ("\n\n".join(_extract_block(rule, where) for rule in extracts),
             "\n\n".join(_case_block(case) for case in cases),
-            texts)
+            texts,
+            only_cases)
 
 
 # ---------------------------------------------------------------------------
@@ -4077,6 +4184,21 @@ EXTRACT_RULES = []
 RULE_BY_ITEM = {}
 ITEM_NAMES = []
 CASE_TABLE = {}
+
+# {項目名稱: [案例編號]} —— 只在那幾個案例命中時才要印的額外資訊。
+#
+# 留空的規則不會出現在這張表裡（一律適用），填了但編號全錯的那些也不會（它們
+# 連 prompt 都沒進去，見 _apply_only_cases）。所以這張表裡的每一條，都是「規則
+# 有效、而且這次真的問了 AI」的。
+ONLY_CASES_BY_ITEM = {}
+
+# 這一次被「適用案例」擋掉的規則有幾條。由 filter_extracts_by_case() 填。
+#
+# 報告的 extract_rules 要減掉它 —— 那個鍵是第 4 步用來決定「額外資訊這一區要不
+# 要整區不出現」的依據，而「這次沒有一條適用」和「Confluence 上根本沒有那張表」
+# 對看票的人是同一件事：都不該印「（沒有抓到額外資訊）」，那句話會讓人去查一個
+# 不存在的抓取失敗。
+GATED_AWAY = 0
 
 # 案例清單是空的時候，為什麼空的。空字串表示沒這回事。
 #
@@ -4133,16 +4255,23 @@ LOG_JSON_SOURCE = ""
 TEST_RESULT = {}
 
 
-def apply_rules(extracts_text, cases_text, source, notes=None):
+def apply_rules(extracts_text, cases_text, source, notes=None,
+                only_cases=None):
     """把一組規則文字設成現行規則，並重算所有衍生的東西。
 
     解析失敗就原樣往外拋，由呼叫端決定怎麼收場 —— 這個函式不做那個決定。
+
+    only_cases（{項目名稱: [案例編號]}）走的是**規則文字以外**的通道，和 notes
+    同一個道理：規則文字會被攤平成 prompt、再由 _parse_extract_rules() 解析回
+    物件，所以混在文字裡的東西都會被 AI 看到。「適用案例」不能被它看到 —— 看到
+    了會以為自己該判斷要不要抓，然後漏抓。
     """
     global EXTRACTS, CASES, EXTRACT_RULES, RULE_BY_ITEM, ITEM_NAMES
-    global CASE_TABLE, RULES_SOURCE, NOTES
+    global CASE_TABLE, RULES_SOURCE, NOTES, ONLY_CASES_BY_ITEM
 
     EXTRACTS, CASES = extracts_text, cases_text
     NOTES = list(notes or ())
+    ONLY_CASES_BY_ITEM = dict(only_cases or {})
     EXTRACT_RULES = _parse_extract_rules()
     RULE_BY_ITEM = {rule["item"]: rule for rule in EXTRACT_RULES}
     ITEM_NAMES = [rule["item"] for rule in EXTRACT_RULES]
@@ -4162,17 +4291,19 @@ def load_rules(path, phase=""):
     """
     full = path if os.path.isabs(path) else os.path.join(_HERE, path)
 
-    global NO_CASES_WHY, NO_EXTRACTS_WHY
+    global NO_CASES_WHY, NO_EXTRACTS_WHY, ONLY_CASES_BY_ITEM
     # 每次重置：這一支在同一個行程裡只載一次規則，但測試會連著呼叫好幾次，
     # 而上一次留下來的理由會讓下一次的報告寫上一份清單的事。
     NO_CASES_WHY = ""
     NO_EXTRACTS_WHY = ""
+    ONLY_CASES_BY_ITEM = {}
 
     try:
         with open(full, "r", encoding="utf-8") as handle:
             data = json.load(handle)
-        extracts_text, cases_text, notes = rules_text_from_json(data, full, phase)
-        apply_rules(extracts_text, cases_text, full, notes)
+        extracts_text, cases_text, notes, only_cases = rules_text_from_json(
+            data, full, phase)
+        apply_rules(extracts_text, cases_text, full, notes, only_cases)
     except (IOError, OSError) as exc:
         why = "讀不到 %s（%s）" % (full, exc.strerror or exc)
     except ValueError as exc:
@@ -4691,6 +4822,53 @@ def trim_log_text(text, mode):
             back[key] = line
 
     return "\n".join(lines), back
+
+
+def filter_extracts_by_case(data, only_cases):
+    """砍掉「掛了案例、而那些案例這次都沒命中」的額外資訊。就地改 data 並回傳。
+
+    見 EXTRACT_OPTIONAL_FIELDS 的「適用案例」。這一步**一定是事後的** —— 額外
+    資訊與判定案例是同一通 prompt 裡的兩件事，要等同一份回覆回來才知道判成哪個
+    案例，所以抓是一定會抓，差別只在印不印。
+
+    比對的是 verdict 裡的 case_id。AI 一個案例都沒挑中時 verdict 是
+    UNKNOWN，程式填的那幾筆則是 NO-CASES／AI-FAILED —— 三個都不是真的案例編號，
+    所以掛了案例的規則全部砍掉，票上只剩一律適用的那些。那和「案例清單是空的」
+    講好的處置一致：沒有案例成立，案例專屬的補充就沒有意義。
+
+    **只砍 extracts，不動 verdict。** 判定是判定，補充是補充。
+    """
+    global GATED_AWAY
+    GATED_AWAY = 0
+    if not only_cases:
+        return data
+
+    hit = set()
+    for row in data.get("verdict") or ():
+        if isinstance(row, dict) and row.get("case_id"):
+            hit.add(row["case_id"])
+
+    kept, dropped = [], []
+    for row in data.get("extracts") or ():
+        want = only_cases.get(row.get("item"))
+        if want and not (set(want) & hit):
+            dropped.append("%s（只在 %s）" % (row.get("item"), "、".join(want)))
+            continue
+        kept.append(row)
+
+    # 算的是**規則**不是筆數：一條規則可能回好幾筆（多筆處理＝全部列出），而
+    # extract_rules 數的是規則。直接從對照表算，不靠 AI 回了幾筆。
+    GATED_AWAY = sum(1 for want in only_cases.values()
+                     if not (set(want) & hit))
+
+    if dropped:
+        # 講出來是必要的：票上少了幾行，而那是設計好的行為不是漏抓 —— 沒有這一
+        # 行的話，維護規則的人會去查一個不存在的毛病。
+        logger.info("適用案例 : 砍掉 %d 筆（這次命中的案例是 %s）：%s"
+                    % (len(dropped), "、".join(sorted(hit)) or "（無）",
+                       "；".join(dropped)))
+    data["extracts"] = kept
+    return data
 
 
 def restore_evidence(data, back):
@@ -5723,7 +5901,9 @@ def build_report_json(data, report, log_path):
         # 「這次沒命中」（有規則、extracts 是空的）和「根本沒有額外資訊規則」
         # —— 第 4 步的「額外資訊」那一區就靠它決定要不要整區
         # 不印。報告裡沒有這個鍵時，那一區照常印。
-        "extract_rules": len(EXTRACT_RULES),
+        # 扣掉被「適用案例」擋掉的那幾條（見 GATED_AWAY）—— 這個數字的意思是
+        # 「這一次有幾條適用的規則」，第 4 步靠它決定那一區要不要整區不出現。
+        "extract_rules": max(0, len(EXTRACT_RULES) - GATED_AWAY),
         # 判定的是哪一段。接手的程式要能分出「這份報告在講 pre」和「在講
         # main」，而從案例編號上看不出來 —— 編號是 Confluence 上寫的，哪一頁
         # 都可以叫 CASE-001。
@@ -6037,9 +6217,13 @@ def main_report():
         logger.debug("prompt 全文：\n%s", prompt)
     logger.info("規則來源 : %s" % RULES_SOURCE)
     for rule in EXTRACT_RULES:
-        logger.info("規則     : %-6s %-7s 條件 %d 條，可回 %s"
+        # 掛了案例的規則要在這裡就看得見：它可能整條不出現在票上，而那是設計好
+        # 的行為。事後才從「票上少一行」回推，比現在多印幾個字貴得多。
+        gated = ONLY_CASES_BY_ITEM.get(rule["item"])
+        logger.info("規則     : %-6s %-7s 條件 %d 條，可回 %s%s"
                     % (rule["ident"], rule["item"], len(rule["conds"]),
-                       "/".join(allowed_conds(rule))))
+                       "/".join(allowed_conds(rule)),
+                       "，只在案例 %s" % "、".join(gated) if gated else ""))
     where_cases = ("，來自 phase_cases.%s" % phase) if phase else "，來自 cases"
     if CASE_TABLE:
         logger.info("案例     : %d 個（%s）%s%s"
@@ -6146,6 +6330,11 @@ def main_report():
     # 這一步對三條路都做得通：AI 回來的、兩份清單都空的、AI 掛了 —— 後兩條的
     # evidence 本來就是空字串，restore 不動它。
     restore_evidence(data, prefix_back)
+
+    # 適用案例：砍掉這次沒命中的那些。放在 restore_evidence 之後、組報告之前，
+    # 所以 03_report.json 與 04_note.txt 看到的是同一份 —— 報告裡留著一筆、票上
+    # 卻沒有，會變成一個要解釋的落差。
+    filter_extracts_by_case(data, ONLY_CASES_BY_ITEM)
 
     # 要看原始 JSON 就把這行的註解拿掉。
     # print(json.dumps(data, ensure_ascii=False, indent=2))

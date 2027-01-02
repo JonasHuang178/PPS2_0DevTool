@@ -33,6 +33,15 @@ collect = analyze = fmt = _tool
 
 EXTRACT_HEAD = [u"編號", u"項目名稱", u"怎麼找", u"要取什麼", u"多筆處理",
                 u"輸出條件", u"輸出"]
+# 「適用案例」是可有可無的欄，所以只有真的有範例填它的時候才加進表頭 ——
+# 每一個範例都多一個空欄的話，十幾張表會一起變寬，而那一欄和它們無關。
+ONLY_CASES_HEAD = u"適用案例"
+
+
+def _extract_head(rows):
+    if any(len(row) > len(EXTRACT_HEAD) for row in rows):
+        return EXTRACT_HEAD + [ONLY_CASES_HEAD]
+    return EXTRACT_HEAD
 CASE_HEAD = [u"編號", u"案例名稱", u"判定條件", u"根本原因", u"處理方式",
              u"JIRA 連結"]
 
@@ -58,7 +67,7 @@ def storage(note, extract_rows, case_rows):
     parts = []
     if note:
         parts += [u"<p>測項說明</p>"] + [u"<p>%s</p>" % one for one in note]
-    parts += [u"<p>額外資訊</p>", _table(EXTRACT_HEAD, extract_rows)]
+    parts += [u"<p>額外資訊</p>", _table(_extract_head(extract_rows), extract_rows)]
     parts += [u"<p>案例清單</p>", _table(CASE_HEAD, case_rows)]
     return u"".join(parts)
 
@@ -69,8 +78,10 @@ def load(note, extract_rows, case_rows):
     data = {"extracts": got["extracts"], "cases": got["cases"],
             "notes": [{"text": got["note"], "path": ""}] if got["note"] else [],
             "phase_cases": {"pre": [], "post": []}}
-    extracts, cases, notes = analyze.rules_text_from_json(data, "<範例>")
+    extracts, cases, notes, only_cases = analyze.rules_text_from_json(
+        data, "<範例>")
     analyze.EXTRACTS, analyze.CASES, analyze.NOTES = extracts, cases, notes
+    analyze.ONLY_CASES_BY_ITEM = only_cases
     analyze.EXTRACT_RULES = analyze._parse_extract_rules()
     analyze.RULE_BY_ITEM = dict((r["item"], r) for r in analyze.EXTRACT_RULES)
     analyze.CASE_TABLE = analyze._parse_case_table()
@@ -83,8 +94,16 @@ def note_text(ai_rows, case_id, evidence, notes):
     for index, row in enumerate(ai_rows):
         out.extend(analyze._render_rows(row, index))
     verdict = [analyze._fill_case({"case_id": case_id, "evidence": evidence})]
+
+    # 「適用案例」的過濾走真的那一支，不在這裡自己寫一份 —— 範例集的價值就在於
+    # 它和實際跑出來的一字不差。它順便填 GATED_AWAY，下面那個數字要用。
+    data = {"extracts": out, "verdict": verdict}
+    analyze.filter_extracts_by_case(data, analyze.ONLY_CASES_BY_ITEM)
+    out = data["extracts"]
+
     report = {"log": "E21T_run.log", "section": {"name": "main"},
-              "extract_rules": len(analyze.EXTRACT_RULES),
+              "extract_rules": max(0, len(analyze.EXTRACT_RULES)
+                                   - analyze.GATED_AWAY),
               "extracts": out, "verdict": verdict,
               "notes": [{"text": one["text"], "source": one["path"]}
                         for one in notes]}
@@ -357,6 +376,59 @@ dict(id=u"例 13", title=u"條件多到一格塞不下：同一條佔好幾列",
       u"預設輸出 `0.` **只能有一列給**，給兩次會被擋下來。",
       u"JSON 裡的條件編號是程式依序發的，格子裡寫的號只用來配對、不會外流。"]),
 
+dict(id=u"例 15", title=u"只在某個案例成立時才印（適用案例）",
+ log=[u"[2026/11/19 19:38:40:110000(0000:00:01:280000)] [ MSG    ] Retry count : 3",
+      u"[2026/11/19 19:38:41:220000(0000:00:01:281000)] [ MSG    ] FW Version : 1.0.3",
+      ERR_LINE],
+ # 這一個範例要兩個案例才看得出差別 —— 其餘範例共用的那一份只有 CASE-003。
+ cases=[[u"CASE-003", u"讀回資料不符",
+         u'有 [ ERR ] 的行含 "Mismatch at LBA"。',
+         u"E21T 這一支的 read retry 次數比通則少，邊界 block 容易讀錯。",
+         u"先確認是不是量測誤差，再回報給 p1 的負責人。", u"PPS-1330"],
+        [u"CASE-009", u"韌體版本過舊",
+         u'有 [ ERR ] 的行，而且 FW Version 小於 1.1。',
+         u"這一版的 read retry 次數設定錯了。",
+         u"更新韌體之後重跑一次。", u"PPS-1410"]],
+ rows=[[u"K-015", u"失敗的原因",
+        u'找 level 欄是 [ ERR ] 的那一行',
+        u'取 level 後面到行尾的字，前後空白去掉。不要帶行首的時間戳與 [ ERR ]',
+        # 空的那一格用 [] 不用 ""：表格渲染把 "" 印成「（同上）」（那是給會繼承的
+        # 欄位用的），而這一欄留空的意思是「一律適用」，不是同上。
+        u"只取第一個", [], [u"<取到的內容>"], []],
+       [u"K-016", u"建議的 retry 設定",
+        u'找含 "Retry count" 的那一行',
+        u'取冒號後面的數字，不要帶行首的時間戳與 [ MSG ]',
+        u"只取第一個", [], [u"建議把 read retry 調到 8 次（目前 <取到的內容>）"],
+        u"CASE-003"],
+       [u"K-017", u"目前韌體版本",
+        u'找含 "FW Version" 的那一行',
+        u'取冒號後面到行尾的字，不要帶行首的時間戳與 [ MSG ]',
+        u"只取第一個", [], [u"目前韌體：<取到的內容>"], u"CASE-009"]],
+ outcomes=[(u"判成 CASE-003（讀回資料不符）",
+            [{"item": u"失敗的原因", "value": ERR_VALUE, "conds": ["0"]},
+             {"item": u"建議的 retry 設定", "value": u"3", "conds": ["0"]},
+             {"item": u"目前韌體版本", "value": u"1.0.3", "conds": ["0"]}],
+            HIT),
+           (u"判成 CASE-009（韌體版本過舊）",
+            [{"item": u"失敗的原因", "value": ERR_VALUE, "conds": ["0"]},
+             {"item": u"建議的 retry 設定", "value": u"3", "conds": ["0"]},
+             {"item": u"目前韌體版本", "value": u"1.0.3", "conds": ["0"]}],
+            ("CASE-009", ERR_LINE))],
+ why=[u"`適用案例` **留空＝一律適用**，所以舊的列一個字都不用改。填了就表示"
+      u"「只有那幾個案例命中時，這一條才要出現在票上」。逗號、頓號、分號都認，"
+      u"一條可以掛好幾個案例。",
+      u"**上面兩份 note 的 AI 回覆是同一份** —— 三條都抓到了，值也一樣。差別只"
+      u"在判成哪個案例：K-016 只在 CASE-003 出現、K-017 只在 CASE-009 出現。",
+      u"所以這一欄是**印不印**，不是抓不抓。額外資訊與判定案例是同一通 prompt "
+      u"裡的兩件事，要等同一份回覆回來才知道判成哪個案例 —— 過濾一定是事後的。"
+      u"**它省的是票上的雜訊，不是 prompt 的大小。**",
+      u"這一欄**不進 prompt**。進去的話 AI 會以為自己該判斷要不要抓，然後漏抓。",
+      u"⚠️ **改了案例編號一定要回頭改這裡。** 編號和案例清單對不上時，那一條會"
+      u"整條不放進 prompt（stderr 上警告一句），票上只是少一行、不會報錯。同理，"
+      u"案例清單還沒寫的時候，掛了案例的規則全部不出現，只剩一律適用的那些。",
+      u"AI 一個案例都沒挑中（`UNKNOWN`）時也一樣全部砍掉 —— 沒有案例成立，案例"
+      u"專屬的補充就沒有意義。"]),
+
 ]
 
 # 覆寫那一個單獨處理：它要兩頁
@@ -387,11 +459,14 @@ OVERRIDE = dict(
 
 
 HEAD = [u"編號", u"項目名稱", u"怎麼找", u"要取什麼", u"多筆處理", u"輸出條件", u"輸出"]
+ONLY_CASES_COL = u"適用案例"
 
 
 def table(rows):
-    out = [u"| " + u" | ".join(HEAD) + u" |",
-           u"|" + u"---|" * len(HEAD)]
+    head = HEAD + ([ONLY_CASES_COL]
+                   if any(len(row) > len(HEAD) for row in rows) else [])
+    out = [u"| " + u" | ".join(head) + u" |",
+           u"|" + u"---|" * len(head)]
     for row in rows:
         cells = []
         for one in row:
@@ -408,7 +483,8 @@ def block(lines):
 
 
 def one(example, rows_key="rows", extra_tables=()):
-    problems, _extracts, notes = load(NOTE, example[rows_key], CASES)
+    problems, _extracts, notes = load(NOTE, example[rows_key],
+                                      example.get("cases") or CASES)
     if problems:
         raise SystemExit(u"%s 的表格有問題：%r" % (example["id"], problems))
 
